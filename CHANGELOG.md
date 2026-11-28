@@ -6,6 +6,41 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-27
+
+### Added
+
+- `/issue-pilot:fix` now works after the pull request is open, when its CI
+  fails. The fix is accepted only if GitHub reports the pull request as open, at
+  the commit the run branch is at, with at least one failing check; a review that
+  merely requested changes, or an open pull request with nothing failing, is
+  still refused with a reason and what to do instead. The decision is made by
+  code (`scripts/pr_checks.py` and `issues_state.py fix-gate`), not by the model
+  reading the command file.
+- The fix carries its evidence: the failing checks (name, workflow, URL, result)
+  and the tail of each failed job's log (150 lines, up to 5 jobs) are stored in
+  the fix and appended to its description, so the autonomous session never has to
+  query GitHub.
+- `issues_state.py fix-gate`, which prints whether a fix would be accepted (mode
+  `review` or `pr_failure`) without adding anything, and `issues_state.py
+  fix-publish`.
+- After such a fix is applied, `issues_run.sh --fix` pushes the run branch to
+  `origin` (never forced), posts one comment on the pull request naming each fix,
+  its commit and the checks it addressed, and returns to the base branch. It does
+  not wait for the new checks. If the push or the comment fails it exits 1 on the
+  run branch, and running `issues_run.sh --fix` again retries only what failed.
+
+### Changed
+
+- `/issue-pilot:fix` (`commands/fix.md`) runs `fix-gate` first and follows what it
+  prints, instead of inspecting the run itself.
+- The `UserPromptSubmit` hook lets `/issue-pilot:fix` through when the run's
+  recorded landing is a pull request; whether its checks are failing needs the
+  network, so `fix-gate` decides. It still refuses it with no run, with nothing
+  said, and when the run landed with `merge`, `push` or `branch`.
+- The session prompt tells a fix that came from a pull request to reproduce the
+  failure and not to push or comment: the driver does both.
+
 ## [0.7.1] - 2026-11-26
 
 ### Added

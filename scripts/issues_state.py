@@ -28,6 +28,16 @@ Subcommands
         logs are left out) and exits 0.  A refusal prints `error: <message>` on
         stderr and `{"mode": "refused", "reason": "<code>"}` on stdout, and
         exits 2.  Both commands call the same function, so they cannot disagree.
+  fix-publish
+        After the driver applied fixes that came from a pull request's failing
+        checks: pushes the run branch to origin (by refspec, never forced) and
+        posts ONE comment on the pull request, generated here -- a line per
+        fix with its id, title, commit and the checks it addressed.  Records
+        what was pushed and commented on each fix (`fix.published`), so it is
+        idempotent: after a failed comment it pushes again (a no-op) and only
+        then comments; after success it prints `nothing to publish` and does
+        nothing.  Exits 2 while an item is not done or the run is blocked, 1
+        when the push or the comment fails (the push stays recorded).
   next  Prints the next pending item (an issue number or `fix-<k>`) and
         whether the conversation must be cleared before starting it.  Exits 3
         when the run is finished.
@@ -87,6 +97,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -449,6 +460,73 @@ def cmd_fix_add(args):
     state["attempts"][fid] = 0
     save(state)
     print(fid)
+
+
+PUBLISH_ATTRIBUTION = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+
+
+def publishable(state):
+    """The done fixes that came from a pull request and are not commented on yet."""
+    return [item for item in state["plan"]
+            if (item.get("fix") or {}).get("pull_request")
+            and state["status"][str(item["issue"])] == "done"
+            and not (item["fix"].get("published") or {}).get("commented")]
+
+
+def publish_comment(state, items):
+    """The body of the one comment a publish posts, generated here, not written."""
+    lines = ["Pushed the following fixes for the failing checks of this pull request:", ""]
+    for item in items:
+        fid = str(item["issue"])
+        commit = (state.get("commits") or {}).get(fid)
+        checks = ", ".join(pr_checks.label_of(c) for c in item["fix"]["pull_request"]["checks"])
+        lines.append(f"- **{fid}**: {item['title']} (commit `{(commit or 'unknown')[:9]}`); "
+                     f"addresses: {checks}")
+    lines += ["", "The checks of the new commit have not been waited for.", "",
+              PUBLISH_ATTRIBUTION]
+    return "\n".join(lines) + "\n"
+
+
+def cmd_fix_publish(args):
+    state = load()
+    not_done = [label(i["issue"]) for i in state["plan"]
+                if state["status"][str(i["issue"])] != "done"]
+    if not_done:
+        refuse("fix-publish is refused while an item is not done: " + ", ".join(not_done))
+    if state.get("blocked"):
+        refuse("fix-publish is refused while the run is blocked; resolve or unblock it first.")
+    items = publishable(state)
+    if not items:
+        print("nothing to publish")
+        return
+
+    root, branch = state.get("repo_root") or ".", state["branch"]
+    push = subprocess.run(
+        ["git", "-C", root, "push", "origin", f"refs/heads/{branch}:refs/heads/{branch}"],
+        capture_output=True, text=True)
+    if push.returncode != 0:
+        print(f"error: git push origin {branch} failed:\n{(push.stderr or push.stdout).strip()}",
+              file=sys.stderr)
+        sys.exit(1)
+    head = local_head_of(state)
+    for item in items:
+        item["fix"]["published"] = {"head": head, "pushed_at": now()}
+    save(state)
+
+    number, url = state["pull_request"].get("number"), state["pull_request"].get("url")
+    with tempfile.TemporaryDirectory() as tmp:
+        body = pathlib.Path(tmp) / "comment.md"
+        body.write_text(publish_comment(state, items))
+        comment = subprocess.run(["gh", "pr", "comment", str(number), "--body-file", str(body)],
+                                 capture_output=True, text=True, cwd=root)
+    if comment.returncode != 0:
+        print(f"error: gh pr comment on #{number} failed:\n"
+              f"{(comment.stderr or comment.stdout).strip()}", file=sys.stderr)
+        sys.exit(1)
+    for item in items:
+        item["fix"]["published"]["commented"] = True
+    save(state)
+    print(f"pushed {branch} and commented on {url}")
 
 
 def cmd_next(args):
@@ -861,6 +939,7 @@ def main():
     p.set_defaults(func=cmd_fix_add)
 
     sub.add_parser("fix-gate").set_defaults(func=cmd_fix_gate)
+    sub.add_parser("fix-publish").set_defaults(func=cmd_fix_publish)
 
     sub.add_parser("next").set_defaults(func=cmd_next)
 

@@ -20,6 +20,11 @@ asked for); an unknown number, or the variable unset, is an error.
 `gh run view <run> --job <job> --log-failed` is served from $FAKE_GH_RUN_LOGS,
 a JSON object mapping job id to log text; a job that is not there is an error.
 
+`gh pr comment <n> --body-file <f>` is appended to $FAKE_GH_PR_COMMENT_LOG (JSON
+lines with the arguments and the body) -- a file of its own, since `pr merge`
+reads $FAKE_GH_PR_LOG as a list of pull requests -- and fails when
+$FAKE_GH_PR_COMMENT_FAIL is set.
+
 Anything not faked is an error, loudly, so a test that
 reaches for an unexpected call fails instead of silently passing.
 """
@@ -130,6 +135,18 @@ if argv[:2] == ["pr", "create"]:
     with open(path, "w") as out:
         out.write("".join(json.dumps(e) + "\n" for e in entries))
     print(url)
+    sys.exit(0)
+
+if argv[:2] == ["pr", "comment"]:
+    if os.environ.get("FAKE_GH_PR_COMMENT_FAIL"):
+        sys.stderr.write("comment could not be posted\n")
+        sys.exit(1)
+    path = os.environ.get("FAKE_GH_PR_COMMENT_LOG")
+    if not path:
+        sys.stderr.write("fake gh: FAKE_GH_PR_COMMENT_LOG is not set\n")
+        sys.exit(2)
+    with open(path, "a") as out:
+        out.write(json.dumps({"args": argv[2:], "body": body_of_file()}) + "\n")
     sys.exit(0)
 
 if argv[:2] == ["pr", "merge"]:

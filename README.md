@@ -178,7 +178,8 @@ process of its own — so finish or kill it first.
               |                  from any session, while it runs
               |
    the review: /issue-pilot:fix <what you found>  ->  correct it on the same
-              branch, as many times as review turns anything up (optional)
+              branch, as many times as review turns anything up (optional;
+              also once the pull request is open, if its CI fails)
               |
      the close: /issue-pilot:pr  ->  one pull request, Closes #165 #166 #170
               (or, without GitHub, the run landed the way `landing` says)
@@ -363,10 +364,28 @@ deterministic rule `issues_plan.py` uses for issues. It lands with the run
 ends in one; there is no issue to close). A finished run's state refuses to be started over with the same issue
 list precisely so this is the way back in, not a rerun.
 
+**Fixing a pull request whose CI fails.** `/issue-pilot:fix` is also accepted
+after the pull request is open, but only when GitHub reports it open, at the
+commit the run branch is at, with at least one failing check — not because a
+review asked for changes, and not for an open pull request with nothing failing.
+That is decided by code (`issues_state.py fix-gate`, which `/issue-pilot:fix`
+runs first and obeys), never by the model reading the command. The failing
+checks and the tail of each failed log (150 lines, 5 jobs) are attached to the
+fix by code, so the unattended session has the failure in front of it. When
+`issues_run.sh --fix` has applied it, the driver pushes the run branch to
+`origin` (never forced), posts one comment on the pull request naming the fix,
+its commit and the checks it addressed, and returns to the base branch; it does
+not wait for the new checks, and if they fail again that is another
+`/issue-pilot:fix`. A failed push or comment leaves you on the run branch;
+`issues_run.sh --fix` again retries only that.
+
 `/issue-pilot:fix` refuses, before the model sees it, when the repository has
-no finished run waiting for a fix — no run at all, or one that already has a
-pull request open or has landed — and hands back `/issue-pilot:plan <your text>`, which is nearly
-always what was meant.
+no finished run waiting for a fix — no run at all, or one that landed with
+`merge`, `push` or `branch` — and hands back `/issue-pilot:plan <your text>`,
+which is nearly always what was meant. A recorded pull request gets through the
+hook, and `fix-gate` then refuses it, with the reason, when it is merged,
+closed, has checks still running, has none failing, is at another commit than
+the local run branch, or `gh` cannot answer.
 
 **Logs.** The driver's own output goes to
 `~/.claude/issue-pilot/logs/<branch>/driver.log`, and every attempt is kept
@@ -520,7 +539,7 @@ Every setting can be overridden for a single run by an environment variable
 | `/issue-pilot:run <n>...` | Asks you everything the run needs, then starts it in the background and tells the conversation when it stops (`"watch": false` turns that off). |
 | `/issue-pilot:status` | Answers at once while a run is going (is it moving, or paused or halted by the usage guard?), and gives the full report, with the usage windows, once it has stopped. |
 | `/issue-pilot:usage` | A live reading of the usage windows and what the usage guard would do with it. Read-only. |
-| `/issue-pilot:fix <finding>` | Records a review finding on a finished run and has the driver correct it on the same branch, and tells the conversation when it stops (`"watch": false` turns that off). Refuses, and suggests `/issue-pilot:plan`, when there is no run, or it already has a pull request open or has landed. |
+| `/issue-pilot:fix <finding>` | Records a review finding on a finished run and has the driver correct it on the same branch, and tells the conversation when it stops (`"watch": false` turns that off). Also accepted after the pull request is open when its checks fail (the driver then pushes and comments on it). Refuses, and suggests `/issue-pilot:plan`, when there is no run or it landed with `merge`, `push` or `branch`; refuses with a reason when the pull request has no failing check. |
 | `/issue-pilot:pr` | Opens the single pull request, if every issue is done, or lands the run the way `landing` says. |
 | `/issue-pilot:close` | Closes the issues by hand once the work is merged, when nothing closed them already. |
 
@@ -535,7 +554,7 @@ scripts/issues_run.sh --detach --no-interview 165 # run in the background
 scripts/issues_run.sh --plan-only 165 166 170     # show the plan, touch nothing
 scripts/issues_run.sh --pr 165 166                # finish the run too (pull request or landing)
 scripts/issues_run.sh --resume                    # retry the blocked issue
-scripts/issues_run.sh --fix                       # apply a pending review fix (issues_state.py fix-add)
+scripts/issues_run.sh --fix                       # apply a pending review fix (issues_state.py fix-add); a pull-request fix is then pushed and commented
 ```
 
 The driver fast-forwards the local base branch to `origin/<base>` and cuts the

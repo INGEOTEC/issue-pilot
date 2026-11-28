@@ -112,19 +112,33 @@ class RequireRequest(unittest.TestCase):
         self.assertEqual(out.returncode, 2)
         self.assertIn("no finished run to fix", out.stderr)
         self.assertIn("/issue-pilot:plan add a --format flag", out.stderr)
-        self.assertNotIn("pull request by hand", out.stderr)
+        self.assertNotIn("already landed", out.stderr)
 
     def test_a_fix_text_with_braces_is_echoed_untouched(self):
         out = self.hook({"prompt": "/issue-pilot:fix handle {} and {x} in the name"})
         self.assertEqual(out.returncode, 2)
         self.assertIn("/issue-pilot:plan handle {} and {x} in the name", out.stderr)
 
-    def test_a_fix_on_a_run_with_a_pull_request_is_refused_too(self):
-        self.write_state(pull_request={"number": 9, "url": "https://example.com/9"})
-        out = self.hook({"prompt": "/issue-pilot:fix add a --format flag"})
-        self.assertEqual(out.returncode, 2)
-        self.assertIn("/issue-pilot:plan add a --format flag", out.stderr)
-        self.assertIn("into that pull\n  request by hand", out.stderr)
+    def test_a_fix_on_a_run_with_a_pull_request_goes_through(self):
+        # Whether its checks are failing needs the network: that is fix-gate's
+        # decision, made by the command, not by this hook.  A record with no
+        # `kind` is a pull request.
+        for record in ({"number": 9, "url": "https://example.com/9"},
+                       {"number": 9, "url": "https://example.com/9", "kind": "pull_request"}):
+            with self.subTest(record=record):
+                self.write_state(pull_request=record)
+                out = self.hook({"prompt": "/issue-pilot:fix add a --format flag"})
+                self.assertEqual(out.returncode, 0)
+                self.assertEqual(out.stderr, "")
+
+    def test_a_fix_on_a_run_that_landed_another_way_is_refused(self):
+        for kind in ("merge", "push", "branch"):
+            with self.subTest(kind=kind):
+                self.write_state(pull_request={"url": "described " + kind, "kind": kind})
+                out = self.hook({"prompt": "/issue-pilot:fix add a --format flag"})
+                self.assertEqual(out.returncode, 2)
+                self.assertIn("/issue-pilot:plan add a --format flag", out.stderr)
+                self.assertIn("already landed", out.stderr)
 
     def test_a_fix_on_a_run_without_a_pull_request_goes_through(self):
         # Finished, or with pending/blocked items: fix.md step 1 tells those apart.
@@ -134,7 +148,7 @@ class RequireRequest(unittest.TestCase):
         self.assertEqual(out.stderr, "")
 
     def test_the_fix_is_looked_up_from_a_subdirectory_of_the_repository(self):
-        self.write_state(pull_request={"number": 9})
+        self.write_state(pull_request={"number": 9, "kind": "merge"})
         sub = self.repo / "pkg" / "deep"
         sub.mkdir(parents=True)
         out = self.hook({"prompt": "/issue-pilot:fix x", "cwd": str(sub)})
@@ -177,7 +191,7 @@ class RequireRequest(unittest.TestCase):
         del self.env["ISSUE_PILOT_HOME"]
         self.env["CLAUDE_CONFIG_DIR"] = str(self.home.parent / "claude-dir")
         self.home = self.home.parent / "claude-dir" / "issue-pilot"
-        self.write_state(pull_request={"number": 9})
+        self.write_state(pull_request={"number": 9, "kind": "merge"})
         self.assertEqual(self.hook({"prompt": "/issue-pilot:fix x"}).returncode, 2)
 
     def test_a_bare_fix_and_plan_do_not_depend_on_the_state(self):

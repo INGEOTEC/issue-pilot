@@ -49,7 +49,11 @@
 #   issues_run.sh --plan-only 165 166   # show which issues would share a conversation
 #   issues_run.sh --resume              # continue, retrying a blocked issue once
 #   issues_run.sh --fix                 # apply a pending review fix (issues_state.py fix-add)
-#                                        # to a finished run; --detach works, no notes needed
+#                                        # to a finished run; --detach works, no notes needed.
+#                                        # When the run has a pull request (the fix answers its
+#                                        # failing checks) it then pushes the run branch, comments
+#                                        # on the pull request and returns to the base branch;
+#                                        # run again, it retries whatever of that failed
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -700,7 +704,33 @@ EOF
   echo "=== $(label "$issue") done ==="
 done
 
-if [[ $OPEN_PR -eq 1 ]]; then
+# A review fix that answers the failing checks of a pull request is not the
+# end of a run waiting for /issue-pilot:pr: the pull request exists already, so
+# the driver itself pushes the run branch and comments on it (issues_state.py
+# fix-publish, which decides everything and is idempotent, so this is also the
+# retry when the push or the comment failed last time).  A --fix on a run with
+# no pull request does none of this.
+pull_request_kind() {
+  python3 "$STATE" show | python3 -c '
+import json, sys
+pr = json.load(sys.stdin).get("pull_request")
+print((pr.get("kind") or "pull_request") if pr else "")'
+}
+
+PUBLISHED=0
+if [[ $FIX -eq 1 && "$(pull_request_kind)" == pull_request ]]; then
+  echo "=== publishing the fix to the pull request ==="
+  if python3 "$STATE" fix-publish; then
+    PUBLISHED=1
+  else
+    echo "publishing failed; staying on $BRANCH. issues_run.sh --fix retries the publishing." >&2
+    exit 1
+  fi
+fi
+
+if [[ $PUBLISHED -eq 1 ]]; then
+  :
+elif [[ $OPEN_PR -eq 1 ]]; then
   echo "=== opening the pull request ==="
   # The pull request needs the state and the git log, not anybody's context.
   claude -p "/issue-pilot:pr" "${CLAUDE_ARGS[@]}" --permission-mode acceptEdits \
@@ -725,7 +755,8 @@ fi
 # work is on the remote and the review is over.  That is decided from the
 # `pull_request` the pr session records in the state, not from whichever branch
 # that session left checked out -- so a pr session that failed leaves you on the
-# work.
+# work.  A fix published to its pull request (fix-publish) is the same thing:
+# the work is on the remote.
 return_to_base() {
   [[ -n "${BASE:-}" ]] || return 0
   if git show-ref --verify --quiet "refs/heads/$BASE"; then
@@ -739,7 +770,9 @@ return_to_base() {
       return 0
     }
   fi
-  if [[ "$(cfg landing)" == pull_request || -z "$(cfg landing)" ]]; then
+  if [[ $PUBLISHED -eq 1 ]]; then
+    echo "fix pushed and commented on the pull request; back on $BASE, the work is on branch $BRANCH"
+  elif [[ "$(cfg landing)" == pull_request || -z "$(cfg landing)" ]]; then
     echo "pull request opened; back on $BASE, the work is on branch $BRANCH"
   else
     echo "run landed; back on $BASE, the work is on branch $BRANCH"
@@ -750,7 +783,7 @@ pull_request_recorded() {
   python3 "$STATE" show | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("pull_request") else 1)'
 }
 
-if [[ $OPEN_PR -eq 1 ]] && pull_request_recorded; then
+if [[ $PUBLISHED -eq 1 ]] || { [[ $OPEN_PR -eq 1 ]] && pull_request_recorded; }; then
   return_to_base
 else
   if [[ $OPEN_PR -eq 1 ]]; then

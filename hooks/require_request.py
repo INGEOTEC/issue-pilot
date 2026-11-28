@@ -9,14 +9,19 @@ issue -- or the review fix -- first is that the run is based on what was SAID;
 one produced from an empty request is the model guessing what somebody might
 have wanted, which is exactly the failure this workflow exists to prevent.
 
-A fix is recorded on a run that finished without a pull request; typed with
-nothing of the sort behind it -- no run state for the repository, or one whose
-pull request is already open -- it is nearly always /issue-pilot:plan that was
-meant, so the refusal hands that command back with the same text.
+A fix is recorded on a run that finished and has no pull request yet, or whose
+pull request is failing its checks; typed with nothing of the sort behind it --
+no run state for the repository, or one that already landed (merge, push or
+branch) -- it is nearly always /issue-pilot:plan that was meant, so the refusal
+hands that command back with the same text.  Whether the checks of a recorded
+pull request are failing needs the network, so the hook lets that case through:
+that decision belongs to `issues_state.py fix-gate`, which the command runs
+first, not to a hook with a 10 second budget that must never get in the way.
 
 Reads the hook payload on stdin and exits 2 -- block, show stderr -- when the
 prompt is /issue-pilot:plan or /issue-pilot:fix with nothing after it, or a
-/issue-pilot:fix in a repository with no run waiting for one.  Anything else,
+/issue-pilot:fix in a repository with no run waiting for one (no run, or one
+that landed with merge, push or branch).  Anything else,
 including a payload it cannot parse and any doubt about the repository or its
 state, exits 0: this hook must never get in the way of any other prompt.
 """
@@ -47,15 +52,15 @@ FIX_MESSAGE = """issue-pilot: /issue-pilot:fix needs to be told what the review 
 FIX_NO_RUN_MESSAGE = """issue-pilot: /issue-pilot:fix has no finished run to fix here.
 
   A review fix corrects the branch of a run that has finished and has no pull
-  request yet.  This repository has no such run.  If you meant to plan new
-  work, that is /issue-pilot:plan:
+  request yet, or whose pull request is failing its checks.  This repository
+  has no such run.  If you meant to plan new work, that is /issue-pilot:plan:
 
     /issue-pilot:plan {text}
 """
 
-FIX_PR_LINE = """
-  If this was a finding on the open pull request, it goes into that pull
-  request by hand (a commit and a comment), not through this command.
+FIX_LANDED_LINE = """
+  This run already landed (merged, pushed or kept as a branch), so a finding
+  on it goes in by hand, not through this command.
 """
 
 # Installed as a plugin the commands are /issue-pilot:plan and /issue-pilot:fix;
@@ -103,8 +108,11 @@ def fix_without_run(cwd, text):
         if not path.exists():
             return FIX_NO_RUN_MESSAGE.format(text=text)
         state = json.loads(path.read_text())
-        if isinstance(state, dict) and state.get("pull_request"):
-            return FIX_NO_RUN_MESSAGE.format(text=text) + FIX_PR_LINE
+        pull_request = state.get("pull_request") if isinstance(state, dict) else None
+        # A record with no `kind` is a pull request; for those the network
+        # decides (fix-gate), not this hook.
+        if pull_request and pull_request.get("kind", "pull_request") != "pull_request":
+            return FIX_NO_RUN_MESSAGE.format(text=text) + FIX_LANDED_LINE
     except Exception:
         pass
     return None
