@@ -29,6 +29,11 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   its commit and the checks it addressed, and returns to the base branch. It does
   not wait for the new checks. If the push or the comment fails it exits 1 on the
   run branch, and running `issues_run.sh --fix` again retries only what failed.
+  The same publishing happens when a blocked fix is finished with `--resume`;
+  `fix-publish` exits 3 when nothing was waiting, and the driver then says so
+  instead of claiming a push. `status` names `issues_run.sh --fix` as the next
+  step while a done fix is unpublished, and `fix-gate` refuses a new fix then
+  (`fix_unpublished`) instead of telling you to push by hand.
 
 ### Changed
 

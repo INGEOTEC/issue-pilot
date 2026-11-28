@@ -443,6 +443,19 @@ class FixAfterPullRequest(RunState):
                 "status": status, "conclusion": conclusion,
                 "detailsUrl": "https://github.com/o/r/actions/runs/9/job/%d" % job}
 
+    def edit_state(self, edit):
+        path = pathlib.Path(self.run_script("issues_state.py", "path").stdout.strip())
+        state = json.loads(path.read_text())
+        edit(state)
+        path.write_text(json.dumps(state))
+
+    def mark_published(self, fid):
+        """As if the driver had pushed and commented for `fid`."""
+        def edit(state):
+            item = next(i for i in state["plan"] if i["issue"] == fid)
+            item["fix"]["published"] = {"head": self.head, "pushed_at": "now", "commented": True}
+        self.edit_state(edit)
+
     def gate(self, check=False):
         return self.run_script("issues_state.py", "fix-gate", check=check)
 
@@ -503,8 +516,9 @@ class FixAfterPullRequest(RunState):
         self.assertTrue(log.endswith("line 399"))
 
         self.env["FAKE_GH_RUN_LOGS"] = "{}"
-        # The first fix is still pending: finish it so the gate looks again.
+        # The first fix is still pending: finish and publish it so the gate looks again.
         self.run_script("issues_state.py", "done", "fix-1")
+        self.mark_published("fix-1")
         self.serve([self.check()], logs={})
         out = self.fix_add(check=False)
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -571,7 +585,23 @@ class FixAfterPullRequest(RunState):
         self.fix_add()
         self.assert_refused("fix_pending", "fix-1")
         self.run_script("issues_state.py", "done", "fix-1")
+        self.assert_refused("fix_unpublished", "issues_run.sh --fix")
+        self.mark_published("fix-1")
         self.assertEqual(self.gate().returncode, 0)
+
+    def test_an_unpublished_fix_is_refused_before_github_is_asked(self):
+        # Review fix-1: applied locally, not pushed yet, so the run branch is
+        # ahead of the pull request; "push or pull first" would send the user to
+        # push by hand, and the driver is what publishes.
+        self.failing()
+        self.fix_add()
+        self.run_script("issues_state.py", "done", "fix-1")
+        self.env.pop("FAKE_GH_PR_VIEW")                      # any call to gh would say gh_failed
+        self.assert_refused("fix_unpublished", "fix-1")
+        self.assertNotIn("push or pull", self.gate().stderr)
+        self.edit_state(lambda s: s["plan"][-1]["fix"].update(
+            published={"head": self.head, "pushed_at": "now"}))   # pushed, comment failed
+        self.assert_refused("fix_unpublished", "fix-1")
 
     def test_the_old_refusals_come_first(self):
         self.init()
@@ -664,18 +694,25 @@ class FixPublish(FixAfterPullRequest):
         self.applied_fix()
         self.publish()
         before = self.state()
-        out = self.publish()
-        self.assertEqual(out.stdout.strip(), "nothing to publish")
+        out = self.publish(check=False)
+        self.assertEqual((out.returncode, out.stdout.strip()), (3, "nothing to publish"))
         self.assertEqual(len(self.comments()), 1)
         self.assertEqual(self.state(), before)
+
+    def test_nothing_to_publish_has_its_own_exit_status(self):
+        # The driver tells "pushed and commented" from "nothing was waiting" by
+        # the exit status (0 vs 3), not by reading the words.
+        self.applied_fix()
+        self.assertEqual(self.publish(check=False).returncode, 0)
+        self.assertEqual(self.publish(check=False).returncode, 3)
 
     def test_with_nothing_to_publish_it_calls_neither_git_push_nor_gh(self):
         self.finish_all()
         self.fix_add()                                  # a review fix: no pull request
         self.run_script("issues_state.py", "done", "fix-1")
         self.env["PATH"] = self.path_without_gh()
-        out = self.publish()
-        self.assertEqual(out.stdout.strip(), "nothing to publish")
+        out = self.publish(check=False)
+        self.assertEqual((out.returncode, out.stdout.strip()), (3, "nothing to publish"))
         self.assertEqual(self.origin_branch(), "")
 
     def test_it_is_refused_while_an_item_is_not_done(self):
@@ -717,21 +754,61 @@ class FixPublish(FixAfterPullRequest):
         self.publish()
         self.assertEqual(len(self.comments()), 1)
         self.assertTrue(self.state()["plan"][-1]["fix"]["published"]["commented"])
-        self.assertEqual(self.publish().stdout.strip(), "nothing to publish")
+        again = self.publish(check=False)
+        self.assertEqual((again.returncode, again.stdout.strip()), (3, "nothing to publish"))
         self.assertEqual(len(self.comments()), 1)
 
     def test_the_comment_lists_every_fix_that_was_waiting(self):
+        # The gate admits one pull-request fix at a time, so a second waiting
+        # fix is made by hand here: publish itself still handles several.
         self.applied_fix()
         self.publish(env={"FAKE_GH_PR_COMMENT_FAIL": "1"}, check=False)
-        # Another failure on the same head, once the first fix is done.
-        self.serve([self.check()], head=self.commit)
-        self.fix_add(description="and the lint")
-        self.run_script("issues_state.py", "done", "fix-2", "--commit", self.commit)
+
+        def add_second(state):
+            second = json.loads(json.dumps(state["plan"][-1]))
+            second["issue"], second["title"] = "fix-2", "and the lint"
+            second["fix"].pop("published")
+            state["plan"].append(second)
+            state["status"]["fix-2"] = "done"
+            state["attempts"]["fix-2"] = 0
+            state["commits"]["fix-2"] = self.commit
+        self.edit_state(add_second)
         self.publish()
         body = self.comments()[0]["body"]
         self.assertIn("**fix-1**", body)
         self.assertIn("**fix-2**", body)
         self.assertEqual(len(self.comments()), 1)
+
+
+    def status_last_line(self):
+        lines = [l for l in self.run_script("issues_state.py", "status").stdout.splitlines()
+                 if l.strip()]
+        return next(l for l in lines if l.startswith(("every ", "pending")))
+
+    def test_status_says_what_is_next_once_every_item_is_done(self):
+        # No pull request: as ever.
+        self.finish_all()
+        self.assertEqual(self.status_last_line(),
+                         "every issue is done -- open the pull request with /issue-pilot:pr")
+        # A pull request and nothing waiting: it is open already, say where.
+        self.record_pull_request()
+        line = self.status_last_line()
+        self.assertEqual(line, "every item is done -- the pull request is https://github.com/o/r/pull/7")
+
+    def test_status_sends_an_unpublished_fix_to_the_driver_not_to_a_new_pull_request(self):
+        self.applied_fix()
+        line = self.status_last_line()
+        self.assertIn("fix-1", line)
+        self.assertIn("issues_run.sh --fix", line)
+        self.assertNotIn("open the pull request", line)
+        self.publish()
+        self.assertEqual(self.status_last_line(),
+                         "every item is done -- the pull request is https://github.com/o/r/pull/7")
+
+    def test_status_of_a_landed_run_is_unchanged(self):
+        self.record_pull_request(kind="merge")
+        self.assertEqual(self.status_last_line(),
+                         "every issue is done -- open the pull request with /issue-pilot:pr")
 
 
 class QuickHelpers(PilotTestCase):

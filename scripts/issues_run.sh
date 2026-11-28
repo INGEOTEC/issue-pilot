@@ -708,8 +708,10 @@ done
 # end of a run waiting for /issue-pilot:pr: the pull request exists already, so
 # the driver itself pushes the run branch and comments on it (issues_state.py
 # fix-publish, which decides everything and is idempotent, so this is also the
-# retry when the push or the comment failed last time).  A --fix on a run with
-# no pull request does none of this.
+# retry when the push or the comment failed last time).  It happens after
+# --fix and after --resume alike: a fix that blocked and was finished by
+# --resume is published too (review fix-1).  A first run, and a --fix or
+# --resume on a run with no pull request, do none of this.
 pull_request_kind() {
   python3 "$STATE" show | python3 -c '
 import json, sys
@@ -717,18 +719,24 @@ pr = json.load(sys.stdin).get("pull_request")
 print((pr.get("kind") or "pull_request") if pr else "")'
 }
 
+# PUBLISHED: 0 = nothing of this ran, 1 = pushed and commented, 2 = it ran and
+# nothing was waiting.  fix-publish says which with its exit status (3 is
+# "nothing to publish"), not by prose the driver would have to read.
 PUBLISHED=0
-if [[ $FIX -eq 1 && "$(pull_request_kind)" == pull_request ]]; then
+if [[ ( $FIX -eq 1 || $RESUME -eq 1 ) && "$(pull_request_kind)" == pull_request ]]; then
   echo "=== publishing the fix to the pull request ==="
-  if python3 "$STATE" fix-publish; then
-    PUBLISHED=1
-  else
-    echo "publishing failed; staying on $BRANCH. issues_run.sh --fix retries the publishing." >&2
-    exit 1
-  fi
+  publish_rc=0
+  python3 "$STATE" fix-publish || publish_rc=$?
+  case "$publish_rc" in
+    0) PUBLISHED=1;;
+    3) PUBLISHED=2;;
+    *)
+      echo "publishing failed; staying on $BRANCH. issues_run.sh --fix retries the publishing." >&2
+      exit 1;;
+  esac
 fi
 
-if [[ $PUBLISHED -eq 1 ]]; then
+if [[ $PUBLISHED -ne 0 ]]; then
   :
 elif [[ $OPEN_PR -eq 1 ]]; then
   echo "=== opening the pull request ==="
@@ -772,6 +780,8 @@ return_to_base() {
   fi
   if [[ $PUBLISHED -eq 1 ]]; then
     echo "fix pushed and commented on the pull request; back on $BASE, the work is on branch $BRANCH"
+  elif [[ $PUBLISHED -eq 2 ]]; then
+    echo "nothing needed publishing to the pull request; back on $BASE, the work is on branch $BRANCH"
   elif [[ "$(cfg landing)" == pull_request || -z "$(cfg landing)" ]]; then
     echo "pull request opened; back on $BASE, the work is on branch $BRANCH"
   else
@@ -783,7 +793,7 @@ pull_request_recorded() {
   python3 "$STATE" show | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("pull_request") else 1)'
 }
 
-if [[ $PUBLISHED -eq 1 ]] || { [[ $OPEN_PR -eq 1 ]] && pull_request_recorded; }; then
+if [[ $PUBLISHED -ne 0 ]] || { [[ $OPEN_PR -eq 1 ]] && pull_request_recorded; }; then
   return_to_base
 else
   if [[ $OPEN_PR -eq 1 ]]; then

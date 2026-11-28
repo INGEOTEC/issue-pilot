@@ -770,7 +770,33 @@ class FixPublishesToPullRequest(PilotTestCase):
         self.assertEqual(len(self.comments()), 1)
         self.assertEqual(len(self.claude_calls()), 1)
         self.assertIn("nothing to publish", out.stdout)
+        # Review fix-1: it must not claim a push that did not happen.
+        self.assertNotIn("pushed and commented", out.stdout)
+        self.assertIn("nothing needed publishing", out.stdout)
         self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), "main")
+
+    def test_a_blocked_fix_finished_by_resume_is_published_too(self):
+        # Review fix-1: --resume is the documented way out of a blocked fix.
+        self.failing_pull_request()
+        out = self.run_driver("--fix", env=self.plan("block"))
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(self.comments(), [])
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), "issues-1")
+
+        out = self.run_driver("--resume", check=True)
+        fix_commit = self.state()["commits"]["fix-1"]
+        self.assertEqual(self.origin_tip(), fix_commit)
+        self.assertEqual(len(self.comments()), 1)
+        self.assertIn("fix-1", self.comments()[0]["body"])
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), "main")
+        self.assertIn("pushed and commented", out.stdout)
+        self.assertNotIn("open the pull request", out.stdout)
+
+    def test_a_first_run_never_publishes(self):
+        out = self.run_driver("--no-interview", "1", check=True)
+        self.assertNotIn("publishing the fix", out.stdout)
+        self.assertEqual(self.comments(), [])
+        self.assertEqual(self.origin_tip(), "")
 
     def test_a_failed_comment_stops_on_the_run_branch_and_the_next_fix_completes_it(self):
         self.failing_pull_request()

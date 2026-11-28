@@ -117,7 +117,8 @@ Omit `--issues` when the fix names no issue. This prints the fix's id
 (`fix-1`, `fix-2`, ...) and appends it, `pending`, to the plan. It decides again
 with the same gate as step 1, so it is refused (exit 2, with a reason) when an
 issue is not `done`, the run is blocked, the run landed with `merge`, `push` or
-`branch`, a fix that came from the pull request is still pending, GitHub no
+`branch`, a fix that came from the pull request is still pending or applied but
+not yet pushed and commented on it (`issues_run.sh --fix` publishes it), GitHub no
 longer reports the pull request as open with failing checks at the run branch's
 commit (merged, closed, still running, nothing failing, no checks, another
 commit, `gh` failing), a named issue is not part of the run, or the description

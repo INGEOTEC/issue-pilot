@@ -377,7 +377,10 @@ fix by code, so the unattended session has the failure in front of it. When
 its commit and the checks it addressed, and returns to the base branch; it does
 not wait for the new checks, and if they fail again that is another
 `/issue-pilot:fix`. A failed push or comment leaves you on the run branch;
-`issues_run.sh --fix` again retries only that.
+`issues_run.sh --fix` again retries only that. The same publishing happens when
+a blocked fix is finished with `issues_run.sh --resume`, and `status` says
+`issues_run.sh --fix` is the next step while a done fix is waiting to be
+published.
 
 `/issue-pilot:fix` refuses, before the model sees it, when the repository has
 no finished run waiting for a fix — no run at all, or one that landed with
@@ -385,7 +388,9 @@ no finished run waiting for a fix — no run at all, or one that landed with
 which is nearly always what was meant. A recorded pull request gets through the
 hook, and `fix-gate` then refuses it, with the reason, when it is merged,
 closed, has checks still running, has none failing, is at another commit than
-the local run branch, or `gh` cannot answer.
+the local run branch, `gh` cannot answer, or an earlier fix of that kind is
+still pending or applied but not yet published (`issues_run.sh --fix` publishes
+it; do not push by hand).
 
 **Logs.** The driver's own output goes to
 `~/.claude/issue-pilot/logs/<branch>/driver.log`, and every attempt is kept

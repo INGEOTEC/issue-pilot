@@ -35,9 +35,11 @@ Subcommands
         fix with its id, title, commit and the checks it addressed.  Records
         what was pushed and commented on each fix (`fix.published`), so it is
         idempotent: after a failed comment it pushes again (a no-op) and only
-        then comments; after success it prints `nothing to publish` and does
-        nothing.  Exits 2 while an item is not done or the run is blocked, 1
-        when the push or the comment fails (the push stays recorded).
+        then comments.  Exits 0 once it pushed and commented, 3 (as `next` does
+        for "nothing left") with `nothing to publish` on stdout when nothing was
+        waiting, so the driver tells the two apart without reading prose; 2
+        while an item is not done or the run is blocked, 1 when the push or the
+        comment fails (the push stays recorded).
   next  Prints the next pending item (an issue number or `fix-<k>`) and
         whether the conversation must be cleared before starting it.  Exits 3
         when the run is finished.
@@ -381,6 +383,17 @@ def fix_gate(state):
                 f"{label(pending[0])} still has to correct the failing checks of the "
                 "pull request; apply it with issues_run.sh --fix first.", None)
 
+    # Correcting review finding (review fix-1): a done fix that was applied
+    # locally but not yet pushed and commented leaves the run branch ahead of
+    # the pull request, which would read as a head mismatch and send the user to
+    # push by hand.  The way out is the driver, which records what it published.
+    unpublished = publishable(state)
+    if unpublished:
+        return ("refused", "fix_unpublished",
+                f"{label(unpublished[0]['issue'])} is applied but not yet published to pull "
+                f"request #{pr.get('number')}; issues_run.sh --fix pushes the branch and "
+                "comments on it (do not push by hand).", None)
+
     if not pr.get("number"):
         return ("refused", "gh_failed",
                 f"the pull request {pr.get('url')} was recorded without a number, "
@@ -462,6 +475,7 @@ def cmd_fix_add(args):
     print(fid)
 
 
+PUBLISH_NOTHING = 3   # fix-publish's exit status when nothing was waiting
 PUBLISH_ATTRIBUTION = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
 
 
@@ -498,7 +512,7 @@ def cmd_fix_publish(args):
     items = publishable(state)
     if not items:
         print("nothing to publish")
-        return
+        sys.exit(PUBLISH_NOTHING)
 
     root, branch = state.get("repo_root") or ".", state["branch"]
     push = subprocess.run(
@@ -720,7 +734,17 @@ def cmd_status(args):
         print(f"logs: {log_dir(state)}")
         print("retry it with: issues_run.sh --resume")
     elif all(v == "done" for v in state["status"].values()):
-        if landing_of(state) == "pull_request":
+        pr = state.get("pull_request")
+        if pr and pr.get("kind", "pull_request") == "pull_request":
+            waiting = publishable(state)
+            if waiting:
+                print("every item is done, but " +
+                      ", ".join(label(i["issue"]) for i in waiting) +
+                      f" not yet published to the pull request {pr['url']} -- "
+                      "issues_run.sh --fix pushes the branch and comments on it")
+            else:
+                print(f"every item is done -- the pull request is {pr['url']}")
+        elif landing_of(state) == "pull_request":
             print("every issue is done -- open the pull request with /issue-pilot:pr")
         else:
             print("every issue is done -- finish the run with /issue-pilot:pr")
