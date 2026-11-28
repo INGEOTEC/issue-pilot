@@ -153,6 +153,13 @@ done before redoing it, tests green before any commit — applies unchanged:
 - **Step 7 (blocking).** `issues_state.py block fix-<k> --reason '...'`, same as
   for an issue — no comment, since a fix that names no issue has nowhere
   to put one.
+- **A fix that came from a pull request.** When the `fix` object has a
+  `pull_request`, the run's pull request was failing its checks: the failing
+  checks and the tail of their failed logs are at the end of the description,
+  under "Failing checks on pull request". Reproduce the failure locally before
+  fixing it when it can be reproduced (run the failing test or command), and
+  make sure it passes afterwards. Do **not** push and do **not** comment on the
+  pull request: the driver does both, once, after the fix is marked done.
 
 Do not open a pull request here, and do not start any other issue: the driver
 (`issues_run.sh`) decides what comes next and whether the conversation is

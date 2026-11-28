@@ -313,13 +313,27 @@ class FixItems(RunState):
         self.assertEqual([p["issue"] for p in self.state()["plan"][-2:]],
                          ["fix-1", "fix-2"])
 
-    def test_fix_add_is_refused_once_a_pull_request_is_recorded(self):
+    def test_fix_add_is_refused_once_the_run_is_landed(self):
+        # `merge`, `push` and `branch` end the run for good; only a pull request
+        # with failing checks is taken back (see FixAfterPullRequest).
+        for kind in ("merge", "push", "branch"):
+            with self.subTest(kind=kind):
+                self.finish_all()
+                self.run_script("issues_state.py", "pr", "described " + kind, "--kind", kind,
+                                "--base", "main", "--closes-automatically")
+                out = self.fix_add(check=False)
+                self.assertEqual(out.returncode, 2)
+                self.assertIn("landed", out.stderr)
+                self.assertEqual(len(self.state()["plan"]), 3)
+                next(self.home.glob("state/issues-run-*.json")).unlink()
+
+    def test_fix_add_is_refused_for_a_pull_request_that_is_not_failing(self):
         self.finish_all()
         self.run_script("issues_state.py", "pr", "https://gh/pr/1",
                         "--number", "1", "--base", "main", "--closes-automatically")
-        out = self.fix_add(check=False)
+        out = self.fix_add(check=False)       # gh has no such pull request: it fails
         self.assertEqual(out.returncode, 2)
-        self.assertIn("pull request", out.stderr)
+        self.assertIn("pull request #1", out.stderr)
 
     def test_fix_add_is_refused_while_an_issue_is_still_pending(self):
         self.init()
@@ -388,6 +402,413 @@ class FixItems(RunState):
         out = self.run_script("issues_state.py", "status").stdout
         self.assertIn("fix-1", out)
         self.assertIn("do the thing better", out)
+
+
+HEAD_ARG = "issues-1-2-3"
+
+
+class FixAfterPullRequest(RunState):
+    """`fix-add` and `fix-gate` once a pull request is recorded.
+
+    One function decides (`fix_gate`), and GitHub is only asked when a pull
+    request is recorded, through the fake `gh` and its two variables.
+    """
+
+    description_file = FixItems.description_file
+    fix_add = FixItems.fix_add
+    finish_all = FixItems.finish_all
+
+    def setUp(self):
+        super().setUp()
+        self.git("branch", HEAD_ARG)
+        self.head = self.git("rev-parse", HEAD_ARG)
+
+    def record_pull_request(self, number=7, kind=None):
+        args = ["pr", "https://github.com/o/r/pull/%d" % number, "--number", str(number),
+                "--base", "main", "--closes-automatically"]
+        if kind:
+            args = ["pr", "described " + kind, "--kind", kind, "--base", "main"]
+        self.finish_all()
+        self.run_script("issues_state.py", *args)
+
+    def serve(self, checks, state="OPEN", head=None, number=7, logs=None):
+        pull = {"number": number, "url": "https://github.com/o/r/pull/%d" % number,
+                "state": state, "headRefOid": head or self.head, "headRefName": HEAD_ARG,
+                "statusCheckRollup": checks}
+        self.env["FAKE_GH_PR_VIEW"] = json.dumps({str(number): pull})
+        self.env["FAKE_GH_RUN_LOGS"] = json.dumps(logs or {})
+
+    def check(self, name="tests (3.10)", conclusion="FAILURE", status="COMPLETED", job=5):
+        return {"__typename": "CheckRun", "name": name, "workflowName": "CI",
+                "status": status, "conclusion": conclusion,
+                "detailsUrl": "https://github.com/o/r/actions/runs/9/job/%d" % job}
+
+    def edit_state(self, edit):
+        path = pathlib.Path(self.run_script("issues_state.py", "path").stdout.strip())
+        state = json.loads(path.read_text())
+        edit(state)
+        path.write_text(json.dumps(state))
+
+    def mark_published(self, fid):
+        """As if the driver had pushed and commented for `fid`."""
+        def edit(state):
+            item = next(i for i in state["plan"] if i["issue"] == fid)
+            item["fix"]["published"] = {"head": self.head, "pushed_at": "now", "commented": True}
+        self.edit_state(edit)
+
+    def gate(self, check=False):
+        return self.run_script("issues_state.py", "fix-gate", check=check)
+
+    def failing(self, logs=None):
+        self.record_pull_request()
+        self.serve([self.check(), self.check("lint", "SUCCESS", job=6)],
+                   logs=logs if logs is not None else {"5": "FAILED test_x\nboom\n"})
+
+    def test_without_a_pull_request_the_gate_is_review_and_gh_is_not_called(self):
+        self.finish_all()
+        self.env["PATH"] = self.path_without_gh()         # any call to gh would fail
+        out = self.gate(check=True)
+        self.assertEqual(json.loads(out.stdout), {"mode": "review"})
+        self.fix_add()
+        self.assertEqual(self.state()["plan"][-1]["issue"], "fix-1")
+        self.assertNotIn("pull_request", self.state()["plan"][-1]["fix"])
+
+    def test_a_failing_pull_request_opens_the_gate_and_fix_add_appends_a_fix(self):
+        self.failing()
+        out = self.gate(check=True)
+        verdict = json.loads(out.stdout)
+        self.assertEqual(verdict["mode"], "pr_failure")
+        self.assertEqual(verdict["pull_request"]["number"], 7)
+        self.assertNotIn("log", verdict["pull_request"]["checks"][0])
+        self.assertEqual(self.fix_add(issues=[2]).stdout.strip(), "fix-1")
+        state = self.state()
+        self.assertEqual(state["status"]["fix-1"], "pending")
+        self.assertEqual(state["plan"][-1]["depends_on"], [2])
+
+    def test_the_fix_carries_the_evidence(self):
+        self.failing()
+        self.fix_add(description="make the tests pass\nmore detail")
+        item = self.state()["plan"][-1]
+        evidence = item["fix"]["pull_request"]
+        self.assertEqual((evidence["number"], evidence["url"], evidence["head"]),
+                         (7, "https://github.com/o/r/pull/7", self.head))
+        self.assertEqual(len(evidence["checks"]), 1)
+        check = evidence["checks"][0]
+        self.assertEqual((check["name"], check["workflow"], check["result"], check["url"]),
+                         ("tests (3.10)", "CI", "FAILURE",
+                          "https://github.com/o/r/actions/runs/9/job/5"))
+        self.assertEqual(check["log"], "FAILED test_x\nboom")
+        description = item["fix"]["description"]
+        self.assertTrue(description.startswith("make the tests pass\nmore detail\n\n"))
+        self.assertIn("## Failing checks on pull request #7", description)
+        self.assertIn("- CI / tests (3.10): FAILURE", description)
+        self.assertTrue(description.rstrip().endswith("```"))
+        self.assertIn("boom", description)
+        self.assertEqual(item["title"], "make the tests pass")
+        _, payload = self.next_issue()
+        self.assertIn("boom", payload["fix"]["description"])
+
+    def test_a_long_log_is_cut_and_a_missing_one_is_noted_without_refusing(self):
+        self.failing(logs={"5": "\n".join("line %d" % k for k in range(400))})
+        self.fix_add()
+        log = self.state()["plan"][-1]["fix"]["pull_request"]["checks"][0]["log"]
+        self.assertEqual(len(log.splitlines()), 150)
+        self.assertTrue(log.endswith("line 399"))
+
+        self.env["FAKE_GH_RUN_LOGS"] = "{}"
+        # The first fix is still pending: finish and publish it so the gate looks again.
+        self.run_script("issues_state.py", "done", "fix-1")
+        self.mark_published("fix-1")
+        self.serve([self.check()], logs={})
+        out = self.fix_add(check=False)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        fix = self.state()["plan"][-1]["fix"]
+        self.assertIsNone(fix["pull_request"]["checks"][0]["log"])
+        self.assertIn("no log", fix["pull_request"]["checks"][0]["log_note"])
+        self.assertIn("no log", fix["description"])
+
+    def assert_refused(self, reason, text):
+        before = self.state()
+        gate = self.gate()
+        self.assertEqual(gate.returncode, 2)
+        self.assertEqual(json.loads(gate.stdout), {"mode": "refused", "reason": reason})
+        self.assertIn(text, gate.stderr)
+        add = self.fix_add(check=False)
+        self.assertEqual(add.returncode, 2)
+        self.assertEqual(add.stderr, gate.stderr)
+        self.assertEqual(self.state(), before)
+
+    def test_every_other_state_of_the_pull_request_is_refused_with_its_reason(self):
+        self.record_pull_request()
+        ok, bad = self.check("a", "SUCCESS"), self.check()
+        cases = [
+            ("merged", dict(checks=[bad], state="MERGED"), "/issue-pilot:plan"),
+            ("closed", dict(checks=[bad], state="CLOSED"), "/issue-pilot:plan"),
+            ("pending", dict(checks=[ok, self.check("slow", "", "IN_PROGRESS")]),
+             "still running"),
+            ("not_failing", dict(checks=[ok, self.check("s", "SKIPPED")]), "by hand"),
+            ("no_checks", dict(checks=[]), "by hand"),
+            ("head_mismatch", dict(checks=[bad], head="c" * 40), "push or pull first"),
+        ]
+        for reason, kwargs, text in cases:
+            with self.subTest(reason=reason):
+                self.serve(**kwargs)
+                self.assert_refused(reason, text)
+
+    def test_the_head_mismatch_names_both_commits(self):
+        self.record_pull_request()
+        self.serve([self.check()], head="c" * 40)
+        err = self.gate().stderr
+        self.assertIn("c" * 40, err)
+        self.assertIn(self.head, err)
+
+    def test_a_run_branch_that_does_not_exist_is_a_head_mismatch(self):
+        self.record_pull_request()
+        self.git("branch", "-D", HEAD_ARG)
+        self.serve([self.check()])
+        self.assert_refused("head_mismatch", "no commit")
+
+    def test_gh_failing_refuses_instead_of_falling_back_to_review(self):
+        self.record_pull_request()
+        self.env.pop("FAKE_GH_PR_VIEW", None)             # gh pr view exits 1
+        self.assert_refused("gh_failed", "pull request #7")
+        self.env["PATH"] = self.path_without_gh()
+        self.assert_refused("gh_failed", "not installed")
+
+    def test_a_landed_run_is_still_refused_without_asking_github(self):
+        self.record_pull_request(kind="merge")
+        self.serve([self.check()])
+        self.assert_refused("landed", "landed")
+
+    def test_a_second_fix_is_refused_while_a_pull_request_fix_is_pending(self):
+        self.failing()
+        self.fix_add()
+        self.assert_refused("fix_pending", "fix-1")
+        self.run_script("issues_state.py", "done", "fix-1")
+        self.assert_refused("fix_unpublished", "issues_run.sh --fix")
+        self.mark_published("fix-1")
+        self.assertEqual(self.gate().returncode, 0)
+
+    def test_an_unpublished_fix_is_refused_before_github_is_asked(self):
+        # Review fix-1: applied locally, not pushed yet, so the run branch is
+        # ahead of the pull request; "push or pull first" would send the user to
+        # push by hand, and the driver is what publishes.
+        self.failing()
+        self.fix_add()
+        self.run_script("issues_state.py", "done", "fix-1")
+        self.env.pop("FAKE_GH_PR_VIEW")                      # any call to gh would say gh_failed
+        self.assert_refused("fix_unpublished", "fix-1")
+        self.assertNotIn("push or pull", self.gate().stderr)
+        self.edit_state(lambda s: s["plan"][-1]["fix"].update(
+            published={"head": self.head, "pushed_at": "now"}))   # pushed, comment failed
+        self.assert_refused("fix_unpublished", "fix-1")
+
+    def test_the_old_refusals_come_first(self):
+        self.init()
+        self.run_script("issues_state.py", "done", "1")
+        self.assert_refused("not_done", "#2")
+
+    def test_fix_gate_and_fix_add_agree(self):
+        self.record_pull_request()
+        for checks in ([self.check()], [self.check("a", "SUCCESS")], []):
+            self.serve(checks)
+            gate = self.gate()
+            add = self.fix_add(check=False)
+            self.assertEqual(gate.returncode == 0, add.returncode == 0)
+            if add.returncode == 0:
+                self.run_script("issues_state.py", "done", "fix-1")
+
+    def test_fix_gate_without_a_run_says_so(self):
+        out = self.gate()
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("no run in progress", out.stderr)
+
+    def test_status_names_the_failing_checks_under_the_fix(self):
+        self.failing()
+        self.fix_add(description="make the tests pass")
+        lines = self.run_script("issues_state.py", "status").stdout.splitlines()
+        k = next(i for i, line in enumerate(lines) if "fix-1" in line)
+        self.assertIn("make the tests pass", lines[k + 1])
+        self.assertEqual(lines[k + 2].strip(),
+                         "failing checks of https://github.com/o/r/pull/7: tests (3.10)")
+
+    def test_status_of_a_review_fix_has_no_checks_line(self):
+        self.finish_all()
+        self.fix_add()
+        self.assertNotIn("failing checks", self.run_script("issues_state.py", "status").stdout)
+
+
+class FixPublish(FixAfterPullRequest):
+    """`fix-publish`: push the run branch and comment once, idempotently."""
+
+    def applied_fix(self):
+        """A pull-request fix that the driver applied: a commit, and `done`."""
+        self.failing()
+        self.fix_add(description="make the tests pass")
+        self._git("checkout", "-q", HEAD_ARG)
+        (self.repo / "fix.txt").write_text("the fix\n")
+        self._git("add", "fix.txt")
+        self._git("commit", "-qm", "fix the tests")
+        self.commit = self.git("rev-parse", "HEAD")
+        self._git("checkout", "-q", "main")
+        self.run_script("issues_state.py", "done", "fix-1", "--commit", self.commit)
+
+    def publish(self, check=True, env=None):
+        return self.run_script("issues_state.py", "fix-publish", check=check, env=env)
+
+    def comments(self):
+        path = pathlib.Path(self.env["FAKE_GH_PR_COMMENT_LOG"])
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def origin_branch(self):
+        out = subprocess.run(["git", "-C", str(self.origin), "rev-parse", "--verify", "-q",
+                              "refs/heads/" + HEAD_ARG], capture_output=True, text=True)
+        return out.stdout.strip()
+
+    def test_it_pushes_the_run_branch_and_comments_once(self):
+        self.applied_fix()
+        out = self.publish()
+        self.assertEqual(out.stdout.strip(),
+                         "pushed issues-1-2-3 and commented on https://github.com/o/r/pull/7")
+        self.assertEqual(self.origin_branch(), self.commit)
+        comments = self.comments()
+        self.assertEqual(len(comments), 1)
+        self.assertEqual(comments[0]["args"][0], "7")
+        published = self.state()["plan"][-1]["fix"]["published"]
+        self.assertEqual(published["head"], self.commit)
+        self.assertTrue(published["pushed_at"])
+        self.assertTrue(published["commented"])
+
+    def test_the_comment_names_the_fix_its_commit_and_the_checks(self):
+        self.applied_fix()
+        self.publish()
+        body = self.comments()[0]["body"]
+        self.assertIn("**fix-1**: make the tests pass", body)
+        self.assertIn("`%s`" % self.commit[:9], body)
+        self.assertIn("CI / tests (3.10)", body)
+        self.assertNotIn("lint", body)           # that check passed
+        self.assertTrue(body.rstrip().endswith(
+            "🤖 Generated with [Claude Code](https://claude.com/claude-code)"))
+
+    def test_run_again_it_does_nothing(self):
+        self.applied_fix()
+        self.publish()
+        before = self.state()
+        out = self.publish(check=False)
+        self.assertEqual((out.returncode, out.stdout.strip()), (3, "nothing to publish"))
+        self.assertEqual(len(self.comments()), 1)
+        self.assertEqual(self.state(), before)
+
+    def test_nothing_to_publish_has_its_own_exit_status(self):
+        # The driver tells "pushed and commented" from "nothing was waiting" by
+        # the exit status (0 vs 3), not by reading the words.
+        self.applied_fix()
+        self.assertEqual(self.publish(check=False).returncode, 0)
+        self.assertEqual(self.publish(check=False).returncode, 3)
+
+    def test_with_nothing_to_publish_it_calls_neither_git_push_nor_gh(self):
+        self.finish_all()
+        self.fix_add()                                  # a review fix: no pull request
+        self.run_script("issues_state.py", "done", "fix-1")
+        self.env["PATH"] = self.path_without_gh()
+        out = self.publish(check=False)
+        self.assertEqual((out.returncode, out.stdout.strip()), (3, "nothing to publish"))
+        self.assertEqual(self.origin_branch(), "")
+
+    def test_it_is_refused_while_an_item_is_not_done(self):
+        self.failing()
+        self.fix_add()
+        out = self.publish(check=False)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("fix-1", out.stderr)
+        self.assertEqual(self.comments(), [])
+        self.assertEqual(self.origin_branch(), "")
+
+    def test_it_is_refused_while_the_run_is_blocked(self):
+        self.applied_fix()
+        self.run_script("issues_state.py", "block", "fix-1", "--reason", "x")
+        out = self.publish(check=False)
+        self.assertEqual(out.returncode, 2)
+        self.assertEqual(self.comments(), [])
+
+    def test_a_failed_push_exits_1_and_records_nothing(self):
+        self.applied_fix()
+        self._git("remote", "set-url", "origin", str(self.origin.parent / "gone.git"))
+        before = self.state()
+        out = self.publish(check=False)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("git push", out.stderr)
+        self.assertEqual(self.comments(), [])
+        self.assertEqual(self.state(), before)
+
+    def test_a_failed_comment_keeps_the_push_and_the_retry_only_comments(self):
+        self.applied_fix()
+        out = self.publish(check=False, env={"FAKE_GH_PR_COMMENT_FAIL": "1"})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("gh pr comment", out.stderr)
+        self.assertEqual(self.origin_branch(), self.commit)
+        published = self.state()["plan"][-1]["fix"]["published"]
+        self.assertEqual(published["head"], self.commit)
+        self.assertNotIn("commented", published)
+
+        self.publish()
+        self.assertEqual(len(self.comments()), 1)
+        self.assertTrue(self.state()["plan"][-1]["fix"]["published"]["commented"])
+        again = self.publish(check=False)
+        self.assertEqual((again.returncode, again.stdout.strip()), (3, "nothing to publish"))
+        self.assertEqual(len(self.comments()), 1)
+
+    def test_the_comment_lists_every_fix_that_was_waiting(self):
+        # The gate admits one pull-request fix at a time, so a second waiting
+        # fix is made by hand here: publish itself still handles several.
+        self.applied_fix()
+        self.publish(env={"FAKE_GH_PR_COMMENT_FAIL": "1"}, check=False)
+
+        def add_second(state):
+            second = json.loads(json.dumps(state["plan"][-1]))
+            second["issue"], second["title"] = "fix-2", "and the lint"
+            second["fix"].pop("published")
+            state["plan"].append(second)
+            state["status"]["fix-2"] = "done"
+            state["attempts"]["fix-2"] = 0
+            state["commits"]["fix-2"] = self.commit
+        self.edit_state(add_second)
+        self.publish()
+        body = self.comments()[0]["body"]
+        self.assertIn("**fix-1**", body)
+        self.assertIn("**fix-2**", body)
+        self.assertEqual(len(self.comments()), 1)
+
+
+    def status_last_line(self):
+        lines = [l for l in self.run_script("issues_state.py", "status").stdout.splitlines()
+                 if l.strip()]
+        return next(l for l in lines if l.startswith(("every ", "pending")))
+
+    def test_status_says_what_is_next_once_every_item_is_done(self):
+        # No pull request: as ever.
+        self.finish_all()
+        self.assertEqual(self.status_last_line(),
+                         "every issue is done -- open the pull request with /issue-pilot:pr")
+        # A pull request and nothing waiting: it is open already, say where.
+        self.record_pull_request()
+        line = self.status_last_line()
+        self.assertEqual(line, "every item is done -- the pull request is https://github.com/o/r/pull/7")
+
+    def test_status_sends_an_unpublished_fix_to_the_driver_not_to_a_new_pull_request(self):
+        self.applied_fix()
+        line = self.status_last_line()
+        self.assertIn("fix-1", line)
+        self.assertIn("issues_run.sh --fix", line)
+        self.assertNotIn("open the pull request", line)
+        self.publish()
+        self.assertEqual(self.status_last_line(),
+                         "every item is done -- the pull request is https://github.com/o/r/pull/7")
+
+    def test_status_of_a_landed_run_is_unchanged(self):
+        self.record_pull_request(kind="merge")
+        self.assertEqual(self.status_last_line(),
+                         "every issue is done -- open the pull request with /issue-pilot:pr")
 
 
 class QuickHelpers(PilotTestCase):
@@ -915,6 +1336,32 @@ class Wait(QuickHelpers):
         self.assertIn("no run in progress", out.stderr)
 
 
+class FixCommandFollowsTheGate(unittest.TestCase):
+    """commands/fix.md decides nothing about the run: it runs fix-gate and obeys."""
+
+    def setUp(self):
+        self.text = (SCRIPTS.parent / "commands" / "fix.md").read_text()
+        self.step1 = self.text.split("## 1.", 1)[1].split("## 2.", 1)[0]
+
+    def test_step_1_is_the_gate_and_nothing_else(self):
+        self.assertIn('issues_state.py" fix-gate', self.step1)
+        for forbidden in ('issues_state.py" status', 'issues_state.py" show'):
+            self.assertNotIn(forbidden, self.step1)
+        for mode in ('"mode": "review"', '"mode": "pr_failure"', "exits non-zero"):
+            self.assertIn(mode, self.step1)
+        self.assertIn("**Stop.**", self.step1)
+
+    def test_the_old_judgements_about_the_state_are_gone(self):
+        self.assertNotIn("is already recorded", self.text)
+        self.assertNotIn("Any issue still `pending`", self.text)
+
+    def test_the_pull_request_mode_says_what_the_driver_does(self):
+        flat = " ".join(self.text.split())
+        for needle in ("do **not** paste check names or logs", "push the branch and comment",
+                       "base branch", "no `/issue-pilot:pr` to run afterwards"):
+            self.assertIn(needle, flat)
+
+
 class WatchInTheCommands(unittest.TestCase):
     """run.md and fix.md are the only instructions that start `wait`."""
 
@@ -1059,11 +1506,11 @@ class IssuesGoThroughTheTracker(unittest.TestCase):
     def test_the_release_is_one_section_with_an_empty_unreleased_above_it(self):
         changelog = (SCRIPTS.parent / "CHANGELOG.md").read_text()
         version = json.loads((SCRIPTS.parent / ".claude-plugin" / "plugin.json").read_text())["version"]
-        self.assertEqual(version, "0.7.1")
-        self.assertEqual(changelog.count("## [0.7.1] - "), 1)
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("## [0.7.1]", 1)[0]
+        self.assertEqual(version, "0.8.0")
+        self.assertEqual(changelog.count("## [0.8.0] - "), 1)
+        unreleased = changelog.split("## [Unreleased]", 1)[1].split("## [0.8.0]", 1)[0]
         self.assertEqual(unreleased.strip(), "")
-        self.assertNotRegex(changelog, r"\[0\.(6\.[1-9]|7\.[2-9])\]")
+        self.assertNotRegex(changelog, r"\[0\.(7\.[2-9]|8\.[1-9])\]")
 
     def test_plan_commits_and_pushes_the_new_issue(self):
         text = self.text("commands/plan.md")

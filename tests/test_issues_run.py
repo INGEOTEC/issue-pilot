@@ -691,6 +691,155 @@ class FixRuns(Run):
         self.assertEqual(out.returncode, 2)
 
 
+class FixPublishesToPullRequest(PilotTestCase):
+    """--fix on a run with a pull request: push, comment once, back to the base.
+
+    A class of its own rather than more tests in FixRuns, which inherits every
+    test of Run and would run them all again.
+    """
+
+    description_file = FixRuns.description_file
+    reset_claude_log = FixRuns.reset_claude_log
+    plan = Run.plan
+    state = Run.state
+
+    def setUp(self):
+        super().setUp()
+        self.write_issues({1: issue(1, "first")})
+        self.write_config({"test_command": "true"})
+        self._git("push", "-q", "origin", "main")
+
+    def failing_pull_request(self):
+        """A finished run of issue #1 whose pull request fails a check, plus its fix."""
+        self.run_driver("--no-interview", "1", check=True)
+        self.run_script("issues_state.py", "pr", "https://github.com/o/r/pull/1",
+                        "--number", "1", "--base", "main", "--closes-automatically")
+        check = {"__typename": "CheckRun", "name": "tests (3.10)", "workflowName": "CI",
+                 "status": "COMPLETED", "conclusion": "FAILURE",
+                 "detailsUrl": "https://github.com/o/r/actions/runs/9/job/5"}
+        self.env["FAKE_GH_PR_VIEW"] = json.dumps({"1": {
+            "number": 1, "url": "https://github.com/o/r/pull/1", "state": "OPEN",
+            "headRefOid": self.git("rev-parse", "issues-1"), "headRefName": "issues-1",
+            "statusCheckRollup": [check]}})
+        self.env["FAKE_GH_RUN_LOGS"] = json.dumps({"5": "FAILED test_x"})
+        self.run_script("issues_state.py", "fix-add", "--description-file",
+                        str(self.description_file()))
+        self.reset_claude_log()
+
+    def comments(self):
+        path = pathlib.Path(self.env["FAKE_GH_PR_COMMENT_LOG"])
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def origin_tip(self):
+        return subprocess.run(["git", "-C", str(self.origin), "rev-parse", "--verify", "-q",
+                               "refs/heads/issues-1"], capture_output=True,
+                              text=True).stdout.strip()
+
+    def test_the_fix_is_pushed_commented_once_and_the_tree_returns_to_the_base(self):
+        self.failing_pull_request()
+        out = self.run_driver("--fix", check=True)
+        fix_commit = self.state()["commits"]["fix-1"]
+        self.assertEqual(self.origin_tip(), fix_commit)
+        self.assertEqual(self.git("rev-parse", "issues-1"), fix_commit)
+        comments = self.comments()
+        self.assertEqual(len(comments), 1)
+        self.assertEqual(comments[0]["args"][0], "1")
+        self.assertIn("fix-1", comments[0]["body"])
+        self.assertIn(fix_commit[:9], comments[0]["body"])
+        self.assertIn("CI / tests (3.10)", comments[0]["body"])
+        published = self.state()["plan"][-1]["fix"]["published"]
+        self.assertEqual((published["head"], published["commented"]), (fix_commit, True))
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), "main")
+        self.assertIn("back on main", out.stdout)
+        self.assertNotIn("open the pull request", out.stdout)
+
+    def test_the_session_prompt_tells_a_pull_request_fix_not_to_push_or_comment(self):
+        prompt = " ".join((SCRIPTS / "prompts" / "one.md").read_text().split())
+        self.assertIn("`pull_request`", prompt)
+        self.assertIn("Do **not** push and do **not** comment on the pull request", prompt)
+
+    def test_the_session_ran_on_the_run_branch(self):
+        self.failing_pull_request()
+        self.run_driver("--fix", check=True)
+        self.assertEqual(self.claude_branches(), ["issues-1"])
+
+    def test_run_again_it_publishes_nothing_more(self):
+        self.failing_pull_request()
+        self.run_driver("--fix", check=True)
+        out = self.run_driver("--fix", check=True)
+        self.assertEqual(len(self.comments()), 1)
+        self.assertEqual(len(self.claude_calls()), 1)
+        self.assertIn("nothing to publish", out.stdout)
+        # Review fix-1: it must not claim a push that did not happen.
+        self.assertNotIn("pushed and commented", out.stdout)
+        self.assertIn("nothing needed publishing", out.stdout)
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), "main")
+
+    def test_a_blocked_fix_finished_by_resume_is_published_too(self):
+        # Review fix-1: --resume is the documented way out of a blocked fix.
+        self.failing_pull_request()
+        out = self.run_driver("--fix", env=self.plan("block"))
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(self.comments(), [])
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), "issues-1")
+
+        out = self.run_driver("--resume", check=True)
+        fix_commit = self.state()["commits"]["fix-1"]
+        self.assertEqual(self.origin_tip(), fix_commit)
+        self.assertEqual(len(self.comments()), 1)
+        self.assertIn("fix-1", self.comments()[0]["body"])
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), "main")
+        self.assertIn("pushed and commented", out.stdout)
+        self.assertNotIn("open the pull request", out.stdout)
+
+    def test_a_first_run_never_publishes(self):
+        out = self.run_driver("--no-interview", "1", check=True)
+        self.assertNotIn("publishing the fix", out.stdout)
+        self.assertEqual(self.comments(), [])
+        self.assertEqual(self.origin_tip(), "")
+
+    def test_a_failed_comment_stops_on_the_run_branch_and_the_next_fix_completes_it(self):
+        self.failing_pull_request()
+        out = self.run_driver("--fix", env={"FAKE_GH_PR_COMMENT_FAIL": "1"})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("--fix retries", out.stderr)
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), "issues-1")
+        self.assertEqual(self.origin_tip(), self.state()["commits"]["fix-1"])
+        self.assertEqual(self.comments(), [])
+
+        out = self.run_driver("--fix", check=True)
+        self.assertEqual(len(self.comments()), 1)
+        self.assertEqual(len(self.claude_calls()), 1)      # no second session
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), "main")
+
+    def test_a_failed_push_stops_on_the_run_branch_and_records_nothing(self):
+        self.failing_pull_request()
+        self._git("remote", "set-url", "origin", str(self.origin.parent / "gone.git"))
+        out = self.run_driver("--fix")
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), "issues-1")
+        self.assertNotIn("published", self.state()["plan"][-1]["fix"])
+        self.assertEqual(self.comments(), [])
+
+    def test_a_fix_with_no_pull_request_publishes_nothing(self):
+        self.run_driver("--no-interview", "1", check=True)
+        self.run_script("issues_state.py", "fix-add", "--description-file",
+                        str(self.description_file()))
+        self.reset_claude_log()
+        self.run_driver("--fix", check=True)
+        self.assertEqual(self.comments(), [])
+        self.assertEqual(self.origin_tip(), "")
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), "issues-1")
+
+    def test_a_fix_on_a_run_that_landed_another_way_publishes_nothing(self):
+        self.run_driver("--no-interview", "1", check=True)
+        self.run_script("issues_state.py", "pr", "merged locally", "--kind", "merge",
+                        "--base", "main")
+        self.assertEqual(self.run_driver("--fix").returncode, 0)
+        self.assertEqual(self.comments(), [])
+        self.assertEqual(self.origin_tip(), "")
+
+
 class LocalTracker(PilotTestCase):
     """With `tracker: local` the driver never needs GitHub for the issues."""
 
