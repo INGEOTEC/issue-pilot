@@ -12,7 +12,15 @@ lines; `create` prints a URL numbered 100 + the creates already logged) and
 contents of --notes-file) and fails when $FAKE_GH_RELEASE_FAIL is set.
 
 `gh issue view <n>` is served from $FAKE_GH_ISSUES, a JSON object mapping issue
-number to payload.  Anything not faked is an error, loudly, so a test that
+number to payload.
+
+`gh pr view <n> --json ...` is served from $FAKE_GH_PR_VIEW, a JSON object
+mapping pull request number to payload (printed whole, whichever fields were
+asked for); an unknown number, or the variable unset, is an error.
+`gh run view <run> --job <job> --log-failed` is served from $FAKE_GH_RUN_LOGS,
+a JSON object mapping job id to log text; a job that is not there is an error.
+
+Anything not faked is an error, loudly, so a test that
 reaches for an unexpected call fails instead of silently passing.
 """
 import json
@@ -29,6 +37,23 @@ if argv[:2] == ["issue", "view"]:
         sys.stderr.write("no such issue: %s\n" % number)
         sys.exit(1)
     print(json.dumps(issues[number]))
+    sys.exit(0)
+
+if argv[:2] == ["pr", "view"]:
+    served = json.loads(os.environ.get("FAKE_GH_PR_VIEW") or "{}")
+    if argv[2] not in served:
+        sys.stderr.write("no pull request found for %s\n" % argv[2])
+        sys.exit(1)
+    print(json.dumps(served[argv[2]]))
+    sys.exit(0)
+
+if argv[:2] == ["run", "view"]:
+    logs = json.loads(os.environ.get("FAKE_GH_RUN_LOGS") or "{}")
+    job = argv[argv.index("--job") + 1] if "--job" in argv else None
+    if "--log-failed" not in argv or job not in logs:
+        sys.stderr.write("no failed log for job %s\n" % job)
+        sys.exit(1)
+    sys.stdout.write(logs[job])
     sys.exit(0)
 
 if argv[:2] == ["repo", "view"]:

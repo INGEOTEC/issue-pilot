@@ -13,9 +13,21 @@ Subcommands
         commit of the base branch the run branch was cut from.
   fix-add --description-file PATH [--issues N [N ...]]
         Appends a review fix (`fix-<k>`) to the plan, as a pending item of its
-        own.  Refused once a pull request is recorded, while an issue is not
-        done, while the run is blocked, when a named issue is not in the run,
-        or when the description is empty.
+        own.  Refused while an issue is not done, while the run is blocked,
+        when a named issue is not in the run, or when the description is empty;
+        and, once a pull request is recorded, unless fix-gate accepts it.  On a
+        pull request whose checks fail the fix carries the evidence
+        (`fix.pull_request`, and the failing checks and their log tails
+        appended to its description).  No flag chooses the mode: it is read
+        from the state and from GitHub.
+  fix-gate
+        The decision fix-add takes, without adding anything.  Prints
+        `{"mode": "review"}` (no pull request recorded) or
+        `{"mode": "pr_failure", "pull_request": {...}}` (the recorded pull
+        request is open, at the run branch's commit, with a failing check; the
+        logs are left out) and exits 0.  A refusal prints `error: <message>` on
+        stderr and `{"mode": "refused", "reason": "<code>"}` on stdout, and
+        exits 2.  Both commands call the same function, so they cannot disagree.
   next  Prints the next pending item (an issue number or `fix-<k>`) and
         whether the conversation must be cleared before starting it.  Exits 3
         when the run is finished.
@@ -80,6 +92,7 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import pilot_config  # noqa: E402
+import pr_checks  # noqa: E402
 
 MARKS = {"done": "+", "pending": ".", "blocked": "!"}
 FIX_ID = re.compile(r"^fix-(\d+)$")
@@ -292,38 +305,124 @@ def cmd_init(args):
     print(json.dumps(state, indent=2, ensure_ascii=False))
 
 
-def fix_add_refused(message):
-    print(f"error: {message}", file=sys.stderr)
-    sys.exit(2)
+REFUSAL_HINTS = {
+    "merged": "the pull request is already merged, so the run is over; plan new "
+              "work with /issue-pilot:plan",
+    "closed": "the pull request is closed, so the run is over; plan new work "
+              "with /issue-pilot:plan",
+    "pending": "the checks of the pull request are still running and none has "
+               "failed; try again when they finish",
+    "not_failing": "no check of the pull request is failing; a finding of "
+                   "another kind goes in by hand",
+    "no_checks": "the pull request has no checks, so nothing is failing; a "
+                 "finding of another kind goes in by hand",
+}
 
 
-def cmd_fix_add(args):
-    state = load()
-    if state.get("pull_request"):
-        fix_add_refused("fix-add is refused once a pull request (or a landing) is "
-                        "recorded; the run is over and what was published would "
-                        "no longer describe the branch.")
+def local_head_of(state):
+    """The commit the run branch is at in the repository, or None."""
+    if not state.get("branch"):
+        return None
+    out = subprocess.run(
+        ["git", "-C", state.get("repo_root") or ".", "rev-parse", "--verify", "-q",
+         f"refs/heads/{state['branch']}^{{commit}}"],
+        capture_output=True, text=True)
+    return (out.stdout.strip() or None) if out.returncode == 0 else None
 
+
+def fix_gate(state):
+    """Decide whether a review fix may be added: `(mode, code, message, evidence)`.
+
+    `mode` is `review` (no pull request recorded: the plain path),
+    `pr_failure` (the recorded pull request is open, at the run branch's commit,
+    with a failing check; `evidence` says which) or `refused`, with a `code`
+    and a `message` that says what to do.  The one place this is decided: fix-add
+    and fix-gate both call it.
+    """
     issue_numbers = {item["issue"] for item in state["plan"]
                      if isinstance(item["issue"], int)}
     not_done = sorted(n for n in issue_numbers if state["status"][str(n)] != "done")
     if not_done:
-        fix_add_refused("fix-add is refused while an issue is not done yet: " +
-                        ", ".join(f"#{n}" for n in not_done))
+        return ("refused", "not_done",
+                "fix-add is refused while an issue is not done yet: " +
+                ", ".join(f"#{n}" for n in not_done), None)
 
     if state.get("blocked"):
-        fix_add_refused("fix-add is refused while the run is blocked; "
-                        "resolve or unblock it first.")
+        return ("refused", "blocked",
+                "fix-add is refused while the run is blocked; "
+                "resolve or unblock it first.", None)
 
+    pr = state.get("pull_request")
+    if not pr:
+        return "review", None, None, None
+
+    if pr.get("kind", "pull_request") != "pull_request":
+        return ("refused", "landed",
+                "fix-add is refused once the run is landed (" +
+                f"{pr.get('kind')}); what was published would no longer "
+                "describe the branch.", None)
+
+    pending = [item["issue"] for item in state["plan"]
+               if (item.get("fix") or {}).get("pull_request")
+               and state["status"][str(item["issue"])] == "pending"]
+    if pending:
+        return ("refused", "fix_pending",
+                f"{label(pending[0])} still has to correct the failing checks of the "
+                "pull request; apply it with issues_run.sh --fix first.", None)
+
+    if not pr.get("number"):
+        return ("refused", "gh_failed",
+                f"the pull request {pr.get('url')} was recorded without a number, "
+                "so its checks cannot be looked at.", None)
+    local = local_head_of(state)
+    result = pr_checks.inspect(pr["number"], local)
+    verdict = result["verdict"]
+    if verdict == "failing":
+        return "pr_failure", None, None, result
+    if verdict == "head_mismatch":
+        message = (f"the pull request #{pr['number']} is at {result['head']} but the "
+                   f"local run branch {state.get('branch')} is at {local or 'no commit'}; "
+                   "push or pull first, so the checks describe the code the fix starts from.")
+    elif verdict == "gh_failed":
+        message = f"GitHub could not be asked about pull request #{pr['number']}: {result['error']}"
+    else:
+        message = f"pull request #{pr['number']}: {REFUSAL_HINTS[verdict]}."
+    return "refused", verdict, message, None
+
+
+def refuse(message):
+    print(f"error: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
+def cmd_fix_gate(args):
+    mode, code, message, evidence = fix_gate(load())
+    if mode == "refused":
+        print(json.dumps({"mode": "refused", "reason": code}))
+        refuse(message)
+    payload = {"mode": mode}
+    if mode == "pr_failure":
+        payload["pull_request"] = pr_checks.without_logs(evidence)
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
+
+
+def cmd_fix_add(args):
+    state = load()
+    mode, _, message, evidence = fix_gate(state)
+    if mode == "refused":
+        refuse(message)
+
+    issue_numbers = {item["issue"] for item in state["plan"]
+                     if isinstance(item["issue"], int)}
     issues = sorted(set(args.issues or []))
     unknown = [n for n in issues if n not in issue_numbers]
     if unknown:
-        fix_add_refused("not part of this run: " +
-                        ", ".join(f"#{n}" for n in unknown))
+        refuse("not part of this run: " +
+               ", ".join(f"#{n}" for n in unknown))
 
     description = args.description_file.read_text().strip()
     if not description:
-        fix_add_refused(f"{args.description_file} is empty.")
+        refuse(f"{args.description_file} is empty.")
 
     existing = [int(FIX_ID.match(item["issue"]).group(1)) for item in state["plan"]
                if isinstance(item["issue"], str) and FIX_ID.match(item["issue"])]
@@ -340,6 +439,11 @@ def cmd_fix_add(args):
             "added_at": now(),
         },
     }
+    if mode == "pr_failure":
+        # What the pull request's checks reported, so the session that applies
+        # the fix has it in `next` and never has to ask GitHub.
+        item["fix"]["pull_request"] = evidence
+        item["fix"]["description"] = description + "\n\n" + pr_checks.render(evidence)
     state["plan"].append(item)
     state["status"][fid] = "pending"
     state["attempts"][fid] = 0
@@ -512,6 +616,10 @@ def cmd_status(args):
             line += f" commit={state['commits'][n][:9]}"
         print(line)
         print(f"     {item['title']}")
+        failing = (item.get("fix") or {}).get("pull_request")
+        if failing:
+            print(f"     failing checks of {failing['url']}: " +
+                  ", ".join(c["name"] for c in failing["checks"]))
     print()
 
     pr = state.get("pull_request")
@@ -751,6 +859,8 @@ def main():
     p.add_argument("--description-file", required=True, type=pathlib.Path)
     p.add_argument("--issues", nargs="+", type=int, default=[])
     p.set_defaults(func=cmd_fix_add)
+
+    sub.add_parser("fix-gate").set_defaults(func=cmd_fix_gate)
 
     sub.add_parser("next").set_defaults(func=cmd_next)
 
