@@ -162,6 +162,30 @@ class Configuration(PilotTestCase):
                                "base_branch": "main"})
             self.assertEqual(self.check().returncode, 0, landing)
 
+    def test_notes_marker_is_absent_by_default_and_read_back_as_written(self):
+        self.write_config({"test_command": "true"})
+        self.assertEqual(self.run_script("pilot_config.py", "get", "notes_marker").stdout, "")
+        self.assertIsNone(json.loads(self.run_script("pilot_config.py", "show").stdout)["notes_marker"])
+        self.assertEqual(self.check().returncode, 0)
+        self.write_config({"test_command": "true", "notes_marker": "\\COMMENT{"})
+        self.assertEqual(self.run_script("pilot_config.py", "get", "notes_marker").stdout.strip(),
+                         "\\COMMENT{")
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_check_refuses_a_notes_marker_that_is_not_a_single_line_string(self):
+        for bad in ("", 7, None, ["x"], "a\nb", "a\rb"):
+            with self.subTest(notes_marker=bad):
+                self.write_config({"test_command": "true", "notes_marker": bad})
+                out = self.check()
+                self.assertEqual(out.returncode, 1)
+                self.assertIn("notes_marker", out.stderr)
+
+    def test_notes_marker_can_be_set_for_one_run_by_the_environment(self):
+        self.write_config({"test_command": "true"})
+        out = self.run_script("pilot_config.py", "get", "notes_marker",
+                              env={"ISSUE_PILOT_NOTES_MARKER": "TODO(pilot):"})
+        self.assertEqual(out.stdout.strip(), "TODO(pilot):")
+
     def fake_gh_that_logs(self):
         """A `gh` that records any call and fails; returns the log's path."""
         log = self.repo.parent / "gh-calls.log"

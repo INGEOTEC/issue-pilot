@@ -192,6 +192,82 @@ class RequireRequest(unittest.TestCase):
                       self.hook({"prompt": "/issue-pilot:fix"}).stderr)
         self.assertEqual(self.hook({"prompt": "/issue-pilot:plan add a flag"}).returncode, 0)
 
+    # -- an empty fix, and the notes that can stand for the request ----------
+
+    def commit_files(self, config=None, **files):
+        """Commit `.issue-pilot.json` (when `config`) and the named files."""
+        if config is not None:
+            files[".issue-pilot.json"] = json.dumps(config)
+        for name, text in files.items():
+            (self.repo / name.replace("__", "/")).write_text(text)
+        git = ["git", "-c", "user.email=t@example.com", "-c", "user.name=t"]
+        subprocess.run(git + ["add", "-A"], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(git + ["commit", "-qm", "x"], cwd=self.repo, check=True,
+                       capture_output=True)
+
+    def test_an_empty_fix_with_a_marker_and_a_note_goes_through(self):
+        self.commit_files({"test_command": "true", "notes_marker": "\\COMMENT{"},
+                          **{"paper.tex": "text \\COMMENT{shorten this}\n"})
+        for prompt in ("/issue-pilot:fix", "/issue-pilot:fix   ", "  /issue-pilot:fix\n"):
+            with self.subTest(prompt=prompt):
+                out = self.hook({"prompt": prompt})
+                self.assertEqual(out.returncode, 0)
+                self.assertEqual(out.stderr, "")
+
+    def test_an_empty_fix_with_a_marker_and_no_note_says_none_was_found(self):
+        self.commit_files({"test_command": "true", "notes_marker": "\\COMMENT{"},
+                          **{"paper.tex": "\\newcommand{\\COMMENT}[1]{[#1]}\n"})
+        out = self.hook({"prompt": "/issue-pilot:fix"})
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("no note was found", out.stderr)
+        self.assertIn("\\COMMENT{", out.stderr)
+
+    def test_an_empty_fix_without_a_marker_is_refused_as_ever(self):
+        self.commit_files({"test_command": "true"}, **{"paper.tex": "\\COMMENT{x}\n"})
+        out = self.hook({"prompt": "/issue-pilot:fix"})
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("needs to be told what the review found", out.stderr)
+        self.assertNotIn("no note was found", out.stderr)
+
+    def test_an_empty_fix_is_refused_whenever_the_scan_cannot_be_carried_out(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        # A repository with no commit, a broken configuration, no repository,
+        # no cwd: for an empty request doubt is a reason to block.
+        cases = {"no commit": {"prompt": "/issue-pilot:fix"},
+                 "cwd outside git": {"prompt": "/issue-pilot:fix", "cwd": outside.name},
+                 "no cwd": {"prompt": "/issue-pilot:fix"}}
+        for name, payload in cases.items():
+            with self.subTest(case=name):
+                out = self.hook(payload, cwd=(name == "no commit"))
+                self.assertEqual(out.returncode, 2)
+                self.assertIn("needs to be told what the review found", out.stderr)
+        self.commit_files(**{".issue-pilot.json": "{not json", "paper.tex": "\\COMMENT{x}\n"})
+        out = self.hook({"prompt": "/issue-pilot:fix"})
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("needs to be told what the review found", out.stderr)
+
+    def test_a_note_never_lets_an_empty_plan_through(self):
+        self.commit_files({"test_command": "true", "notes_marker": "\\COMMENT{"},
+                          **{"paper.tex": "\\COMMENT{x}\n"})
+        out = self.hook({"prompt": "/issue-pilot:plan"})
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("needs to be told what to plan", out.stderr)
+
+    def test_a_fix_with_text_is_untouched_by_the_notes(self):
+        self.commit_files({"test_command": "true", "notes_marker": "\\COMMENT{"})
+        out = self.hook({"prompt": "/issue-pilot:fix shorten the introduction"})
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+
+    def test_the_scan_leaves_nothing_behind(self):
+        self.commit_files({"test_command": "true", "notes_marker": "\\COMMENT{"},
+                          **{"paper.tex": "\\COMMENT{x}\n"})
+        self.hook({"prompt": "/issue-pilot:fix"})
+        self.assertFalse(self.home.exists())
+        status = subprocess.run(["git", "status", "--porcelain"], cwd=self.repo,
+                                capture_output=True, text=True).stdout
+        self.assertEqual(status, "")
+
     def test_a_payload_it_cannot_read_never_blocks_anything(self):
         for payload in ("{not json", "", json.dumps({"no": "prompt"}),
                         json.dumps({"prompt": None})):

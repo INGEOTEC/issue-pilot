@@ -1,6 +1,6 @@
 ---
 description: Record a review finding on a finished run (or on a pull request whose checks fail), or start a run of its own for a small fix when none is open
-argument-hint: <what the review found>
+argument-hint: <what the review found — or nothing, when the project has notes_marker and notes in its files>
 allowed-tools: Bash, Read, Write, Glob, Grep, AskUserQuestion
 ---
 
@@ -26,6 +26,27 @@ created in the tracker.
 
 Which of the three cases this is, and whether it is accepted at all, is decided
 by `issues_state.py fix-gate` — code, with tests — and not by you.
+
+## What an empty request means
+
+`$ARGUMENTS` can be empty only when the project sets `notes_marker` in
+`.issue-pilot.json` and its tracked files carry at least one note — a request
+the author left in place, next to the text it is about (`\COMMENT{...}` in a
+LaTeX document edited on Overleaf, say). The `UserPromptSubmit` hook already
+refused every other empty request before you saw it, so if you are here with
+nothing to go on, the notes are the request: a note in a file is something the
+user said, which is what the rule "recorded from what you say, not from a guess"
+asks for. The scanner (`scripts/notes_scan.py`) is code, with tests, and decides
+what counts as a note; you only read them. It knows nothing about the syntax of
+any language: it lists the lines that contain the marker, as a fixed string.
+
+- **Text given, and notes present:** the text is the request. The notes are part
+  of it only when the text refers to them; otherwise leave them where they are
+  (a note may have been left for later), and say in the report how many remain.
+- **No text:** the notes are the request, as described in the steps below,
+  marked **notes**. This works in the `standalone` and `review` modes. In
+  `pr_failure` mode an empty request stops, like any other without a finding in
+  words: the failing checks are evidence, not a request.
 
 ## 0. Refuse to start unconfigured
 
@@ -66,6 +87,23 @@ If it refuses (dirty tree, local base ahead of origin, origin unreachable),
 elsewhere — on Overleaf, say — and it matters because the fix is written against
 the base branch as it is on the remote and the run is cut from that commit.
 
+**Notes** (`$ARGUMENTS` is empty): once the base is synced (this is what brings
+in the notes written on Overleaf), list the notes where the fix will be made —
+`<ref>` is the base branch in `standalone` mode and the run branch in `review`
+mode:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/notes_scan.py" list --ref <ref>
+```
+
+If it exits 3 or prints `[]` — or the mode is `pr_failure` — **stop**, saying in
+two lines that this command needs either the finding in words or notes in the
+files, and how the marker is configured (`notes_marker` in `.issue-pilot.json`,
+a literal string such as `\COMMENT{`; with none set, an empty
+`/issue-pilot:fix` is always refused). Otherwise read each note in its file,
+whole — a note can span lines, and the scanner only gives the first — together
+with the text around it: where a note sits is part of what it asks.
+
 ## 2. Read the work, without checking anything out
 
 **Standalone:** there is no run branch, no diff and no issue to read. Read the
@@ -96,7 +134,9 @@ described, and their text is context for what "correct" means here.
 ## 3. Ask what is not obvious, once
 
 One `AskUserQuestion` batch, only for what the diff and the issues do not
-already settle:
+already settle (**notes:** only where a note has two readings that lead to
+different text; typos in a note are read charitably, and the reading goes into
+the spec):
 
 - **Not asked when standalone**, where there are no issues. Which issue(s), if
   any, this fix corrects — when it is not obvious which
@@ -132,6 +172,13 @@ must be observable.
 ## Out of scope
 
 ```
+
+**Notes:** "What is wrong" lists every note verbatim with its `path:line` and one
+line on what it asks. "Fix" says to attend each note and to delete the note's call
+once attended, leaving the definition of the marker (and any package it needs) in
+place — the author asked for exactly that whenever notes were handled before.
+"How to check" adds that `notes_scan.py list` on the run branch prints `[]`.
+"Out of scope" says nothing beyond what the notes ask is changed.
 
 Then:
 
@@ -200,7 +247,8 @@ If it prints `False`, do not start it: the way to follow the fix is
 
 ## 6. Report
 
-Tell the user: **standalone:** the branch that was created, that further
+Tell the user: **notes:** how many notes the fix attends (and, when text was
+given and the notes were left alone, how many remain); **standalone:** the branch that was created, that further
 `/issue-pilot:fix` calls accumulate on it, and that `/issue-pilot:pr` lands it
 the way the project is configured (the run does not land by itself); the fix's id, which issues it names (or that it names none and
 will start from a clean conversation), the defaults you decided in step 3, and

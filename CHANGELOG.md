@@ -24,6 +24,18 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   `fix-1`, `base_commit` the commit the local base branch is at).
   `issues_run.sh --fix` cuts the branch from that commit, without fetching.
 
+- `notes_marker`, a new setting in `.issue-pilot.json`: a literal string that
+  marks a note left in a tracked file (`\COMMENT{` for a LaTeX document edited
+  on Overleaf). `scripts/notes_scan.py list [--ref REF]` prints the occurrences
+  as JSON (`path`, `line`, `text`), skipping `.issue-pilot.json`, the local
+  tracker's `issues_dir` and binary files, and exits 3 when no marker is set.
+- `/issue-pilot:fix` with no text is accepted when the project sets
+  `notes_marker` and the tracked files carry a note: the notes are the request,
+  each is attended and its call deleted (the marker's definition stays). It works
+  in the `standalone` and `review` modes; with no marker, no note or a scan that
+  cannot be carried out, an empty fix is refused as before, and
+  `/issue-pilot:plan` with no text still is.
+
 ### Changed
 
 - The `UserPromptSubmit` hook no longer refuses `/issue-pilot:fix <text>` when

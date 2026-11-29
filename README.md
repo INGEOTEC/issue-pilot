@@ -542,6 +542,7 @@ Every setting can be overridden for a single run by an environment variable
 | `tracker` | `github` | Where issues live: `github`, or `local` (markdown files under `issues_dir`). |
 | `issues_dir` | `issues` | Directory, relative to the repository root, that holds the issues when `tracker` is `local`. |
 | `landing` | `pull_request` | How a finished run reaches the base branch: `pull_request` (GitHub), `merge`, `push` or `branch`. |
+| `notes_marker` | none | Literal text (not a regular expression) that marks a note left in a tracked file for `/issue-pilot:fix` to attend, e.g. `\COMMENT{`; written `"\\COMMENT{"` in the JSON. With it set and notes in the files, `/issue-pilot:fix` needs no text. See [Notes in the files](#notes-in-the-files). |
 | `watch` | `true` | After `/issue-pilot:run` and `/issue-pilot:fix` detach the driver, wait in the background and tell the conversation when it stops. `false` turns it off. |
 
 `ISSUE_PILOT_HOME` (default `~/.claude/issue-pilot`) is where state and logs live.
@@ -555,7 +556,7 @@ Every setting can be overridden for a single run by an environment variable
 | `/issue-pilot:run <n>...` | Asks you everything the run needs, then starts it in the background and tells the conversation when it stops (`"watch": false` turns that off). |
 | `/issue-pilot:status` | Answers at once while a run is going (is it moving, or paused or halted by the usage guard?), and gives the full report, with the usage windows, once it has stopped. |
 | `/issue-pilot:usage` | A live reading of the usage windows and what the usage guard would do with it. Read-only. |
-| `/issue-pilot:fix <finding>` | Records a review finding on a finished run and has the driver correct it on the same branch, and tells the conversation when it stops (`"watch": false` turns that off). Also accepted after the pull request is open when its checks fail (the driver then pushes and comments on it). With no open run (none, one that landed, or one whose pull request is merged or closed) it starts a run of its own with no issues, for a small edit; `/issue-pilot:pr` lands it. Refuses with a reason when the pull request has no failing check. |
+| `/issue-pilot:fix <finding>` | Records a review finding on a finished run and has the driver correct it on the same branch, and tells the conversation when it stops (`"watch": false` turns that off). Also accepted after the pull request is open when its checks fail (the driver then pushes and comments on it). With no open run (none, one that landed, or one whose pull request is merged or closed) it starts a run of its own with no issues, for a small edit; `/issue-pilot:pr` lands it. With no text it attends the notes in the files, when the project sets `notes_marker`. Refuses with a reason when the pull request has no failing check. |
 | `/issue-pilot:pr` | Opens the single pull request, if every issue is done, or lands the run the way `landing` says. |
 | `/issue-pilot:close` | Closes the issues by hand once the work is merged, when nothing closed them already. |
 
@@ -708,6 +709,37 @@ For a small edit there is a shorter way, with no issue at all:
 edited on Overleaf comes in), applies the edit on a branch of its own, and
 `/issue-pilot:pr` lands it exactly as above. Run `/issue-pilot:fix` again to add
 more edits to the same branch before landing.
+
+With a `notes_marker` there is an even shorter loop: leave notes in the document
+on Overleaf (`\COMMENT{...}`), run `/issue-pilot:fix` with nothing after it, review
+the branch, and `/issue-pilot:pr`. See [Notes in the files](#notes-in-the-files).
+
+### Notes in the files
+
+A request is often already written where it applies: while editing on Overleaf the
+author leaves `\COMMENT{separate this paragraph in two}` next to the text. Typing
+it again as the argument of `/issue-pilot:fix` would be redundant, and an empty
+`/issue-pilot:fix` is refused on purpose (a fix is recorded from what you say, not
+from a guess). A note in a file *is* something you said, so a project can tell
+issue-pilot what a note looks like:
+
+```json
+{ "notes_marker": "\\COMMENT{" }
+```
+
+The marker is a **literal string**, matched line by line, with no knowledge of
+LaTeX or any other syntax. Including the opening brace is what keeps the
+definition line (`\newcommand{\COMMENT}[1]{...}`) from counting as a note. With
+the marker set, `/issue-pilot:fix` with no text lists the notes
+(`scripts/notes_scan.py list`, which reads the tracked files of the branch it
+will work on), takes them as the request, attends each one and deletes the note's
+call, keeping the marker's definition. With text, the text is the request and the
+notes are left alone unless the text refers to them. `.issue-pilot.json` and, with
+the local tracker, everything under `issues_dir` are not scanned, because they
+quote the marker without being notes; neither are untracked or binary files. With
+no marker, or no note, an empty `/issue-pilot:fix` is refused exactly as before;
+`/issue-pilot:plan` with no text always is. `/issue-pilot:init` does not ask about
+the marker.
 
 ### Not supported
 

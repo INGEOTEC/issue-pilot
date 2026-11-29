@@ -1572,6 +1572,32 @@ class StandaloneFixText(unittest.TestCase):
         self.assertIn("standalone", self.flat("commands/status.md"))
         self.assertIn("standalone", self.flat("commands/run.md"))
 
+    def test_fix_md_says_what_an_empty_request_means_and_runs_the_scanner(self):
+        text = self.flat("commands/fix.md")
+        self.assertIn("## What an empty request means", self.text_of("commands/fix.md"))
+        self.assertLess(text.index("What an empty request means"), text.index("## 0."))
+        self.assertIn('scripts/notes_scan.py" list --ref <ref>', text)
+        for needle in ("base branch in `standalone` mode and the run branch in `review`",
+                       "exits 3 or prints `[]`", "**stop**",
+                       "In `pr_failure` mode an empty request stops",
+                       "lists every note verbatim with its `path:line`",
+                       "delete the note's call", "leaving the definition of the marker",
+                       "`notes_scan.py list` on the run branch prints `[]`",
+                       "the text is the request"):
+            self.assertIn(needle, text)
+        self.assertIn("notes_marker", text.split("---", 2)[1])     # the argument-hint
+
+    def test_the_readme_documents_notes_marker_and_the_overleaf_loop(self):
+        text = self.flat("README.md")
+        self.assertIn("| `notes_marker` | none |", text)
+        self.assertIn("### Notes in the files", self.text_of("README.md"))
+        self.assertIn("`issues_dir` are not scanned", text)
+        self.assertIn("leave notes in the document on Overleaf", text)
+        self.assertIn("notes_marker", self.flat("CHANGELOG.md"))
+
+    def text_of(self, name):
+        return (self.ROOT / name).read_text()
+
     def test_no_new_command_file_was_added(self):
         names = sorted(p.name for p in (self.ROOT / "commands").glob("*.md"))
         self.assertEqual(names, ["close.md", "fix.md", "init.md", "plan.md", "pr.md",

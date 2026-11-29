@@ -57,6 +57,7 @@ DEFAULTS = {
     "tracker": ("github", "Where issues live: github, or local (markdown files under issues_dir)."),
     "issues_dir": ("issues", "Directory, relative to the repository root, that holds the issues when tracker is local."),
     "landing": ("pull_request", "How a finished run reaches the base branch: pull_request (GitHub), merge, push or branch."),
+    "notes_marker": (None, "Literal text that marks a note left in a tracked file for /issue-pilot:fix to attend, e.g. \\COMMENT{. Default: none, and an empty /issue-pilot:fix is refused."),
     "watch": (True, "After /issue-pilot:run and /issue-pilot:fix detach the driver, wait in the background and report when it stops."),
 }
 
@@ -464,6 +465,11 @@ def validate(root=None):
         problem = issues_dir_problem(data["issues_dir"])
         if problem:
             problems.append("%s: issues_dir %s" % (path, problem))
+    if "notes_marker" in data:
+        marker = data["notes_marker"]
+        if not isinstance(marker, str) or not marker or "\n" in marker or "\r" in marker:
+            problems.append("%s: notes_marker must be a non-empty string on a single line "
+                            "(the literal text that marks a note), not %r" % (path, marker))
     effective = {key: data.get(key, default) for key, (default, _) in DEFAULTS.items()}
     if (not uses_github(effective)
             and not (isinstance(data.get("base_branch"), str) and data["base_branch"].strip())):
