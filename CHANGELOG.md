@@ -6,6 +6,38 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-29
+
+### Added
+
+- `/issue-pilot:fix <text>` now works when there is no open run: it starts a
+  **standalone fix run**, a run with no issues and only fixes, on a branch of its
+  own (`<branch_prefix>-fix-<UTC timestamp>`), so a small edit no longer needs an
+  issue, `/issue-pilot:plan` and `/issue-pilot:run`. "No open run" means no run
+  state for the repository, a run that landed with `merge`, `push` or `branch`,
+  or a run whose pull request GitHub reports as merged or closed. Further
+  `/issue-pilot:fix` calls accumulate on that branch, and `/issue-pilot:pr` lands
+  it the way the project is configured; it does not land by itself. Nothing is
+  created in the tracker, and there is no new command or flag.
+- `issues_state.py fix-gate` has a new mode, `standalone`, and `fix-add` creates
+  the standalone state (`"standalone": true`, a plan whose only item is
+  `fix-1`, `base_commit` the commit the local base branch is at).
+  `issues_run.sh --fix` cuts the branch from that commit, without fetching.
+
+### Changed
+
+- The `UserPromptSubmit` hook no longer refuses `/issue-pilot:fix <text>` when
+  there is no run or the run landed: the gate decides. A fix with no text is
+  still refused. The refusals of `fix-gate` for a merged or closed pull request
+  and for a landed run are now the `standalone` mode.
+- A run with no issues lands with `run_land.sh` and `/issue-pilot:pr` without
+  closing anything, and is recorded as closing automatically, so `status` does
+  not send you to `/issue-pilot:close`. `status` does not talk about issues for
+  such a run.
+- The session prompt for a standalone fix says the fix is the work itself: its
+  commit is `<summary> (fix-<k>)`, without the remark about a review finding
+  found after the fact.
+
 ## [0.8.0] - 2026-11-27
 
 ### Added

@@ -32,6 +32,7 @@ Usage from the shell, which is how the driver and the commands read it:
     python3 pilot_config.py show
 """
 import argparse
+import datetime
 import json
 import os
 import pathlib
@@ -101,6 +102,16 @@ def branch_name(issues, cfg=None) -> str:
     """The single branch a run lives on, derived from the issues it covers."""
     cfg = cfg if cfg is not None else load()
     return "%s-%s" % (cfg["branch_prefix"], "-".join(str(n) for n in issues))
+
+
+def fix_branch_name(cfg=None, at=None) -> str:
+    """The branch of a standalone fix run: it has no issue number to derive one from.
+
+    `<branch_prefix>-fix-<UTC timestamp>`, e.g. `issues-fix-20261129-180255`.
+    """
+    cfg = cfg if cfg is not None else load()
+    at = at or datetime.datetime.now(datetime.timezone.utc)
+    return "%s-fix-%s" % (cfg["branch_prefix"], at.strftime("%Y%m%d-%H%M%S"))
 
 
 def repo_slug(root=None) -> str:

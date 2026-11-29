@@ -691,6 +691,133 @@ class FixRuns(Run):
         self.assertEqual(out.returncode, 2)
 
 
+class StandaloneFixDriver(PilotTestCase):
+    """--fix on a standalone fix run: the driver cuts the branch itself.
+
+    A class of its own for the same reason as FixPublishesToPullRequest: Run
+    brings every test of the driver along.
+    """
+
+    wait_for_exit = Run.wait_for_exit
+    pointer = Run.pointer
+    state = Run.state
+    plan = Run.plan
+    session_of = staticmethod(Run.session_of)
+
+    def setUp(self):
+        super().setUp()
+        self.write_issues({1: issue(1, "first")})
+        self.write_config({"test_command": "true"})
+        self._git("push", "-q", "origin", "main")
+
+    def fix_add(self, text="change the thing\n", *, check=True, issues=None):
+        path = self.repo.parent / "fix.txt"
+        path.write_text(text)
+        args = ["fix-add", "--description-file", str(path)]
+        if issues:
+            args += ["--issues"] + [str(n) for n in issues]
+        return self.run_script("issues_state.py", *args, check=check)
+
+    def reset_claude_log(self):
+        self.claude_log.unlink(missing_ok=True)
+        self.claude_log.with_name(self.claude_log.name + ".branch").unlink(missing_ok=True)
+        pathlib.Path(self.env["FAKE_CLAUDE_COUNTER"]).unlink(missing_ok=True)
+
+    def test_the_branch_is_cut_at_the_recorded_base_commit_and_the_session_runs_on_it(self):
+        self.fix_add()
+        state = self.state()
+        branch, base_commit = state["branch"], state["base_commit"]
+        self.assertEqual(self.git("branch", "--list", branch), "")
+
+        out = self.run_driver("--fix", check=True)
+        self.assertIn(f"creating branch {branch}", out.stdout)
+        self.assertEqual(self.claude_branches(), [branch])
+        self.assertEqual(self.git("merge-base", branch, "main"), base_commit)
+        self.assertEqual(self.git("rev-list", "--count", f"main..{branch}"), "1")
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), branch)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.state()["status"], {"fix-1": "done"})
+        # A fresh conversation: there is no earlier work to resume.
+        calls = self.claude_calls()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.session_of(calls[0])[0], "--session-id")
+        prompt = calls[0][calls[0].index("-p") + 1]
+        self.assertEqual(prompt.splitlines()[0], "issue-pilot item: fix-1")
+        # The run waits for /issue-pilot:pr: nothing was landed or opened.
+        self.assertNotIn("pull_request", self.state())
+        self.assertIn("/issue-pilot:pr", out.stdout)
+
+    def test_the_branch_starts_at_base_commit_even_if_the_base_moved_since(self):
+        self.fix_add()
+        base_commit = self.state()["base_commit"]
+        (self.repo / "later.txt").write_text("later\n")
+        self._git("add", "later.txt")
+        self._git("commit", "-qm", "moved on")
+        self.run_driver("--fix", check=True)
+        self.assertEqual(self.git("merge-base", self.state()["branch"], "main"), base_commit)
+        self.assertEqual(self.git("rev-list", "--count", "main..%s" % self.state()["branch"]), "1")
+
+    def test_a_dirty_tree_is_refused_and_no_branch_is_created(self):
+        self.fix_add()
+        branch = self.state()["branch"]
+        (self.repo / "stray.txt").write_text("x\n")
+        out = self.run_driver("--fix")
+        self.assertEqual(out.returncode, 2)
+        self.assertEqual(self.git("branch", "--list", branch), "")
+        self.assertEqual(self.claude_calls(), [])
+
+    def test_a_detached_standalone_fix_returns_and_keeps_going(self):
+        self.fix_add()
+        branch = self.state()["branch"]
+        time.sleep(1.1)   # updated_at has one-second resolution
+        started = time.time()
+        out = self.run_driver("--fix", "--detach", check=True)
+        self.assertLess(time.time() - started, 20)
+        self.assertIn("background", out.stdout)
+        logdir = self.home / "logs" / branch
+        pid = int((logdir / "driver.pid").read_text().strip())
+        self.assertEqual(self.pointer()["branch"], branch)
+        self.wait_for_exit(pid, logdir, "the detached standalone fix run")
+        self.assertEqual(self.state()["status"], {"fix-1": "done"})
+        self.assertEqual(self.git("rev-list", "--count", f"main..{branch}"), "1")
+
+    def test_a_second_fix_accumulates_on_the_same_branch(self):
+        self.fix_add("first\n")
+        self.run_driver("--fix", check=True)
+        branch = self.state()["branch"]
+        self.reset_claude_log()
+        gate = self.run_script("issues_state.py", "fix-gate")
+        self.assertEqual(json.loads(gate.stdout), {"mode": "review"})
+        self.assertEqual(self.fix_add("second\n").stdout.strip(), "fix-2")
+        self.run_driver("--fix", check=True)
+        self.assertEqual(self.state()["branch"], branch)
+        self.assertEqual(self.state()["status"], {"fix-1": "done", "fix-2": "done"})
+        self.assertEqual(self.git("rev-list", "--count", f"main..{branch}"), "2")
+        self.assertEqual(self.claude_branches(), [branch])
+
+    def test_the_branch_is_taken_as_it_is_when_it_exists_already(self):
+        # The driver died after cutting it and before the session finished: a
+        # second --fix must not try to cut it again.
+        self.fix_add()
+        state = self.state()
+        self._git("branch", state["branch"], state["base_commit"])
+        out = self.run_driver("--fix", check=True)
+        self.assertNotIn("creating branch", out.stdout)
+        self.assertEqual(self.state()["status"], {"fix-1": "done"})
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), state["branch"])
+
+    def test_a_missing_branch_on_a_run_that_is_not_standalone_is_still_an_error(self):
+        self.run_driver("--no-interview", "1", check=True)
+        self.fix_add()
+        self._git("checkout", "-q", "main")
+        self._git("branch", "-D", "issues-1")
+        out = self.run_driver("--fix")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("issues-1", out.stderr)
+        self.assertIn("not a standalone fix run", out.stderr)
+        self.assertEqual(self.git("branch", "--list", "issues-1"), "")
+
+
 class FixPublishesToPullRequest(PilotTestCase):
     """--fix on a run with a pull request: push, comment once, back to the base.
 

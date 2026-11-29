@@ -274,7 +274,10 @@ done. It is `/issue-pilot:fix <what you found>` instead: it records the
 finding on the run state as a plan item of its own and has the driver correct
 it on the same branch, retried and blocked exactly like an issue, with no
 issue to attach it to. Repeat it as many times as review turns anything
-up; `/issue-pilot:pr` comes after, once there is nothing left to fix.
+up; `/issue-pilot:pr` comes after, once there is nothing left to fix. (With no
+run open at all, `/issue-pilot:fix <what to change>` starts a standalone run of
+its own, with no issues: that is the way for a small edit that is not worth an
+issue. This command is for issues.)
 
 ## Phase 3 — pull request
 

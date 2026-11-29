@@ -1,5 +1,5 @@
 ---
-description: Record a review finding on a finished run (or on a pull request whose checks fail) and have the driver correct it on the run branch
+description: Record a review finding on a finished run (or on a pull request whose checks fail), or start a run of its own for a small fix when none is open
 argument-hint: <what the review found>
 allowed-tools: Bash, Read, Write, Glob, Grep, AskUserQuestion
 ---
@@ -15,8 +15,17 @@ the same driver that implemented the issues.
 
 It is also the way back in after the pull request is open, when its CI fails:
 the same command, the same driver, and the fix carries the failing checks and
-their logs. Which of the two cases this is, and whether it is accepted at all,
-is decided by `issues_state.py fix-gate` — code, with tests — and not by you.
+their logs.
+
+And it is the way in when there is no run at all: a small edit — a note left in
+a document, a one-line change — does not deserve an issue. With no open run
+(no run state, a run that already landed, or one whose pull request is merged or
+closed) it starts a **standalone fix run**: a run with no issues, only fixes, on
+a branch of its own, which `/issue-pilot:pr` lands like any other. Nothing is
+created in the tracker.
+
+Which of the three cases this is, and whether it is accepted at all, is decided
+by `issues_state.py fix-gate` — code, with tests — and not by you.
 
 ## 0. Refuse to start unconfigured
 
@@ -37,15 +46,32 @@ This is the only check of the run's state in this command; do not inspect
 
 | Result | What to do |
 |---|---|
-| exits non-zero | **Stop.** Repeat the `error:` message exactly as printed (it says why and what to do instead). When it says there is no run in progress, also suggest `/issue-pilot:plan $ARGUMENTS`: people type `fix` when they meant `plan`. |
+| exits non-zero | **Stop.** Repeat the `error:` message exactly as printed (it says why and what to do instead). |
 | `"mode": "review"` | The flow below, unchanged: the run finished and has no pull request yet. |
 | `"mode": "pr_failure"` | The same flow, with the differences marked **pull request** in the steps below: the run's pull request is open, at the commit the run branch is at, and GitHub reports failing checks (they are in the gate's output). |
+| `"mode": "standalone"` | There is no open run, so this fix starts one. The same flow, with the differences marked **standalone** in the steps below. |
 
-(The `UserPromptSubmit` hook only enforces the no-run, empty-request and
-already-landed cases before the model sees the prompt; it cannot ask GitHub, so
-a run with a pull request always reaches this step.)
+(The `UserPromptSubmit` hook only refuses an empty request before the model
+sees the prompt; it cannot ask GitHub, and it does not look at the run at all,
+so every fix with text reaches this step and the gate decides.)
+
+**Standalone:** right after the gate, bring the base branch up to date:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/base_sync.sh"
+```
+
+If it refuses (dirty tree, local base ahead of origin, origin unreachable),
+**stop** and repeat its message. This is what brings in what was edited
+elsewhere — on Overleaf, say — and it matters because the fix is written against
+the base branch as it is on the remote and the run is cut from that commit.
 
 ## 2. Read the work, without checking anything out
+
+**Standalone:** there is no run branch, no diff and no issue to read. Read the
+base branch as it now is (`git show <base_branch>:<path>`, or the files
+themselves: `base_sync.sh` left it checked out) — the code the finding touches
+— and skip the rest of this step.
 
 Checking the run branch out is not this command's job — the driver does that
 itself when it applies the fix (it needs a clean working tree), whichever branch
@@ -72,7 +98,8 @@ described, and their text is context for what "correct" means here.
 One `AskUserQuestion` batch, only for what the diff and the issues do not
 already settle:
 
-- Which issue(s), if any, this fix corrects — when it is not obvious which
+- **Not asked when standalone**, where there are no issues. Which issue(s), if
+  any, this fix corrects — when it is not obvious which
   piece of work it belongs to. Naming none is a legitimate answer: it just means
   the fix's session starts from a clean conversation instead of resuming one.
 - How "fixed" is checked, beyond the test suite — a specific behaviour to
@@ -113,7 +140,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issues_state.py" fix-add \
     --description-file <path> [--issues <n> ...]
 ```
 
-Omit `--issues` when the fix names no issue. This prints the fix's id
+Omit `--issues` when the fix names no issue, and always when **standalone**
+(it is refused there: the run has no issue to name). This prints the fix's id
 (`fix-1`, `fix-2`, ...) and appends it, `pending`, to the plan. It decides again
 with the same gate as step 1, so it is refused (exit 2, with a reason) when an
 issue is not `done`, the run is blocked, the run landed with `merge`, `push` or
@@ -122,7 +150,10 @@ not yet pushed and commented on it (`issues_run.sh --fix` publishes it), GitHub 
 longer reports the pull request as open with failing checks at the run branch's
 commit (merged, closed, still running, nothing failing, no checks, another
 commit, `gh` failing), a named issue is not part of the run, or the description
-turned out empty. Re-read the message and go back rather than retrying blindly.
+turned out empty. **Standalone:** it replaces the run state with a fresh run
+whose only item is `fix-1`, on a new branch named after the time
+(`<branch_prefix>-fix-<timestamp>`) that the driver cuts from the commit the base
+branch is at; it creates nothing in git itself. Re-read the message and go back rather than retrying blindly.
 
 ## 5. Start the driver
 
@@ -132,7 +163,10 @@ turned out empty. Re-read the message and go back rather than retrying blindly.
 
 `--fix` continues the run recorded in the state: no questions, no
 re-initialisation, no unblocking of anything else — it applies the one fix that
-is now `pending`. **Review fix:** it leaves the run branch checked out when done.
+is now `pending`. **Standalone:** the branch does not exist yet, so the driver
+creates it from the commit `fix-add` recorded, without fetching (this command
+synced the base a moment ago, and landing merges the base in if it moved).
+**Review fix:** it leaves the run branch checked out when done.
 **Pull request:** it then pushes the run branch and comments on the pull request
 itself, and leaves the repository on the base branch. `--detach` puts it
 in a session of its own, exactly as `/issue-pilot:run` does, and returns with the
@@ -166,7 +200,9 @@ If it prints `False`, do not start it: the way to follow the fix is
 
 ## 6. Report
 
-Tell the user: the fix's id, which issues it names (or that it names none and
+Tell the user: **standalone:** the branch that was created, that further
+`/issue-pilot:fix` calls accumulate on it, and that `/issue-pilot:pr` lands it
+the way the project is configured (the run does not land by itself); the fix's id, which issues it names (or that it names none and
 will start from a clean conversation), the defaults you decided in step 3, and
 the driver's log path. Point them at `/issue-pilot:status` to follow it. **Review
 fix:** say that `/issue-pilot:pr` is the step after every fix is applied.

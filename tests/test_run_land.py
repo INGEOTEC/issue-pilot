@@ -292,14 +292,16 @@ class RunLand(PilotTestCase):
         self.assertIn("landed     : branch issues-1 pushed to origin; merge it into main on your server -> main", status)
         self.assertIn("/issue-pilot:close", status)
 
-    def test_fix_add_is_refused_after_a_landing(self):
+    def test_fix_add_after_a_landing_starts_a_standalone_run(self):
+        # Landing ends the run for good; a fix is then the start of a new one
+        # (it used to be refused: see StandaloneRunLand for what happens next).
         self.start(landing="branch")
         self.land(check=True)
         desc = self.repo.parent / "desc.txt"
         desc.write_text("fix it\n")
-        out = self.run_script("issues_state.py", "fix-add", "--description-file", str(desc), check=False)
-        self.assertEqual(out.returncode, 2)
-        self.assertIn("refused", out.stderr)
+        out = self.run_script("issues_state.py", "fix-add", "--description-file", str(desc))
+        self.assertEqual(out.stdout.strip(), "fix-1")
+        self.assertTrue(self.state()["standalone"])
 
     # -- refusals ------------------------------------------------------------
 
@@ -350,6 +352,91 @@ class RunLand(PilotTestCase):
         self._git("checkout", "-q", "main")
         self.land(check=True)
         self.assertIn("pull_request", self.state())
+
+
+class StandaloneRunLand(PilotTestCase):
+    """Landing a run that has no issues: a standalone fix run.
+
+    Nothing to close, so no "Close issue(s)" commit and a record that claims
+    there is nothing left to close, whatever the tracker and the landing are.
+    """
+
+    land = RunLand.land
+    state = RunLand.state
+    origin_head = RunLand.origin_head
+
+    def start_standalone(self, remote=True, **config):
+        cfg = {"test_command": "true", "base_branch": "main", **config}
+        self.write_config(cfg)
+        self._git("push", "-q", "origin", "main")
+        if not remote:
+            self._git("remote", "remove", "origin")
+        desc = self.repo.parent / "desc.txt"
+        desc.write_text("change the thing\n")
+        self.run_script("issues_state.py", "fix-add", "--description-file", str(desc))
+        self.run_driver("--fix", check=True)
+        self.branch = self.state()["branch"]
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), self.branch)
+
+    def closing_commits(self):
+        return [l for l in self.git("log", "--all", "--format=%s").splitlines()
+                if l.startswith("Close issue")]
+
+    def test_every_landing_and_tracker_lands_it_and_records_it_as_closing_automatically(self):
+        for landing in ("merge", "push", "branch"):
+            for tracker in ("github", "local"):
+                with self.subTest(landing=landing, tracker=tracker):
+                    self.setUp()
+                    self.start_standalone(landing=landing, tracker=tracker)
+                    tip = self.git("rev-parse", self.branch)
+                    out = self.land()
+                    self.assertEqual(out.returncode, 0, out.stderr)
+                    record = self.state()["pull_request"]
+                    self.assertEqual((record["kind"], record["head"]), (landing, tip))
+                    self.assertTrue(record["closes_automatically"])
+                    self.assertEqual(self.closing_commits(), [])
+                    log = pathlib.Path(self.env["FAKE_GH_ISSUE_LOG"])
+                    self.assertFalse(log.exists() and log.read_text())
+                    if landing == "merge":
+                        self.assertEqual(self.git("rev-parse", "main"), tip)
+                        self.assertEqual(self.origin_head(), tip)
+                    else:
+                        self.assertEqual(self.git("rev-list", "--count", "main.." + self.branch), "1")
+
+    def test_a_merge_with_no_remote_lands_it_too(self):
+        self.start_standalone(remote=False, landing="merge", tracker="local")
+        out = self.land()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.git("rev-parse", "main"), self.git("rev-parse", self.branch))
+        self.assertTrue(self.state()["pull_request"]["closes_automatically"])
+
+    def test_status_after_landing_does_not_send_you_to_close(self):
+        self.start_standalone(landing="push", tracker="github")
+        self.land(check=True)
+        status = self.run_script("issues_state.py", "status").stdout
+        self.assertIn("landed     :", status)
+        self.assertNotIn("/issue-pilot:close", status)
+
+    def test_closing_only_does_nothing_for_a_run_with_no_issues(self):
+        self.start_standalone(landing="pull_request", tracker="local")
+        head = self.git("rev-parse", "HEAD")
+        out = self.land("--close-issues-only")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+        self.assertEqual(self.closing_commits(), [])
+
+    def test_after_the_landing_the_gate_says_standalone_again(self):
+        self.start_standalone(landing="merge")
+        self.land(check=True)
+        out = self.run_script("issues_state.py", "fix-gate")
+        self.assertEqual(json.loads(out.stdout), {"mode": "standalone"})
+
+    def test_a_run_landed_twice_is_still_refused(self):
+        self.start_standalone(landing="branch")
+        self.land(check=True)
+        out = self.land()
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("this run was already landed", out.stderr)
 
 
 if __name__ == "__main__":

@@ -382,15 +382,26 @@ a blocked fix is finished with `issues_run.sh --resume`, and `status` says
 `issues_run.sh --fix` is the next step while a done fix is waiting to be
 published.
 
-`/issue-pilot:fix` refuses, before the model sees it, when the repository has
-no finished run waiting for a fix — no run at all, or one that landed with
-`merge`, `push` or `branch` — and hands back `/issue-pilot:plan <your text>`,
-which is nearly always what was meant. A recorded pull request gets through the
-hook, and `fix-gate` then refuses it, with the reason, when it is merged,
-closed, has checks still running, has none failing, is at another commit than
-the local run branch, `gh` cannot answer, or an earlier fix of that kind is
-still pending or applied but not yet published (`issues_run.sh --fix` publishes
-it; do not push by hand).
+**A small fix with no run: standalone fix runs.** A small edit — a note left in a
+document, a one-line change — is not worth an issue, a `plan` and a `run`.
+`/issue-pilot:fix <what to change>` with **no open run** starts a run of its own,
+with no issues, only fixes: it syncs the base branch, records the fix as `fix-1`
+on a new branch (`<branch_prefix>-fix-<UTC timestamp>`, for example
+`issues-fix-20261129-180255`) and the same driver applies it. More
+`/issue-pilot:fix` calls accumulate on that branch, and `/issue-pilot:pr` lands
+it the way the project is configured; it does not land by itself, so there is a
+review step, and several fixes can land together. Nothing is created in the
+tracker. "No open run" is decided by code (`fix-gate`): no run state for the
+repository, a run that landed with `merge`, `push` or `branch`, or one whose
+pull request GitHub reports as merged or closed.
+
+`/issue-pilot:fix` with no text is refused before the model sees it. Whether a
+fix with text is accepted is decided by `fix-gate`, which refuses it, with the
+reason, when an issue of the run is not done, the run is blocked, or the run's
+pull request is open but has checks still running, has none failing, has none at
+all, is at another commit than the local run branch, `gh` cannot answer, or an
+earlier fix of that kind is still pending or applied but not yet published
+(`issues_run.sh --fix` publishes it; do not push by hand).
 
 **Logs.** The driver's own output goes to
 `~/.claude/issue-pilot/logs/<branch>/driver.log`, and every attempt is kept
@@ -544,7 +555,7 @@ Every setting can be overridden for a single run by an environment variable
 | `/issue-pilot:run <n>...` | Asks you everything the run needs, then starts it in the background and tells the conversation when it stops (`"watch": false` turns that off). |
 | `/issue-pilot:status` | Answers at once while a run is going (is it moving, or paused or halted by the usage guard?), and gives the full report, with the usage windows, once it has stopped. |
 | `/issue-pilot:usage` | A live reading of the usage windows and what the usage guard would do with it. Read-only. |
-| `/issue-pilot:fix <finding>` | Records a review finding on a finished run and has the driver correct it on the same branch, and tells the conversation when it stops (`"watch": false` turns that off). Also accepted after the pull request is open when its checks fail (the driver then pushes and comments on it). Refuses, and suggests `/issue-pilot:plan`, when there is no run or it landed with `merge`, `push` or `branch`; refuses with a reason when the pull request has no failing check. |
+| `/issue-pilot:fix <finding>` | Records a review finding on a finished run and has the driver correct it on the same branch, and tells the conversation when it stops (`"watch": false` turns that off). Also accepted after the pull request is open when its checks fail (the driver then pushes and comments on it). With no open run (none, one that landed, or one whose pull request is merged or closed) it starts a run of its own with no issues, for a small edit; `/issue-pilot:pr` lands it. Refuses with a reason when the pull request has no failing check. |
 | `/issue-pilot:pr` | Opens the single pull request, if every issue is done, or lands the run the way `landing` says. |
 | `/issue-pilot:close` | Closes the issues by hand once the work is merged, when nothing closed them already. |
 
@@ -691,6 +702,12 @@ tracking <path>` says which one a path is right now.
 
 What arrives in Overleaf is the commits of the run on the document's history, and
 nothing else.
+
+For a small edit there is a shorter way, with no issue at all:
+`/issue-pilot:fix make the introduction shorter` syncs the base branch (what was
+edited on Overleaf comes in), applies the edit on a branch of its own, and
+`/issue-pilot:pr` lands it exactly as above. Run `/issue-pilot:fix` again to add
+more edits to the same branch before landing.
 
 ### Not supported
 

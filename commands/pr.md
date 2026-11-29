@@ -65,6 +65,13 @@ Close the issue-pilot run by opening **one single** pull request.
    gh pr create --base <base_branch> --title '<summary of the run>' --body-file <file>
    ```
 
+   **A run with no issues** (every item of the plan is a `fix-<k>`: it was
+   started by `/issue-pilot:fix` with no open run): the body has only the
+   **Review fixes** section and the list of commits — no `Closes` lines, no
+   `Issues:` line — and the title summarises the fixes. There is nothing to
+   close, so record the pull request in step 7 with `--closes-automatically`
+   whatever the base is.
+
    The body: a section per issue, in the order they were implemented; then,
    only when the plan has any `fix-<k>` items, a **Review fixes** section —
    one entry per fix with its first line (the title), the issues it named (or
@@ -111,7 +118,8 @@ Close the issue-pilot run by opening **one single** pull request.
        --number <n> --base "$base" [--closes-automatically]
    ```
 
-   Pass `--closes-automatically` **only** when `$base` and `$default` are the
+   A run with no issues needs no comparison: pass `--closes-automatically`.
+   Otherwise pass it **only** when `$base` and `$default` are the
    same string. When the tracker is `local`, skip that comparison: the issues
    were closed on the run branch in step 4, so record the pull request with
    `--closes-automatically`.
