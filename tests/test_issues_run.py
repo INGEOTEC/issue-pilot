@@ -707,13 +707,17 @@ class StandaloneFixDriver(PilotTestCase):
     def setUp(self):
         super().setUp()
         self.write_issues({1: issue(1, "first")})
-        self.write_config({"test_command": "true"})
+        # A standalone run starts from notes: the marker, and a note on the base.
+        self.write_config({"test_command": "true", "notes_marker": "\\COMMENT{"})
+        (self.repo / "paper.tex").write_text("text \\COMMENT{shorten this}\n")
+        self._git("add", "paper.tex")
+        self._git("commit", "-qm", "a note")
         self._git("push", "-q", "origin", "main")
 
     def fix_add(self, text="change the thing\n", *, check=True, issues=None):
         path = self.repo.parent / "fix.txt"
         path.write_text(text)
-        args = ["fix-add", "--description-file", str(path)]
+        args = ["fix-add", "--notes", "--description-file", str(path)]
         if issues:
             args += ["--issues"] + [str(n) for n in issues]
         return self.run_script("issues_state.py", *args, check=check)
@@ -754,12 +758,11 @@ class StandaloneFixDriver(PilotTestCase):
         self.assertIn("every fix is applied; open the pull request with: /issue-pilot:pr",
                       out.stdout)
         self.assertNotIn("all issues implemented", out.stdout)
+        # The run is not landed, so a second fix is in review mode, with its notes
+        # read from the run branch, where the configuration is changed too.
         self.write_config({"test_command": "true", "landing": "merge", "tracker": "local",
-                           "base_branch": "main"})
-        self._git("push", "-q", "origin", "main")
-        self._git("checkout", "-q", "main")
-        self.fix_add("second\n", check=False)       # the run is not landed: review mode
-        self._git("checkout", "-q", self.state()["branch"])
+                           "base_branch": "main", "notes_marker": "\\COMMENT{"})
+        self.fix_add("second\n")
         out = self.run_driver("--fix", check=True)
         self.assertIn("every fix is applied; finish the run with: /issue-pilot:pr", out.stdout)
 

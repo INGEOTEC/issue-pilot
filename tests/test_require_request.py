@@ -107,17 +107,18 @@ class RequireRequest(unittest.TestCase):
     def test_fixing_is_not_the_fix_command(self):
         self.assertEqual(self.hook({"prompt": "/issue-pilot:fixing something"}).returncode, 0)
 
-    def test_a_fix_with_no_run_state_goes_through(self):
-        # With no open run the fix starts a standalone run of its own; fix-gate
-        # decides, not this hook.
+    def test_a_fix_with_no_run_state_is_refused_and_plan_suggested(self):
+        # A fix with text corrects a run: it never starts one.
         out = self.hook({"prompt": "/issue-pilot:fix add a --format flag"})
-        self.assertEqual(out.returncode, 0)
-        self.assertEqual(out.stderr, "")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("no finished run to fix", out.stderr)
+        self.assertIn("/issue-pilot:plan add a --format flag", out.stderr)
+        self.assertNotIn("already landed", out.stderr)
 
-    def test_a_fix_text_with_braces_goes_through(self):
+    def test_a_fix_text_with_braces_is_echoed_untouched(self):
         out = self.hook({"prompt": "/issue-pilot:fix handle {} and {x} in the name"})
-        self.assertEqual(out.returncode, 0)
-        self.assertEqual(out.stderr, "")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("/issue-pilot:plan handle {} and {x} in the name", out.stderr)
 
     def test_a_fix_on_a_run_with_a_pull_request_goes_through(self):
         # Whether its checks are failing needs the network: that is fix-gate's
@@ -131,14 +132,14 @@ class RequireRequest(unittest.TestCase):
                 self.assertEqual(out.returncode, 0)
                 self.assertEqual(out.stderr, "")
 
-    def test_a_fix_on_a_run_that_landed_another_way_goes_through(self):
-        # It starts a standalone run; fix-gate says so, the hook does not.
+    def test_a_fix_on_a_run_that_landed_another_way_is_refused(self):
         for kind in ("merge", "push", "branch"):
             with self.subTest(kind=kind):
                 self.write_state(pull_request={"url": "described " + kind, "kind": kind})
                 out = self.hook({"prompt": "/issue-pilot:fix add a --format flag"})
-                self.assertEqual(out.returncode, 0)
-                self.assertEqual(out.stderr, "")
+                self.assertEqual(out.returncode, 2)
+                self.assertIn("/issue-pilot:plan add a --format flag", out.stderr)
+                self.assertIn("already landed", out.stderr)
 
     def test_a_fix_on_a_run_without_a_pull_request_goes_through(self):
         # Finished, or with pending/blocked items: fix.md step 1 tells those apart.
@@ -147,16 +148,24 @@ class RequireRequest(unittest.TestCase):
         self.assertEqual(out.returncode, 0)
         self.assertEqual(out.stderr, "")
 
+    def test_the_fix_is_looked_up_from_a_subdirectory_of_the_repository(self):
+        self.write_state(pull_request={"number": 9, "kind": "merge"})
+        sub = self.repo / "pkg" / "deep"
+        sub.mkdir(parents=True)
+        out = self.hook({"prompt": "/issue-pilot:fix x", "cwd": str(sub)})
+        self.assertEqual(out.returncode, 2)
+
     def test_a_bare_fix_is_refused_from_a_subdirectory_too(self):
         sub = self.repo / "pkg" / "deep"
         sub.mkdir(parents=True)
         out = self.hook({"prompt": "/issue-pilot:fix", "cwd": str(sub)})
         self.assertEqual(out.returncode, 2)
 
-    def test_the_hook_does_not_look_at_the_repository_for_a_fix(self):
-        # Whatever the repository is, or is not, a fix with text gets through.
+    def test_any_doubt_about_the_repository_lets_a_fix_with_text_through(self):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
+        # No state at all would block in the repository, so these all show the
+        # doubt is what lets the prompt through.
         cases = {
             "no cwd": {"prompt": "/issue-pilot:fix x"},
             "cwd null": {"prompt": "/issue-pilot:fix x", "cwd": None},
@@ -184,6 +193,20 @@ class RequireRequest(unittest.TestCase):
         self.hook({"prompt": "/issue-pilot:fix x"})
         self.hook({"prompt": "/issue-pilot:plan add a flag"})
         self.assertFalse(self.home.exists())
+
+    def test_a_state_file_it_cannot_read_lets_a_fix_with_text_through(self):
+        for raw in ("{not json", "", "[]", "null"):
+            with self.subTest(raw=raw):
+                self.write_state(raw=raw)
+                out = self.hook({"prompt": "/issue-pilot:fix x"})
+                self.assertEqual((out.returncode, out.stderr), (0, ""))
+
+    def test_the_home_is_found_like_pilot_config_does(self):
+        del self.env["ISSUE_PILOT_HOME"]
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.home.parent / "claude-dir")
+        self.home = self.home.parent / "claude-dir" / "issue-pilot"
+        self.write_state(pull_request={"number": 9, "kind": "merge"})
+        self.assertEqual(self.hook({"prompt": "/issue-pilot:fix x"}).returncode, 2)
 
     def test_a_bare_fix_and_plan_do_not_depend_on_the_state(self):
         self.write_state(pull_request={"number": 9})
@@ -261,8 +284,14 @@ class RequireRequest(unittest.TestCase):
         self.assertEqual(out.returncode, 2)
         self.assertIn("needs to be told what to plan", out.stderr)
 
-    def test_a_fix_with_text_is_untouched_by_the_notes(self):
-        self.commit_files({"test_command": "true", "notes_marker": "\\COMMENT{"})
+    def test_a_fix_with_text_is_not_helped_by_a_marker_when_there_is_no_run(self):
+        # The marker is for an empty fix; text still needs a run to correct.
+        self.commit_files({"test_command": "true", "notes_marker": "\\COMMENT{"},
+                          **{"paper.tex": "\\COMMENT{x}\n"})
+        out = self.hook({"prompt": "/issue-pilot:fix shorten the introduction"})
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("/issue-pilot:plan shorten the introduction", out.stderr)
+        self.write_state(pull_request=None)
         out = self.hook({"prompt": "/issue-pilot:fix shorten the introduction"})
         self.assertEqual((out.returncode, out.stderr), (0, ""))
 

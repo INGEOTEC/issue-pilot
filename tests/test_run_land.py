@@ -292,16 +292,16 @@ class RunLand(PilotTestCase):
         self.assertIn("landed     : branch issues-1 pushed to origin; merge it into main on your server -> main", status)
         self.assertIn("/issue-pilot:close", status)
 
-    def test_fix_add_after_a_landing_starts_a_standalone_run(self):
-        # Landing ends the run for good; a fix is then the start of a new one
-        # (it used to be refused: see StandaloneRunLand for what happens next).
+    def test_fix_add_is_refused_after_a_landing(self):
+        # A fix with text never starts a run of its own: see StandaloneRunLand
+        # for what an empty fix attending notes does after a landing.
         self.start(landing="branch")
         self.land(check=True)
         desc = self.repo.parent / "desc.txt"
         desc.write_text("fix it\n")
-        out = self.run_script("issues_state.py", "fix-add", "--description-file", str(desc))
-        self.assertEqual(out.stdout.strip(), "fix-1")
-        self.assertTrue(self.state()["standalone"])
+        out = self.run_script("issues_state.py", "fix-add", "--description-file", str(desc), check=False)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("refused", out.stderr)
 
     # -- refusals ------------------------------------------------------------
 
@@ -366,14 +366,19 @@ class StandaloneRunLand(PilotTestCase):
     origin_head = RunLand.origin_head
 
     def start_standalone(self, remote=True, **config):
-        cfg = {"test_command": "true", "base_branch": "main", **config}
+        # A standalone run starts from notes: the marker, and a note on the base.
+        cfg = {"test_command": "true", "base_branch": "main",
+               "notes_marker": "\\COMMENT{", **config}
         self.write_config(cfg)
+        (self.repo / "paper.tex").write_text("text \\COMMENT{shorten this}\n")
+        self._git("add", "paper.tex")
+        self._git("commit", "-qm", "a note")
         self._git("push", "-q", "origin", "main")
         if not remote:
             self._git("remote", "remove", "origin")
         desc = self.repo.parent / "desc.txt"
         desc.write_text("change the thing\n")
-        self.run_script("issues_state.py", "fix-add", "--description-file", str(desc))
+        self.run_script("issues_state.py", "fix-add", "--notes", "--description-file", str(desc))
         self.run_driver("--fix", check=True)
         self.branch = self.state()["branch"]
         self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), self.branch)
@@ -425,11 +430,12 @@ class StandaloneRunLand(PilotTestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), head)
         self.assertEqual(self.closing_commits(), [])
 
-    def test_after_the_landing_the_gate_says_standalone_again(self):
+    def test_after_the_landing_the_gate_says_standalone_again_for_notes_only(self):
         self.start_standalone(landing="merge")
         self.land(check=True)
-        out = self.run_script("issues_state.py", "fix-gate")
+        out = self.run_script("issues_state.py", "fix-gate", "--notes")
         self.assertEqual(json.loads(out.stdout), {"mode": "standalone"})
+        self.assertEqual(self.run_script("issues_state.py", "fix-gate", check=False).returncode, 2)
 
     def test_a_run_landed_twice_is_still_refused(self):
         self.start_standalone(landing="branch")

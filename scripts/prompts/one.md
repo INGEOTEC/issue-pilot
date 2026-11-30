@@ -151,8 +151,8 @@ done before redoing it, tests green before any commit — applies unchanged:
   `issues_state.py done fix-<k> --commit <hash>`, the hash of the fix's own
   commit, not of the comment's.
 - **A standalone run.** When `standalone` is true in `issues_state.py show`,
-  the run has no issues at all: `/issue-pilot:fix` started it, so the fix is
-  the work itself, not a correction of earlier work. The commit message is
+  the run has no issues at all: an empty `/issue-pilot:fix` started it, to attend
+  the notes left in the files, so the fix is the work itself, not a correction of earlier work. The commit message is
   `<summary> (fix-<k>)`, and nothing is said, in the commit or in a comment near
   the change, about a review finding found after the fact: it would be false.
   (In a project that used a run like this for ten small edits, every commit

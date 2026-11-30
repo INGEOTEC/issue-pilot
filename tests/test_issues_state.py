@@ -275,11 +275,20 @@ class FixItems(RunState):
         path.write_text(text)
         return path
 
-    def fix_add(self, *, issues=None, description="fix the thing", check=True):
+    def fix_add(self, *, issues=None, description="fix the thing", check=True, notes=False):
         args = ["fix-add", "--description-file", str(self.description_file(description))]
         if issues:
             args += ["--issues"] + [str(n) for n in issues]
+        if notes:
+            args.append("--notes")
         return self.run_script("issues_state.py", *args, check=check)
+
+    def leave_a_note(self, marker="\\COMMENT{", text="x \\COMMENT{shorten this}\n"):
+        """Set `notes_marker` and commit a note on the checked-out branch (main)."""
+        self.write_config({"test_command": "true", "notes_marker": marker})
+        (self.repo / "paper.tex").write_text(text)
+        self._git("add", "paper.tex")
+        self._git("commit", "-qm", "a note")
 
     def finish_all(self):
         self.init()
@@ -313,16 +322,31 @@ class FixItems(RunState):
         self.assertEqual([p["issue"] for p in self.state()["plan"][-2:]],
                          ["fix-1", "fix-2"])
 
-    def test_fix_add_on_a_landed_run_starts_a_standalone_run(self):
-        # `merge`, `push` and `branch` end the run for good: a fix is no longer
-        # a correction of it but the start of a run of its own (see
-        # StandaloneFixRun for the state it leaves).
+    def test_fix_add_is_refused_once_the_run_is_landed(self):
+        # `merge`, `push` and `branch` end the run for good; only a pull request
+        # with failing checks is taken back (see FixAfterPullRequest).  A fix
+        # with text never starts a run of its own.
         for kind in ("merge", "push", "branch"):
             with self.subTest(kind=kind):
                 self.finish_all()
                 self.run_script("issues_state.py", "pr", "described " + kind, "--kind", kind,
                                 "--base", "main", "--closes-automatically")
                 out = self.fix_add(check=False)
+                self.assertEqual(out.returncode, 2)
+                self.assertIn("landed", out.stderr)
+                self.assertEqual(len(self.state()["plan"]), 3)
+                next(self.home.glob("state/issues-run-*.json")).unlink()
+
+    def test_fix_add_for_notes_on_a_landed_run_starts_a_standalone_run(self):
+        # The one way in once the run is over: an empty fix attending notes (see
+        # StandaloneFixRun for the state it leaves).
+        self.leave_a_note()
+        for kind in ("merge", "push", "branch"):
+            with self.subTest(kind=kind):
+                self.finish_all()
+                self.run_script("issues_state.py", "pr", "described " + kind, "--kind", kind,
+                                "--base", "main", "--closes-automatically")
+                out = self.fix_add(check=False, notes=True)
                 self.assertEqual(out.returncode, 0, out.stderr)
                 self.assertEqual(out.stdout.strip(), "fix-1")
                 state = self.state()
@@ -460,8 +484,11 @@ class FixAfterPullRequest(RunState):
             item["fix"]["published"] = {"head": self.head, "pushed_at": "now", "commented": True}
         self.edit_state(edit)
 
-    def gate(self, check=False):
-        return self.run_script("issues_state.py", "fix-gate", check=check)
+    def gate(self, check=False, notes=False):
+        return self.run_script("issues_state.py", "fix-gate", *(["--notes"] if notes else []),
+                               check=check)
+
+    leave_a_note = FixItems.leave_a_note
 
     def failing(self, logs=None):
         self.record_pull_request()
@@ -546,6 +573,8 @@ class FixAfterPullRequest(RunState):
         self.record_pull_request()
         ok, bad = self.check("a", "SUCCESS"), self.check()
         cases = [
+            ("merged", dict(checks=[bad], state="MERGED"), "/issue-pilot:plan"),
+            ("closed", dict(checks=[bad], state="CLOSED"), "/issue-pilot:plan"),
             ("pending", dict(checks=[ok, self.check("slow", "", "IN_PROGRESS")]),
              "still running"),
             ("not_failing", dict(checks=[ok, self.check("s", "SKIPPED")]), "by hand"),
@@ -577,20 +606,47 @@ class FixAfterPullRequest(RunState):
         self.env["PATH"] = self.path_without_gh()
         self.assert_refused("gh_failed", "not installed")
 
-    def test_a_merged_or_closed_pull_request_means_no_open_run(self):
-        # As over as a landed run: the fix starts a run of its own.
+    def test_a_merged_or_closed_pull_request_is_no_open_run_for_notes_only(self):
+        # As over as a landed run: text is refused (see the refusals above), and
+        # notes start a run of their own.
         self.record_pull_request()
         for state in ("MERGED", "CLOSED"):
             with self.subTest(state=state):
                 self.serve([self.check()], state=state)
-                out = self.gate(check=True)
+                out = self.gate(check=True, notes=True)
                 self.assertEqual(json.loads(out.stdout), {"mode": "standalone"})
 
-    def test_a_landed_run_is_standalone_without_asking_github(self):
+    def test_a_landed_run_is_refused_without_asking_github(self):
+        self.record_pull_request(kind="merge")
+        self.serve([self.check()])
+        self.assert_refused("landed", "landed")
+
+    def test_a_landed_run_is_standalone_for_notes_without_asking_github(self):
         self.record_pull_request(kind="merge")
         self.env["PATH"] = self.path_without_gh()         # any call to gh would fail
-        out = self.gate(check=True)
+        out = self.gate(check=True, notes=True)
         self.assertEqual(json.loads(out.stdout), {"mode": "standalone"})
+
+    def test_notes_are_refused_on_a_pull_request_with_failing_checks(self):
+        self.failing()
+        gate = self.gate(notes=True)
+        self.assertEqual(gate.returncode, 2)
+        self.assertEqual(json.loads(gate.stdout), {"mode": "refused", "reason": "notes_pr_failure"})
+        self.assertIn("finding in words", gate.stderr)
+        add = self.fix_add(check=False, notes=True)
+        self.assertEqual(add.returncode, 2)
+        self.assertEqual(add.stderr, gate.stderr)
+        self.assertEqual(self.gate().returncode, 0)        # the same run, with text: accepted
+
+    def test_notes_do_not_change_the_review_mode_or_the_other_refusals(self):
+        self.finish_all()
+        self.assertEqual(json.loads(self.gate(check=True, notes=True).stdout), {"mode": "review"})
+        self.record_pull_request()
+        self.serve([self.check("a", "SUCCESS")])
+        text, notes = self.gate(), self.gate(notes=True)
+        self.assertEqual((text.returncode, notes.returncode), (2, 2))
+        self.assertEqual(text.stdout, notes.stdout)
+        self.assertEqual(text.stderr, notes.stderr)
 
     def test_a_second_fix_is_refused_while_a_pull_request_fix_is_pending(self):
         self.failing()
@@ -623,10 +679,15 @@ class FixAfterPullRequest(RunState):
     def test_fix_gate_and_fix_add_agree_on_standalone_too(self):
         self.record_pull_request()
         self.serve([self.check()], state="MERGED")
-        gate = self.gate(check=True)
+        self.leave_a_note()
+        gate = self.gate(check=True, notes=True)
         self.assertEqual(json.loads(gate.stdout), {"mode": "standalone"})
-        self.assertEqual(self.fix_add().stdout.strip(), "fix-1")
+        self.assertEqual(self.fix_add(notes=True).stdout.strip(), "fix-1")
         self.assertTrue(self.state()["standalone"])
+        # And without the flag both refuse, the same way.
+        next(self.home.glob("state/issues-run-*.json")).unlink()
+        self.record_pull_request()
+        self.assert_refused("merged", "/issue-pilot:plan")
 
     def test_fix_gate_and_fix_add_agree(self):
         self.record_pull_request()
@@ -638,9 +699,16 @@ class FixAfterPullRequest(RunState):
             if add.returncode == 0:
                 self.run_script("issues_state.py", "done", "fix-1")
 
-    def test_fix_gate_without_a_run_is_standalone(self):
+    def test_fix_gate_without_a_run_says_so(self):
+        out = self.gate()
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("no run in progress", out.stderr)
+        add = self.fix_add(check=False)
+        self.assertEqual((add.returncode, add.stderr), (out.returncode, out.stderr))
+
+    def test_fix_gate_for_notes_without_a_run_is_standalone(self):
         self.env["PATH"] = self.path_without_gh()         # nobody is asked about anything
-        out = self.gate(check=True)
+        out = self.gate(check=True, notes=True)
         self.assertEqual(json.loads(out.stdout), {"mode": "standalone"})
         self.assertFalse(list(self.home.glob("state/issues-run-*.json")))
 
@@ -667,11 +735,29 @@ class FixAfterPullRequest(RunState):
 
 
 class StandaloneFixRun(RunState):
-    """`fix-add` with no open run: a run of fixes only, on a branch of its own."""
+    """`fix-add --notes` with no open run: a run of fixes only, on a branch of its own.
+
+    Reached only with the internal `--notes` flag, on a project that sets
+    `notes_marker` and has a note at the base branch; a fix with text is refused
+    when there is no run (see FixItems and FixAfterPullRequest).
+    """
 
     description_file = FixItems.description_file
-    fix_add = FixItems.fix_add
+    leave_a_note = FixItems.leave_a_note
     finish_all = FixItems.finish_all
+
+    def setUp(self):
+        super().setUp()
+        self.leave_a_note()
+
+    def fix_add(self, *, notes=True, **kwargs):
+        return FixItems.fix_add(self, notes=notes, **kwargs)
+
+    def configure(self, **extra):
+        self.write_config({"test_command": "true", "notes_marker": "\\COMMENT{", **extra})
+
+    def gate_notes(self, *args, check=False):
+        return self.run_script("issues_state.py", "fix-gate", *args, check=check)
 
     def test_fix_add_with_no_state_creates_the_standalone_state(self):
         branches = self.git("branch", "--format=%(refname:short)")
@@ -701,16 +787,22 @@ class StandaloneFixRun(RunState):
         self.assertEqual(self.git("status", "--porcelain"), status)
 
     def test_the_branch_follows_the_configured_prefix(self):
-        self.write_config({"branch_prefix": "edits"})
+        self.configure(branch_prefix="edits")
         self.fix_add()
         self.assertRegex(self.state()["branch"], r"^edits-fix-\d{8}-\d{6}$")
 
     def test_the_base_branch_is_the_configured_one(self):
         self._git("branch", "develop")
-        self.write_config({"base_branch": "develop"})
+        self.configure(base_branch="develop")
+        self._git("checkout", "-q", "develop")
+        (self.repo / "dev.tex").write_text("\\COMMENT{on develop}\n")
+        self._git("add", "dev.tex")
+        self._git("commit", "-qm", "a note on develop")
+        self._git("checkout", "-q", "main")
         self.fix_add()
         self.assertEqual(self.state()["base_branch"], "develop")
         self.assertEqual(self.state()["base_commit"], self.git("rev-parse", "develop"))
+        self.assertNotEqual(self.state()["base_commit"], self.git("rev-parse", "main"))
 
     def test_issues_are_refused_in_standalone_mode(self):
         out = self.fix_add(issues=[3], check=False)
@@ -755,9 +847,11 @@ class StandaloneFixRun(RunState):
     def test_a_second_fix_after_the_first_goes_through_review_mode(self):
         self.fix_add(description="first")
         self.run_script("issues_state.py", "done", "fix-1", "--commit", "abc123")
-        gate = self.run_script("issues_state.py", "fix-gate")
+        gate = self.gate_notes("--notes")
         self.assertEqual(json.loads(gate.stdout), {"mode": "review"})
         before = self.state()
+        # The run branch is where the notes of a review-mode fix are read from.
+        self._git("branch", before["branch"], "main")
         self.assertEqual(self.fix_add(description="second").stdout.strip(), "fix-2")
         state = self.state()
         self.assertEqual([p["issue"] for p in state["plan"]], ["fix-1", "fix-2"])
@@ -767,11 +861,11 @@ class StandaloneFixRun(RunState):
 
     def test_the_gate_still_refuses_what_it_refused_on_a_standalone_run(self):
         self.fix_add(description="first")
-        out = self.run_script("issues_state.py", "fix-gate", check=False)
+        out = self.gate_notes("--notes")
         # fix-1 is pending, which a review run accepts too (no issue is "not done").
         self.assertEqual(out.returncode, 0)
         self.run_script("issues_state.py", "block", "fix-1", "--reason", "stuck")
-        out = self.run_script("issues_state.py", "fix-gate", check=False)
+        out = self.gate_notes("--notes")
         self.assertEqual(out.returncode, 2)
         self.assertEqual(json.loads(out.stdout), {"mode": "refused", "reason": "blocked"})
 
@@ -783,7 +877,7 @@ class StandaloneFixRun(RunState):
                  if not line.startswith(("branch", "logs:", "issue-pilot", " "*13))]
         self.assertNotIn("issue", "\n".join(prose))
         self.run_script("issues_state.py", "done", "fix-1", "--commit", "abc123")
-        self.write_config({"landing": "merge", "tracker": "local", "base_branch": "main"})
+        self.configure(landing="merge", tracker="local", base_branch="main")
         out = self.run_script("issues_state.py", "status").stdout
         self.assertIn("every item is done -- finish the run with /issue-pilot:pr", out)
         self.assertNotIn("/issue-pilot:close", out)
@@ -794,6 +888,66 @@ class StandaloneFixRun(RunState):
         self.run_script("issues_state.py", "done", "fix-1")
         out = self.run_script("issues_state.py", "status").stdout
         self.assertIn("every item is done -- open the pull request with /issue-pilot:pr", out)
+
+    def test_without_the_flag_there_is_no_way_in_and_nothing_is_written(self):
+        out = self.fix_add(notes=False, check=False)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("no run in progress", out.stderr)
+        self.assertFalse(list(self.home.glob("state/issues-run-*.json")))
+        self.assertEqual(self.gate_notes().returncode, 1)
+        self.assertEqual(json.loads(self.gate_notes("--notes", check=True).stdout),
+                         {"mode": "standalone"})
+
+    def test_fix_add_for_notes_is_refused_when_there_is_no_marker(self):
+        self.write_config({"test_command": "true"})
+        out = self.fix_add(check=False)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("notes_marker", out.stderr)
+        self.assertFalse(list(self.home.glob("state/issues-run-*.json")))
+        # The gate does not look at the files: it still says where this would go.
+        self.assertEqual(json.loads(self.gate_notes("--notes", check=True).stdout),
+                         {"mode": "standalone"})
+
+    def test_fix_add_for_notes_is_refused_when_there_is_no_note(self):
+        self._git("rm", "-q", "paper.tex")
+        self._git("commit", "-qm", "the note is attended")
+        out = self.fix_add(check=False)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("no note", out.stderr)
+        self.assertFalse(list(self.home.glob("state/issues-run-*.json")))
+
+    def test_the_note_has_to_be_at_the_base_branch_not_in_the_working_tree(self):
+        self._git("rm", "-q", "paper.tex")
+        self._git("commit", "-qm", "the note is attended")
+        (self.repo / "later.tex").write_text("\\COMMENT{uncommitted}\n")
+        self.assertEqual(self.fix_add(check=False).returncode, 2)
+
+    def test_the_marker_definition_alone_is_not_a_note(self):
+        (self.repo / "paper.tex").write_text("\\newcommand{\\COMMENT}[1]{[#1]}\n")
+        self._git("commit", "-qam", "only the definition")
+        self.assertEqual(self.fix_add(check=False).returncode, 2)
+
+    def test_a_review_fix_for_notes_needs_a_note_on_the_run_branch(self):
+        self.finish_all()
+        self.run_script("issues_state.py", "done", "1")        # a run with issues, not landed
+        branch = self.state()["branch"]
+        self._git("branch", branch, "main")
+        self._git("checkout", "-q", branch)
+        self._git("rm", "-q", "paper.tex")
+        self._git("commit", "-qm", "attended")
+        self._git("checkout", "-q", "main")                    # main still has the note
+        out = self.fix_add(check=False)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn(f"the run branch {branch}", out.stderr)
+        self.assertEqual(len(self.state()["plan"]), 3)
+        self._git("checkout", "-q", branch)
+        (self.repo / "paper.tex").write_text("\\COMMENT{again}\n")
+        self._git("add", "paper.tex")
+        self._git("commit", "-qm", "a new note")
+        self._git("checkout", "-q", "main")
+        self.assertEqual(self.fix_add().stdout.strip(), "fix-1")
+        self.assertEqual(self.state()["plan"][-1]["issue"], "fix-1")
+        self.assertNotIn("standalone", self.state())
 
     def test_the_issue_wording_is_unchanged_for_a_run_with_issues(self):
         self.finish_all()
@@ -1515,11 +1669,28 @@ class FixCommandFollowsTheGate(unittest.TestCase):
             self.assertIn(mode, self.step1)
         self.assertIn("**Stop.**", self.step1)
 
-    def test_the_standalone_row_syncs_the_base_and_no_longer_suggests_plan(self):
+    def test_the_standalone_row_syncs_the_base_and_is_only_for_notes(self):
         flat = " ".join(self.step1.split())
         self.assertIn("base_sync.sh", flat)
-        self.assertNotIn("/issue-pilot:plan $ARGUMENTS", flat)
-        self.assertNotIn("no run in progress", flat)
+        self.assertIn("Only with `--notes`", flat)
+        # A fix with text with no run is `/issue-pilot:plan` again.
+        self.assertIn("suggest `/issue-pilot:plan $ARGUMENTS`", flat)
+        self.assertIn("no run in progress", flat)
+
+    def test_text_and_notes_are_two_ways_in_with_and_without_the_flag(self):
+        flat = " ".join(self.text.split())
+        self.assertIn("## The two ways in: text, or notes", self.text)
+        for needle in ("call of `issues_state.py` below is made **without `--notes`**",
+                       "call of `issues_state.py` below is made **with `--notes`**",
+                       "fix-gate [--notes]", "Pass `--notes` only when `$ARGUMENTS` is empty",
+                       "[--issues <n> ...] [--notes]", "Pass `--notes` exactly when you passed it",
+                       "A fix **with text** always corrects a run",
+                       "never types", "refused, writing nothing, unless `notes_marker` is set"):
+            self.assertIn(needle, flat)
+        self.assertNotIn("starts a **standalone fix run**: a run with no issues, only fixes, "
+                         "on a branch of its own, which `/issue-pilot:pr` lands like any other. "
+                         "Nothing is created in the tracker. Which of the three", flat)
+        self.assertNotIn("small edit", flat)
 
     def test_the_standalone_differences_are_marked_in_every_step(self):
         flat = " ".join(self.text.split())
@@ -1566,20 +1737,23 @@ class StandaloneFixText(unittest.TestCase):
     def test_the_readme_and_the_commands_say_how_a_small_edit_goes_in(self):
         readme = self.flat("README.md")
         self.assertIn("standalone fix runs", readme)
-        self.assertIn("`/issue-pilot:fix make the introduction shorter`", readme)
-        self.assertNotIn("Refuses, and suggests `/issue-pilot:plan`", readme)
-        self.assertNotIn("no finished run waiting for a fix", readme)
+        self.assertNotIn("`/issue-pilot:fix make the introduction shorter`", readme)
+        self.assertNotIn("small edit — a note left", readme)
+        self.assertIn("A fix with text needs a run before it, and is refused otherwise", readme)
+        self.assertIn("`--notes`", readme)
+        self.assertIn("A small edit described in words, with no run, goes through "
+                      "`/issue-pilot:plan`", readme)
         self.assertIn("standalone", self.flat("commands/status.md"))
         self.assertIn("standalone", self.flat("commands/run.md"))
 
     def test_fix_md_says_what_an_empty_request_means_and_runs_the_scanner(self):
         text = self.flat("commands/fix.md")
-        self.assertIn("## What an empty request means", self.text_of("commands/fix.md"))
-        self.assertLess(text.index("What an empty request means"), text.index("## 0."))
+        self.assertIn("## The two ways in: text, or notes", self.text_of("commands/fix.md"))
+        self.assertLess(text.index("The two ways in: text, or notes"), text.index("## 0."))
         self.assertIn('scripts/notes_scan.py" list --ref <ref>', text)
         for needle in ("base branch in `standalone` mode and the run branch in `review`",
                        "exits 3 or prints `[]`", "**stop**",
-                       "In `pr_failure` mode an empty request stops",
+                       "In `pr_failure` mode they are refused",
                        "lists every note verbatim with its `path:line`",
                        "delete the note's call", "leaving the definition of the marker",
                        "`notes_scan.py list` on the run branch prints `[]`",
@@ -1593,7 +1767,6 @@ class StandaloneFixText(unittest.TestCase):
         # is what refuses an empty request with no note.
         text = self.flat("commands/fix.md")
         self.assertNotIn("its tracked files carry at least one note", text)
-        self.assertNotIn("already refused every other empty request before you saw it, so", text)
         for needle in ("**without looking for notes**", "a hook must not fetch",
                        "**and no note at all**", "decided by the scanner's output and exit status",
                        "no note was found in the synced base branch"):

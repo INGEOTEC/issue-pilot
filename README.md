@@ -382,22 +382,29 @@ a blocked fix is finished with `issues_run.sh --resume`, and `status` says
 `issues_run.sh --fix` is the next step while a done fix is waiting to be
 published.
 
-**A small fix with no run: standalone fix runs.** A small edit — a note left in a
-document, a one-line change — is not worth an issue, a `plan` and a `run`.
-`/issue-pilot:fix <what to change>` with **no open run** starts a run of its own,
-with no issues, only fixes: it syncs the base branch, records the fix as `fix-1`
-on a new branch (`<branch_prefix>-fix-<UTC timestamp>`, for example
-`issues-fix-20261129-180255`) and the same driver applies it. More
-`/issue-pilot:fix` calls accumulate on that branch, and `/issue-pilot:pr` lands
-it the way the project is configured; it does not land by itself, so there is a
-review step, and several fixes can land together. Nothing is created in the
-tracker. "No open run" is decided by code (`fix-gate`): no run state for the
-repository, a run that landed with `merge`, `push` or `branch`, or one whose
-pull request GitHub reports as merged or closed.
+**Notes with no run: standalone fix runs.** A fix with text always corrects a run,
+so there has to have been a plan and a run before it: with no run state, a run
+that landed with `merge`, `push` or `branch`, or a pull request that is merged or
+closed, `/issue-pilot:fix <text>` is refused (by the hook, or by `fix-gate`) and
+`/issue-pilot:plan` is the way to start work. The one way in with no open run is
+an empty `/issue-pilot:fix` in a project that sets `notes_marker` (see
+[Notes in the files](#notes-in-the-files)): it syncs the base branch, finds the
+notes in it and starts a **standalone fix run**, a run with no issues, only
+fixes, which records the fix as `fix-1` on a new branch
+(`<branch_prefix>-fix-<UTC timestamp>`, for example `issues-fix-20261129-180255`)
+that the same driver applies. More `/issue-pilot:fix` calls accumulate on that
+branch, and `/issue-pilot:pr` lands it the way the project is configured; it does
+not land by itself, so there is a review step, and several fixes can land
+together. Nothing is created in the tracker. "A request from notes" is told to the
+code by an internal flag, `--notes`, that `commands/fix.md` passes to
+`fix-gate` and `fix-add` (you never type it); `fix-add --notes` writes nothing
+unless the marker is set and a note exists at the commit the fix starts from, and
+`fix-gate --notes` refuses a pull request with failing checks, which needs the
+finding in words.
 
 `/issue-pilot:fix` with no text is refused before the model sees it, unless the
-project sets `notes_marker` (see [Notes in the files](#notes-in-the-files)). Whether a
-fix with text is accepted is decided by `fix-gate`, which refuses it, with the
+project sets `notes_marker`; with text and no run it is refused too. Whether a
+fix is accepted is decided by `fix-gate`, which refuses it, with the
 reason, when an issue of the run is not done, the run is blocked, or the run's
 pull request is open but has checks still running, has none failing, has none at
 all, is at another commit than the local run branch, `gh` cannot answer, or an
@@ -557,7 +564,7 @@ Every setting can be overridden for a single run by an environment variable
 | `/issue-pilot:run <n>...` | Asks you everything the run needs, then starts it in the background and tells the conversation when it stops (`"watch": false` turns that off). |
 | `/issue-pilot:status` | Answers at once while a run is going (is it moving, or paused or halted by the usage guard?), and gives the full report, with the usage windows, once it has stopped. |
 | `/issue-pilot:usage` | A live reading of the usage windows and what the usage guard would do with it. Read-only. |
-| `/issue-pilot:fix <finding>` | Records a review finding on a finished run and has the driver correct it on the same branch, and tells the conversation when it stops (`"watch": false` turns that off). Also accepted after the pull request is open when its checks fail (the driver then pushes and comments on it). With no open run (none, one that landed, or one whose pull request is merged or closed) it starts a run of its own with no issues, for a small edit; `/issue-pilot:pr` lands it. With no text it attends the notes in the files, when the project sets `notes_marker`. Refuses with a reason when the pull request has no failing check. |
+| `/issue-pilot:fix <finding>` | Records a review finding on a finished run and has the driver correct it on the same branch, and tells the conversation when it stops (`"watch": false` turns that off). Also accepted after the pull request is open when its checks fail (the driver then pushes and comments on it). With no text it attends the notes in the files, when the project sets `notes_marker`; with no open run (none, one that landed, or one whose pull request is merged or closed) that starts a run of its own with no issues, which `/issue-pilot:pr` lands. A fix with text needs a run before it, and is refused otherwise. Refuses with a reason when the pull request has no failing check. |
 | `/issue-pilot:pr` | Opens the single pull request, if every issue is done, or lands the run the way `landing` says. |
 | `/issue-pilot:close` | Closes the issues by hand once the work is merged, when nothing closed them already. |
 
@@ -705,15 +712,13 @@ tracking <path>` says which one a path is right now.
 What arrives in Overleaf is the commits of the run on the document's history, and
 nothing else.
 
-For a small edit there is a shorter way, with no issue at all:
-`/issue-pilot:fix make the introduction shorter` syncs the base branch (what was
-edited on Overleaf comes in), applies the edit on a branch of its own, and
-`/issue-pilot:pr` lands it exactly as above. Run `/issue-pilot:fix` again to add
-more edits to the same branch before landing.
-
-With a `notes_marker` there is an even shorter loop: leave notes in the document
-on Overleaf (`\COMMENT{...}`), run `/issue-pilot:fix` with nothing after it, review
-the branch, and `/issue-pilot:pr`. See [Notes in the files](#notes-in-the-files).
+With a `notes_marker` there is a shorter loop, with no issue at all: set
+`notes_marker` in `.issue-pilot.json`, leave notes in the document on Overleaf
+(`\COMMENT{...}`), run `/issue-pilot:fix` with nothing after it (it syncs the base,
+so what was edited on Overleaf comes in), review the branch, and `/issue-pilot:pr`.
+Run `/issue-pilot:fix` again to attend more notes on the same branch before
+landing. A small edit described in words, with no run, goes through
+`/issue-pilot:plan` as above. See [Notes in the files](#notes-in-the-files).
 
 ### Notes in the files
 
@@ -737,7 +742,7 @@ it, and a hook must not fetch. The command then syncs the base branch, lists the
 notes (`scripts/notes_scan.py list`, which reads the tracked files of the branch
 it will work on), takes them as the request, attends each one and deletes the
 note's call, keeping the marker's definition. It stops there, saying so, when
-there is no note. With text, the text is the request and the
+there is no note. With text, the text is the request (and needs a run to correct) and the
 notes are left alone unless the text refers to them. `.issue-pilot.json` and, with
 the local tracker, everything under `issues_dir` are not scanned, because they
 quote the marker without being notes; neither are untracked or binary files. With

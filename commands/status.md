@@ -38,8 +38,8 @@ What the next step is:
   branch turned up something to correct — it goes onto the same branch and
   the same pull request, so there is no need to decide between them; a fix
   can be added and applied as many times as review turns up findings.
-- A run with no issues (every item is a `fix-<k>`: it was started by
-  `/issue-pilot:fix` with no open run) is a standalone fix run. When every item
+- A run with no issues (every item is a `fix-<k>`: it was started by an empty
+  `/issue-pilot:fix` attending notes, with no open run) is a standalone fix run. When every item
   is `done` and nothing is landed, the next step is the same: `/issue-pilot:pr`,
   or another `/issue-pilot:fix <finding>` to add to the same branch. There are no
   issues, so say nothing about closing any.

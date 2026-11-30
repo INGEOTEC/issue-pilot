@@ -10,20 +10,6 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `/issue-pilot:fix <text>` now works when there is no open run: it starts a
-  **standalone fix run**, a run with no issues and only fixes, on a branch of its
-  own (`<branch_prefix>-fix-<UTC timestamp>`), so a small edit no longer needs an
-  issue, `/issue-pilot:plan` and `/issue-pilot:run`. "No open run" means no run
-  state for the repository, a run that landed with `merge`, `push` or `branch`,
-  or a run whose pull request GitHub reports as merged or closed. Further
-  `/issue-pilot:fix` calls accumulate on that branch, and `/issue-pilot:pr` lands
-  it the way the project is configured; it does not land by itself. Nothing is
-  created in the tracker, and there is no new command or flag.
-- `issues_state.py fix-gate` has a new mode, `standalone`, and `fix-add` creates
-  the standalone state (`"standalone": true`, a plan whose only item is
-  `fix-1`, `base_commit` the commit the local base branch is at).
-  `issues_run.sh --fix` cuts the branch from that commit, without fetching.
-
 - `notes_marker`, a new setting in `.issue-pilot.json`: a literal string that
   marks a note left in a tracked file (`\COMMENT{` for a LaTeX document edited
   on Overleaf). `scripts/notes_scan.py list [--ref REF]` prints the occurrences
@@ -32,19 +18,36 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `/issue-pilot:fix` with no text is accepted when the project sets
   `notes_marker`: the hook lets it through without scanning (the notes written
   on Overleaf are still on the remote when the prompt is typed, and a hook must
-  not fetch), and the command syncs the base, runs `notes_scan.py` and stops
-  there when it finds no note. Otherwise the notes are the request, each is
-  attended and its call deleted (the marker's definition stays). It works in the
-  `standalone` and `review` modes; with no marker, or a configuration the hook
-  cannot read, an empty fix is refused by the hook as before, and
-  `/issue-pilot:plan` with no text still is.
+  not fetch), and the command syncs the base (when no run is open), runs
+  `notes_scan.py` and stops there when it finds no note. Otherwise the notes are
+  the request, each is attended and its call deleted (the marker's definition
+  stays). It works in the `standalone` and `review` modes; with no marker, or a
+  configuration the hook cannot read, an empty fix is refused by the hook as
+  before, and `/issue-pilot:plan` with no text still is.
+- With no open run (no run state, a run that landed with `merge`, `push` or
+  `branch`, or a pull request GitHub reports merged or closed), an empty
+  `/issue-pilot:fix` attending notes starts a **standalone fix run**: a run with
+  no issues and only fixes, on a branch of its own
+  (`<branch_prefix>-fix-<UTC timestamp>`). Further `/issue-pilot:fix` calls
+  accumulate on that branch, and `/issue-pilot:pr` lands it the way the project
+  is configured; it does not land by itself. Nothing is created in the tracker.
+  A fix **with text** never starts a run: it needs a plan and a run before it, as
+  ever.
+- `issues_state.py fix-gate` and `fix-add` take an internal `--notes` flag, passed
+  by `commands/fix.md` and never typed, which says the request is notes. Only
+  with it is there a `standalone` mode (the state of a run whose only item is
+  `fix-1`, `base_commit` the commit the local base branch is at; `issues_run.sh
+  --fix` cuts the branch from it, without fetching); `fix-add --notes` writes
+  nothing unless `notes_marker` is set and a note exists at the commit the fix
+  starts from, and `fix-gate --notes` refuses a pull request with failing checks.
 
 ### Changed
 
-- The `UserPromptSubmit` hook no longer refuses `/issue-pilot:fix <text>` when
-  there is no run or the run landed: the gate decides. A fix with no text is
-  still refused. The refusals of `fix-gate` for a merged or closed pull request
-  and for a landed run are now the `standalone` mode.
+- The `UserPromptSubmit` hook still refuses `/issue-pilot:fix <text>` when
+  there is no run or the run landed, handing back `/issue-pilot:plan <text>`; a
+  fix with no text is refused unless the project sets `notes_marker`. Without
+  `--notes`, `fix-gate` and `fix-add` keep refusing the no-run, landed, merged and
+  closed cases with the same messages and exit statuses.
 - A standalone fix run's closing lines from `issues_run.sh` say "every fix is
   applied" instead of "all issues implemented".
 - A run with no issues lands with `run_land.sh` and `/issue-pilot:pr` without

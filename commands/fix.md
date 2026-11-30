@@ -1,5 +1,5 @@
 ---
-description: Record a review finding on a finished run (or on a pull request whose checks fail), or start a run of its own for a small fix when none is open
+description: Record a review finding on a finished run (or on a pull request whose checks fail), or, with no text and a notes_marker, attend the notes left in the files
 argument-hint: <what the review found — or nothing, when the project has notes_marker and notes in its files>
 allowed-tools: Bash, Read, Write, Glob, Grep, AskUserQuestion
 ---
@@ -17,39 +17,53 @@ It is also the way back in after the pull request is open, when its CI fails:
 the same command, the same driver, and the fix carries the failing checks and
 their logs.
 
-And it is the way in when there is no run at all: a small edit — a note left in
-a document, a one-line change — does not deserve an issue. With no open run
-(no run state, a run that already landed, or one whose pull request is merged or
-closed) it starts a **standalone fix run**: a run with no issues, only fixes, on
-a branch of its own, which `/issue-pilot:pr` lands like any other. Nothing is
-created in the tracker.
+A fix **with text** always corrects a run, so there has to have been a plan and a
+run before it: with no run state, a run that already landed, or a pull request
+that is merged or closed, the gate refuses it and `/issue-pilot:plan` is the way
+to start work. A fix **with no text** is the other way in: when the project sets
+`notes_marker`, the request is the notes left in its files (see below), and with
+no open run it starts a **standalone fix run** — a run with no issues, only
+fixes, on a branch of its own, which `/issue-pilot:pr` lands like any other.
+Nothing is created in the tracker.
 
-Which of the three cases this is, and whether it is accepted at all, is decided
-by `issues_state.py fix-gate` — code, with tests — and not by you.
+Which case this is, and whether it is accepted at all, is decided by
+`issues_state.py fix-gate` — code, with tests — and not by you.
 
-## What an empty request means
+## The two ways in: text, or notes
 
-`$ARGUMENTS` can be empty only when the project sets `notes_marker` in
-`.issue-pilot.json`. The `UserPromptSubmit` hook refused every other empty
-request before you saw it; with a marker it lets the prompt through **without
-looking for notes**, because they are typically on the remote (written on
-Overleaf, say) and reach this repository only when the base is synced below, and
-a hook must not fetch. So you can be here with no text **and no note at all**:
-the scan after the sync is what decides, and it stops the command when it finds
-nothing. When it finds some — requests the author left in place, next to the text
-they are about (`\COMMENT{...}` in a LaTeX document) — the notes are the request: a note in a file is something the
-user said, which is what the rule "recorded from what you say, not from a guess"
-asks for. The scanner (`scripts/notes_scan.py`) is code, with tests, and decides
-what counts as a note; you only read them. It knows nothing about the syntax of
-any language: it lists the lines that contain the marker, as a fixed string.
+Look at `$ARGUMENTS` first, because the rest of this command is decided by it:
 
-- **Text given, and notes present:** the text is the request. The notes are part
-  of it only when the text refers to them; otherwise leave them where they are
-  (a note may have been left for later), and say in the report how many remain.
-- **No text:** the notes are the request, as described in the steps below,
-  marked **notes**. This works in the `standalone` and `review` modes. In
-  `pr_failure` mode an empty request stops, like any other without a finding in
-  words: the failing checks are evidence, not a request.
+- **Text** — a finding in words. It is a correction of an existing run: every
+  call of `issues_state.py` below is made **without `--notes`**, and the gate
+  refuses it when there is no run to correct. If notes also exist in the files,
+  the text is the request; the notes are part of it only when the text refers to
+  them, otherwise they are left where they are (a note may have been left for
+  later) and the report says how many remain.
+- **No text** — the notes left in the files, which is only possible when the
+  project sets `notes_marker` in `.issue-pilot.json`. Every call of
+  `issues_state.py` below is made **with `--notes`** (an internal flag that you
+  pass and the user never types: it tells the code the request is notes, which is
+  what lets a run start with none open, and what makes `fix-add` refuse to
+  record anything when there turns out to be no note). The steps below mark what
+  differs as **notes**.
+
+The `UserPromptSubmit` hook refuses every empty request when there is no
+`notes_marker`; with a marker it lets the prompt through **without looking for
+notes**, because they are typically on the remote (written on Overleaf, say) and
+reach this repository only when the base is synced below, and a hook must not
+fetch. So you can be here with no text **and no note at all**: the scan after the
+sync decides, and it stops the command when it finds nothing. When it finds some
+— requests the author left in place, next to the text they are about
+(`\COMMENT{...}` in a LaTeX document) — the notes are the request: a note in a
+file is something the user said, which is what the rule "recorded from what you
+say, not from a guess" asks for. The scanner (`scripts/notes_scan.py`) is code,
+with tests, and decides what counts as a note; you only read them. It knows
+nothing about the syntax of any language: it lists the lines that contain the
+marker, as a fixed string.
+
+Notes work in the `standalone` and `review` modes. In `pr_failure` mode they are
+refused: failing checks are evidence, not a request, and a fix on them needs the
+finding in words.
 
 ## 0. Refuse to start unconfigured
 
@@ -62,24 +76,29 @@ If that fails, **stop**: tell the user to run `/issue-pilot:init` first.
 ## 1. Ask the gate
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issues_state.py" fix-gate
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issues_state.py" fix-gate [--notes]
 ```
+
+Pass `--notes` only when `$ARGUMENTS` is empty (see above).
 
 This is the only check of the run's state in this command; do not inspect
 `status` or `show` to second-guess it. What it prints decides what happens:
 
 | Result | What to do |
 |---|---|
-| exits non-zero | **Stop.** Repeat the `error:` message exactly as printed (it says why and what to do instead). |
+| exits non-zero | **Stop.** Repeat the `error:` message exactly as printed (it says why and what to do instead). When it says there is no run in progress, also suggest `/issue-pilot:plan $ARGUMENTS`: people type `fix` when they meant `plan`. |
 | `"mode": "review"` | The flow below, unchanged: the run finished and has no pull request yet. |
 | `"mode": "pr_failure"` | The same flow, with the differences marked **pull request** in the steps below: the run's pull request is open, at the commit the run branch is at, and GitHub reports failing checks (they are in the gate's output). |
-| `"mode": "standalone"` | There is no open run, so this fix starts one. The same flow, with the differences marked **standalone** in the steps below. |
+| `"mode": "standalone"` | Only with `--notes`. There is no open run, so the notes start one. The same flow, with the differences marked **standalone** in the steps below. |
 
-(The `UserPromptSubmit` hook only refuses an empty request, when the project has
-no `notes_marker`, before the model sees the prompt; it cannot ask GitHub, and it does not look at the run at all,
-so every fix with text reaches this step and the gate decides.)
+(The `UserPromptSubmit` hook refuses, before the model sees the prompt, an empty
+request when the project has no `notes_marker`, and a fix with text when the
+repository has no run state or the run landed with `merge`, `push` or `branch`.
+It cannot ask GitHub, so a run with a pull request always reaches this step and
+the gate decides.)
 
-**Standalone:** right after the gate, bring the base branch up to date:
+**Standalone** (only reached with `--notes`): right after the gate, bring the base
+branch up to date:
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/base_sync.sh"
@@ -90,8 +109,9 @@ If it refuses (dirty tree, local base ahead of origin, origin unreachable),
 elsewhere — on Overleaf, say — and it matters because the fix is written against
 the base branch as it is on the remote and the run is cut from that commit.
 
-**Notes** (`$ARGUMENTS` is empty): once the base is synced (this is what brings
-in the notes written on Overleaf), list the notes where the fix will be made —
+**Notes** (`$ARGUMENTS` is empty): in `standalone` mode, once the base is synced
+(this is what brings in the notes written on Overleaf), and in `review` mode right
+away, list the notes where the fix will be made —
 `<ref>` is the base branch in `standalone` mode and the run branch in `review`
 mode:
 
@@ -188,11 +208,12 @@ Then:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issues_state.py" fix-add \
-    --description-file <path> [--issues <n> ...]
+    --description-file <path> [--issues <n> ...] [--notes]
 ```
 
-Omit `--issues` when the fix names no issue, and always when **standalone**
-(it is refused there: the run has no issue to name). This prints the fix's id
+Pass `--notes` exactly when you passed it to the gate. Omit `--issues` when the fix
+names no issue, and always when **standalone** (it is refused there: the run has
+no issue to name). This prints the fix's id
 (`fix-1`, `fix-2`, ...) and appends it, `pending`, to the plan. It decides again
 with the same gate as step 1, so it is refused (exit 2, with a reason) when an
 issue is not `done`, the run is blocked, the run landed with `merge`, `push` or
@@ -201,7 +222,10 @@ not yet pushed and commented on it (`issues_run.sh --fix` publishes it), GitHub 
 longer reports the pull request as open with failing checks at the run branch's
 commit (merged, closed, still running, nothing failing, no checks, another
 commit, `gh` failing), a named issue is not part of the run, or the description
-turned out empty. **Standalone:** it replaces the run state with a fresh run
+turned out empty. **Notes:** it is also refused, writing nothing, unless
+`notes_marker` is set and the scanner finds a note at the commit the fix starts
+from (the synced base branch, or the run branch in `review` mode), so a run that
+exists only because of notes cannot be started on none. **Standalone:** it replaces the run state with a fresh run
 whose only item is `fix-1`, on a new branch named after the time
 (`<branch_prefix>-fix-<timestamp>`) that the driver cuts from the commit the base
 branch is at; it creates nothing in git itself. Re-read the message and go back rather than retrying blindly.
