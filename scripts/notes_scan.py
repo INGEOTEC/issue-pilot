@@ -2,14 +2,15 @@
 r"""List the notes left in the tracked files of a project, for /issue-pilot:fix.
 
 A note is a request the author wrote in place, next to the text it is about --
-`\COMMENT{split this paragraph in two}` in a LaTeX document edited on Overleaf,
-say.  What a note looks like is a project decision, written down once in
-`.issue-pilot.json` as `notes_marker`, a LITERAL string (not a regular
-expression, and not a syntax: this script knows nothing about LaTeX or any other
-language).  Deciding from code, with tests, whether the files carry notes is what
-lets an empty `/issue-pilot:fix` be accepted without leaving it to a session's
-reading of the repository; reading a note, which can span lines, is the
-session's job.
+`\COMMENT{split this paragraph in two}` in a LaTeX or Quarto document, or
+`# \COMMENT{use a log scale}` in a comment of a program.  What a note looks like
+is a project decision, written down once in `.issue-pilot.json` as
+`notes_marker`, a LITERAL string (not a regular expression, and not a syntax:
+this script knows nothing about LaTeX, Quarto or any programming language, so
+it is the same in all of them).  Deciding from code, with tests, whether the
+files carry notes is what lets an empty `/issue-pilot:fix` be accepted without
+leaving it to a session's reading of the repository; reading a note, which can
+span lines, is the session's job.
 
   notes_scan.py list [--ref REF]
       Prints a JSON array with one `{"path", "line", "text"}` per occurrence of
@@ -38,10 +39,7 @@ NOT_CONFIGURED = 3
 
 def excluded_paths(cfg):
     """Paths whose lines quote the marker without being notes."""
-    paths = [pilot_config.CONFIG_FILENAME]
-    if cfg.get("tracker") == "local":
-        paths.append(str(cfg.get("issues_dir") or "issues").strip("/") + "/")
-    return paths
+    return pilot_config.notes_excluded_paths(cfg)
 
 
 def is_excluded(path, excluded):

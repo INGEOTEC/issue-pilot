@@ -560,7 +560,7 @@ Every setting can be overridden for a single run by an environment variable
 | `tracker` | `github` | Where issues live: `github`, or `local` (markdown files under `issues_dir`). |
 | `issues_dir` | `issues` | Directory, relative to the repository root, that holds the issues when `tracker` is `local`. |
 | `landing` | `pull_request` | How a finished run reaches the base branch: `pull_request` (GitHub), `merge`, `push` or `branch`. |
-| `notes_marker` | none | Literal text (not a regular expression) that marks a note left in a tracked file for `/issue-pilot:fix` to attend, e.g. `\COMMENT{`; written `"\\COMMENT{"` in the JSON. With it set and notes in the files, `/issue-pilot:fix` needs no text. See [Notes in the files](#notes-in-the-files). |
+| `notes_marker` | none | Literal text (not a regular expression) that marks a note left in a tracked file for `/issue-pilot:fix` to attend, e.g. `\COMMENT{`, in a document or in a comment of a program; written `"\\COMMENT{"` in the JSON. With it set and notes in the files, `/issue-pilot:fix` needs no text. See [Notes in the files](#notes-in-the-files). |
 | `watch` | `true` | After `/issue-pilot:run` and `/issue-pilot:fix` detach the driver, wait in the background and tell the conversation when it stops. `false` turns it off. |
 
 `ISSUE_PILOT_HOME` (default `~/.claude/issue-pilot`) is where state and logs live.
@@ -732,8 +732,9 @@ landing. A small edit described in words, with no run, goes through
 
 ### Notes in the files
 
-A request is often already written where it applies: while editing on Overleaf the
-author leaves `\COMMENT{separate this paragraph in two}` next to the text. Typing
+A request is often already written where it applies: while editing a document
+(on Overleaf, say) the author leaves `\COMMENT{separate this paragraph in two}`
+next to the text, or a programmer leaves a note in a comment of the code. Typing
 it again as the argument of `/issue-pilot:fix` would be redundant, and an empty
 `/issue-pilot:fix` is refused on purpose (a fix is recorded from what you say, not
 from a guess). A note in a file *is* something you said, so a project can tell
@@ -743,9 +744,23 @@ issue-pilot what a note looks like:
 { "notes_marker": "\\COMMENT{" }
 ```
 
-The marker is a **literal string**, matched line by line, with no knowledge of
-LaTeX or any other syntax. Including the opening brace is what keeps the
-definition line (`\newcommand{\COMMENT}[1]{...}`) from counting as a note. With
+The marker is a **literal string**, matched line by line in every tracked text
+file, with no knowledge of LaTeX or of any other syntax, so it works the same in a
+LaTeX document, a Quarto or Markdown one, or a program. A note is the marker
+followed by the request, written wherever the file's own syntax allows text. In a
+Quarto document (`report.qmd`) both of these are found:
+
+````markdown
+The effect is small. \COMMENT{say how small, with the interval}
+
+```{r}
+# \COMMENT{use a log scale}
+plot(x, y)
+```
+````
+
+Including the opening brace is what keeps a LaTeX definition line
+(`\newcommand{\COMMENT}[1]{...}`) from counting as a note. With
 the marker set, an empty `/issue-pilot:fix` reaches the command without anything
 being looked for first: the notes are typically still on the remote when you type
 it, and a hook must not fetch. The command then syncs the base branch, lists the
@@ -759,11 +774,14 @@ quote the marker without being notes; neither are untracked or binary files. Wit
 no marker an empty `/issue-pilot:fix` is refused exactly as before, by the hook
 (as it is when the configuration cannot be read); with a marker and no note it is
 refused by the command, after the sync. `/issue-pilot:plan` with no text always is
-refused. `/issue-pilot:init` proposes the marker when the project defines a LaTeX
-note macro it recognises (`\newcommand{\COMMENT}`, and the same with `\TODO`,
-`\NOTE` or `\FIXME`, in a tracked `.tex`, `.sty` or `.cls` file; exactly one
-name found, else nothing is proposed) and asks whether to turn it on; for any
-other convention, set `notes_marker` by hand.
+refused. `/issue-pilot:init` always asks whether to turn it on. It recommends a
+marker when it finds one: a project that defines a LaTeX note macro
+(`\newcommand{\COMMENT}`, and the same with `\TODO`, `\NOTE` or `\FIXME`, in a
+tracked `.tex`, `.sty` or `.cls` file), or else notes already in use in any
+tracked file (`\COMMENT{`, `\TODO{`, `\NOTE{` or `\FIXME{`); exactly one name
+found, else nothing is found. When it finds nothing, "No" is the recommended
+answer and `\COMMENT{` is offered as the conventional marker. For any other
+convention, set `notes_marker` by hand.
 
 ### Not supported
 

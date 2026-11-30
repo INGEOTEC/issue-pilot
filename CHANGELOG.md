@@ -11,8 +11,8 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `notes_marker`, a new setting in `.issue-pilot.json`: a literal string that
-  marks a note left in a tracked file (`\COMMENT{` for a LaTeX document edited
-  on Overleaf). `scripts/notes_scan.py list [--ref REF]` prints the occurrences
+  marks a note left in a tracked file (`\COMMENT{` in a LaTeX or Quarto
+  document edited on Overleaf, or in a comment of a program). `scripts/notes_scan.py list [--ref REF]` prints the occurrences
   as JSON (`path`, `line`, `text`), skipping `.issue-pilot.json`, the local
   tracker's `issues_dir` and binary files, and exits 3 when no marker is set.
 - `/issue-pilot:fix` with no text is accepted when the project sets
@@ -55,8 +55,13 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `detect` proposes `notes_marker` (`\COMMENT{`, `\TODO{`, `\NOTE{` or `\FIXME{`)
   when exactly one of those macros is defined with `\newcommand`,
   `\renewcommand`, `\providecommand` or `\DeclareRobustCommand` in a tracked
-  `.tex`, `.sty` or `.cls` file, and init asks whether to turn it on. No other
-  language is detected.
+  `.tex`, `.sty` or `.cls` file or, failing that, when exactly one of those calls
+  is already in use in any tracked file (a Quarto document, Markdown, a program;
+  `.issue-pilot.json` and the local tracker's `issues_dir` are left out). Its new
+  `"notes"` entry (`suggested`, `found`, `source`) is not a setting. Init always
+  asks about the marker, in any kind of project: the found one is recommended,
+  and with none found "No" is, offering `\COMMENT{` as the conventional marker.
+  Corrects a review finding (fix-4).
 
 ### Changed
 

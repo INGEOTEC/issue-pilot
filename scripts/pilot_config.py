@@ -353,43 +353,105 @@ def detect_test_command(root):
     return None
 
 
-# The one case with a known convention: a LaTeX document that defines a macro for
-# its notes.  Anything else (another language, another macro name) is set by hand.
+# Notes left in the files for /issue-pilot:fix.  What a note looks like is not tied
+# to a language: it is a marker -- a literal string -- followed by the request,
+# written wherever the file's own syntax allows text: in the prose of a LaTeX,
+# Quarto or Markdown document, or inside a comment of a program.  The conventional
+# marker, `\COMMENT{`, is only a suggestion.  Detection knows two signs of it, and
+# nothing else (no syntax is parsed, no other convention is guessed):
+#   - a LaTeX project that *defines* a macro for its notes (`\newcommand{\COMMENT}`);
+#   - notes already *in use*: a literal `\NAME{` call in any tracked file.
 NOTE_COMMANDS = ("COMMENT", "TODO", "NOTE", "FIXME")
 NOTE_FILES = ("*.tex", "*.sty", "*.cls")
+DEFAULT_NOTES_MARKER = "\\COMMENT{"
 _DEFINITION = re.compile(
     r"\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand)\*?\s*\{?\s*"
     r"\\(%s)(?![A-Za-z])" % "|".join(NOTE_COMMANDS))
+_USE = r"\\(%s)\{" % "|".join(NOTE_COMMANDS)      # an ERE for `git grep -E`
 
 
-def detect_notes_marker(root):
-    """The call of the note macro a LaTeX project defines, or None.
+def notes_excluded_paths(cfg):
+    """Paths whose lines quote the marker without being notes.
 
-    This is the one case with a known convention, so it is the only one
-    detected: tracked `*.tex`, `*.sty` and `*.cls` files are searched (`git
-    grep`) for `\\newcommand{\\NAME}` or `\\newcommand\\NAME` (also
-    `\\renewcommand`, `\\providecommand` and `\\DeclareRobustCommand`) with NAME
-    one of COMMENT, TODO, NOTE, FIXME, upper case.  Exactly one distinct NAME
-    proposes `\\NAME{`; none, or several, propose nothing, because guessing which
-    macro is the notes one is how a real macro gets deleted.  Any other
-    language, or another name, is set by hand in `notes_marker`.
-
-    Never fails: no such files, or a `git grep` that cannot run, propose nothing.
+    Shared by the scan (`notes_scan.py`) and by the detection of notes in use:
+    the configuration file holds the marker itself and, with the local tracker,
+    the issue bodies quote notes.
     """
+    paths = [CONFIG_FILENAME]
+    if cfg.get("tracker") == "local":
+        paths.append(str(cfg.get("issues_dir") or "issues").strip("/") + "/")
+    return paths
+
+
+def _git_grep(root, *args):
+    """The stdout of a `git grep` in `root`, or None when it cannot run or finds nothing."""
     try:
-        out = subprocess.run(
-            ["git", "grep", "-I", "-h", "-E", "newcommand|providecommand|DeclareRobustCommand",
-             "--", *NOTE_FILES], capture_output=True, text=True, errors="replace", cwd=root)
+        out = subprocess.run(["git", "grep", "-I", "-h", *args], capture_output=True,
+                             text=True, errors="replace", cwd=root)
     except OSError:
         return None
-    if out.returncode != 0:
-        return None
-    names = {name for line in out.stdout.splitlines() for name in _DEFINITION.findall(line)}
+    return out.stdout if out.returncode == 0 else None
+
+
+def _notes_defined(root):
+    """The marker of the note macro a LaTeX project defines, or None.
+
+    Tracked `*.tex`, `*.sty` and `*.cls` files are searched for
+    `\\newcommand{\\NAME}` or `\\newcommand\\NAME` (also `\\renewcommand`,
+    `\\providecommand` and `\\DeclareRobustCommand`) with NAME one of COMMENT,
+    TODO, NOTE, FIXME, upper case.
+    """
+    out = _git_grep(root, "-E", "newcommand|providecommand|DeclareRobustCommand",
+                    "--", *NOTE_FILES)
+    names = {name for line in (out or "").splitlines() for name in _DEFINITION.findall(line)}
     return "\\" + names.pop() + "{" if len(names) == 1 else None
 
 
-def _detected(root):
-    """What detection alone proposes, ignoring any `.issue-pilot.json`."""
+def _notes_in_use(root, cfg=None):
+    """The marker of notes already written in the tracked files, or None.
+
+    Every tracked text file is searched, whatever its extension, for the literal
+    calls `\\COMMENT{`, `\\TODO{`, `\\NOTE{` and `\\FIXME{`, leaving out the
+    paths `notes_excluded_paths()` names.
+    """
+    excluded = [":(exclude,literal)" + path for path in notes_excluded_paths(cfg or {})]
+    out = _git_grep(root, "-E", _USE, "--", ".", *excluded)
+    names = set(re.findall(_USE, out or ""))
+    return "\\" + names.pop() + "{" if len(names) == 1 else None
+
+
+def find_notes(root, cfg=None):
+    """`(marker, source)`: the notes marker the files point to, and how it was found.
+
+    The source is `"definition"` (a LaTeX macro defined for the notes), else
+    `"use"` (notes already written, in any tracked file), else `(None, None)`.
+    Exactly one distinct NAME proposes `\\NAME{`; none, or several, propose
+    nothing, because guessing which macro is the notes one is how a real macro
+    gets deleted.  Another name, or another convention, is set by hand in
+    `notes_marker`.
+
+    Never fails: a `git grep` that cannot run, or a directory that is not a
+    repository, propose nothing.
+    """
+    marker = _notes_defined(root)
+    if marker:
+        return marker, "definition"
+    marker = _notes_in_use(root, cfg)
+    return (marker, "use") if marker else (None, None)
+
+
+def detect_notes_marker(root, cfg=None):
+    """The notes marker the tracked files point to, or None; see `find_notes()`."""
+    return find_notes(root, cfg)[0]
+
+
+def _detected(root, existing=None):
+    """What detection alone proposes, ignoring any `.issue-pilot.json`.
+
+    Returns `(settings, notes)`; `existing` is only read for the tracker and
+    the issues directory, which decide what the scan leaves out.
+    """
+    existing = existing or {}
     cfg = {key: default for key, (default, _) in DEFAULTS.items()}
     # Before the base branch is resolved: a repository that is not on GitHub is
     # never asked of `gh`, and the proposal is then the branch it is on.
@@ -397,8 +459,10 @@ def _detected(root):
         cfg["tracker"], cfg["landing"] = "local", "merge"
     cfg["base_branch"] = resolve_base_branch(cfg)
     cfg["test_command"] = detect_test_command(root)
-    cfg["notes_marker"] = detect_notes_marker(root)
-    return cfg
+    scan_cfg = {key: existing.get(key, cfg[key]) for key in ("tracker", "issues_dir")}
+    found, source = find_notes(root, scan_cfg)
+    cfg["notes_marker"] = found
+    return cfg, {"suggested": DEFAULT_NOTES_MARKER, "found": found, "source": source}
 
 
 def read_settings(root=None):
@@ -441,9 +505,10 @@ def detect(root=None) -> dict:
     """
     root = root or repo_root()
     existing = current(root)
-    detected = _detected(root)
+    detected, notes = _detected(root, existing)
     cfg = {key: existing[key] if key in existing else detected[key] for key in DEFAULTS}
     cfg["detected"] = {key: value for key, value in detected.items() if value != cfg[key]}
+    cfg["notes"] = notes
     return cfg
 
 

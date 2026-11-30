@@ -1783,6 +1783,26 @@ class StandaloneFixText(unittest.TestCase):
         self.assertNotIn("no marker, or no note, an empty", text)
         self.assertIn("notes_marker", self.flat("CHANGELOG.md"))
 
+    def test_init_asks_about_the_notes_marker_for_any_kind_of_project(self):
+        # Review fix-4: the notes are not a LaTeX feature, so the question is
+        # always asked and its options come from `detect`'s "notes" entry.
+        text = " ".join(self.text_of("commands/init.md").split())
+        self.assertIn("always asked", text)
+        self.assertNotIn("asked only when", text)
+        self.assertNotIn("do not ask", text.split("Notes left in the files")[1].split("Do not ask about")[0])
+        for needle in ("`notes.found`", "`notes.suggested`", "`notes.source`",
+                       "inside a comment of a program"):
+            self.assertIn(needle, text)
+
+    def test_the_readme_presents_the_notes_as_independent_of_the_language(self):
+        text = self.flat("README.md")
+        section = text.split("### Notes in the files")[1].split("### Not supported")[0]
+        self.assertIn("Quarto", section)
+        self.assertIn("# \\COMMENT{use a log scale}", section)
+        self.assertIn("`/issue-pilot:init` always asks", section)
+        self.assertIn("any tracked file", section)
+        self.assertIn("`report.qmd`", section)
+
     def text_of(self, name):
         return (self.ROOT / name).read_text()
 

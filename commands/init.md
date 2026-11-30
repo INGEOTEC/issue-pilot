@@ -35,11 +35,13 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" detect
 ```
 
 That inspects the project — Makefile targets, `package.json` scripts, Python
-packaging, `Cargo.toml`, `go.mod`, a LaTeX macro for notes — and asks GitHub for
-the default branch when the repository is on GitHub. It is a proposal, not an
+packaging, `Cargo.toml`, `go.mod`, notes already left in any tracked file (or a
+LaTeX macro defined for them) — and asks GitHub for the default branch when the repository is on GitHub. It is a proposal, not an
 answer. It proposes, per setting, the value the existing `.issue-pilot.json`
 already has, else what it detected, else the default; its `"detected"` entry holds
-what detection alone gives where that differs from the proposal. Then:
+what detection alone gives where that differs from the proposal. Its `"notes"`
+entry (`suggested`, `found`, `source`) is not a setting: it is what the notes
+question below is built from. Then:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" current
@@ -134,16 +136,26 @@ alternative:
   now" and "No, I will review it first". If the call cannot hold it, ask it as
   one follow-up question before step 6.
 
-- **Notes left in the files** — asked only when `detect` proposes a
-  `notes_marker` or the file already has one. Whether notes left in the files (the
-  marker is the literal text that starts one, e.g. `\COMMENT{`) are attended by an
-  empty `/issue-pilot:fix`. Recommended: the proposed marker (or the current one,
-  marked as current); the other option is "No" (no `notes_marker`, an empty fix
-  stays refused); "Other" is a different literal marker, taken as typed, not as a
-  regular expression. It goes in this call if there is room, otherwise as a
-  follow-up call. Without a proposal and without a marker in the file, do not ask:
-  the setting is for people who already have notes in their files, and it is
-  documented in the README.
+- **Notes left in the files** — **always asked**, whatever the language of the
+  project: a note is a marker (a literal string) followed by the request, written
+  wherever the file's own syntax allows text — in a LaTeX, Quarto or Markdown
+  document, or inside a comment of a program (`# \COMMENT{use a log scale}`). With
+  a marker set, an empty `/issue-pilot:fix` attends the notes in the files instead
+  of being refused. The options are built from what `detect` printed, not from
+  your judgement of the repository (that is code, with tests):
+  - the file already has a `notes_marker`: that marker, marked as current,
+    recommended; "No" removes it (`null` in the values file);
+  - else `notes.found` is not `null`: that marker, recommended, saying where it
+    comes from (`notes.source`: `definition` — the project defines a LaTeX macro
+    for notes — or `use` — notes are already written in the tracked files); "No"
+    is the other option;
+  - else (nothing found): "No" first and recommended, and `notes.suggested` (the
+    conventional `\COMMENT{`) as the other option.
+
+  "Other" is a different literal marker, taken as typed, not as a regular
+  expression. Say that the opening brace is part of the marker because it keeps a
+  LaTeX definition (`\newcommand{\COMMENT}`) from counting as a note. It goes in
+  this call if there is room, otherwise as a follow-up call.
 
 Do not ask about `branch_prefix`, `max_attempts`, `pr_draft`, `watch` or
 `issue_labels` unless the user brings them up: the defaults are fine and each

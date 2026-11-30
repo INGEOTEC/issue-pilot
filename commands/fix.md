@@ -54,7 +54,7 @@ reach this repository only when the base is synced below, and a hook must not
 fetch. So you can be here with no text **and no note at all**: the scan after the
 sync decides, and it stops the command when it finds nothing. When it finds some
 — requests the author left in place, next to the text they are about
-(`\COMMENT{...}` in a LaTeX document) — the notes are the request: a note in a
+(`\COMMENT{...}` in a LaTeX or Quarto document, or in the comment of a program) — the notes are the request: a note in a
 file is something the user said, which is what the rule "recorded from what you
 say, not from a guess" asks for. The scanner (`scripts/notes_scan.py`) is code,
 with tests, and decides what counts as a note; you only read them. It knows
@@ -124,7 +124,7 @@ decided by the scanner's output and exit status, not by your judgement. Say in t
 lines that no note was found in the synced base branch (or in the run branch, in
 `review` mode) and that this command needs either the finding in words or notes
 in the files, and how the marker is configured (`notes_marker` in
-`.issue-pilot.json`, a literal string such as `\COMMENT{`). Otherwise read each note in its file,
+`.issue-pilot.json`, a literal string such as `\COMMENT{`, whatever the language of the file). Otherwise read each note in its file,
 whole — a note can span lines, and the scanner only gives the first — together
 with the text around it: where a note sits is part of what it asks.
 

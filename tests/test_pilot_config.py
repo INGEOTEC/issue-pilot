@@ -411,8 +411,8 @@ class ExistingConfiguration(PilotTestCase):
         self.tex("\\renewcommand{\\COMMENT}[1]{}\n", "b.tex")
         self.assertEqual(self.marker(), "\\COMMENT{")
 
-    def test_no_marker_is_proposed_when_nothing_is_defined(self):
-        self.tex("\\section{Intro}\n\\COMMENT{only a use}\n")
+    def test_no_marker_is_proposed_when_nothing_is_defined_and_nothing_is_in_use(self):
+        self.tex("\\section{Intro}\n\\newcommand{\\comment}[1]{}\n")
         self.assertIsNone(self.marker())
 
     def test_no_marker_is_proposed_for_other_names_or_spellings(self):
@@ -447,6 +447,103 @@ class ExistingConfiguration(PilotTestCase):
         proposal = self.detect()
         self.assertEqual(proposal["notes_marker"], "\\TODO{")
         self.assertEqual(proposal["detected"]["notes_marker"], "\\COMMENT{")
+
+    # --- notes in use, in any kind of file (review fix-4) ----------------
+
+    def notes(self):
+        return self.detect()["notes"]
+
+    def test_a_qmd_with_a_note_proposes_the_marker_from_its_use(self):
+        self.tex("# Results\n\n\\COMMENT{split this paragraph}\n", "report.qmd")
+        proposal = self.detect()
+        self.assertEqual(proposal["notes_marker"], "\\COMMENT{")
+        self.assertEqual(proposal["notes"], {"suggested": "\\COMMENT{", "found": "\\COMMENT{",
+                                             "source": "use"})
+
+    def test_a_note_in_a_comment_of_a_program_is_found_too(self):
+        self.tex("x = 1\n# \\TODO{use a log scale}\n", "analysis.py")
+        proposal = self.detect()
+        self.assertEqual(proposal["notes_marker"], "\\TODO{")
+        self.assertEqual(proposal["notes"]["found"], "\\TODO{")
+        self.assertEqual(proposal["notes"]["source"], "use")
+        self.assertEqual(proposal["notes"]["suggested"], "\\COMMENT{")
+
+    def test_a_latex_definition_still_reports_its_source_as_definition(self):
+        self.tex("\\newcommand{\\NOTE}[1]{}\n\\NOTE{a use as well}\n")
+        notes = self.notes()
+        self.assertEqual((notes["found"], notes["source"]), ("\\NOTE{", "definition"))
+
+    def test_the_definition_wins_over_a_different_name_in_use(self):
+        self.tex("\\newcommand{\\COMMENT}[1]{}\n")
+        self.tex("\\TODO{something}\n", "a.qmd")
+        self.assertEqual(self.marker(), "\\COMMENT{")
+
+    def test_two_names_in_use_propose_nothing(self):
+        self.tex("\\COMMENT{one}\n", "a.qmd")
+        self.tex("\\TODO{two}\n", "b.md")
+        proposal = self.detect()
+        self.assertIsNone(proposal["notes_marker"])
+        self.assertEqual(proposal["notes"], {"suggested": "\\COMMENT{", "found": None,
+                                             "source": None})
+
+    def test_the_same_name_used_in_several_files_is_one_name(self):
+        self.tex("\\COMMENT{one}\n", "a.qmd")
+        self.tex("# \\COMMENT{two}\n", "b.py")
+        self.assertEqual(self.marker(), "\\COMMENT{")
+
+    def test_no_note_at_all_proposes_nothing_and_still_suggests_the_conventional_one(self):
+        self.tex("plain text\n", "a.qmd")
+        proposal = self.detect()
+        self.assertIsNone(proposal["notes_marker"])
+        self.assertEqual(proposal["notes"], {"suggested": "\\COMMENT{", "found": None,
+                                             "source": None})
+
+    def test_an_opening_brace_is_part_of_what_counts_as_a_note(self):
+        self.tex("\\COMMENTS and \\COMMENT alone and \\COMMENT[x]\n", "a.qmd")
+        self.assertIsNone(self.marker())
+
+    def test_the_configured_value_in_the_config_file_is_not_a_find(self):
+        self.write_config({"test_command": "true", "notes_marker": "\\COMMENT{"})
+        self._git("add", ".issue-pilot.json")           # tracked, and `git grep` would see it
+        proposal = self.detect()
+        self.assertEqual(proposal["notes_marker"], "\\COMMENT{")          # the existing value
+        self.assertIsNone(proposal["notes"]["found"])
+
+    def test_an_untracked_file_is_not_a_find(self):
+        (self.repo / "draft.qmd").write_text("\\COMMENT{not tracked}\n")
+        self.assertIsNone(self.notes()["found"])
+
+    def test_with_the_local_tracker_the_issues_directory_is_not_searched(self):
+        (self.repo / "issues").mkdir()
+        self.tex("\\COMMENT{quoted in an issue body}\n", "issues/0001-a.md")
+        self.write_config({"test_command": "true", "tracker": "local"})
+        self.assertIsNone(self.notes()["found"])
+        self.tex("\\COMMENT{a real note}\n", "a.qmd")
+        self.assertEqual(self.notes()["found"], "\\COMMENT{")
+
+    def test_a_directory_named_issues_is_searched_with_another_tracker(self):
+        (self.repo / "issues").mkdir()
+        self.tex("\\COMMENT{a note}\n", "issues/a.qmd")
+        self.write_config({"test_command": "true", "tracker": "github"})
+        self.assertEqual(self.notes()["found"], "\\COMMENT{")
+
+    def test_a_marker_already_in_the_file_stays_the_proposal_whatever_is_found(self):
+        self.tex("\\TODO{a note}\n", "a.qmd")
+        self.write_config({"test_command": "true", "notes_marker": "NOTE("})
+        proposal = self.detect()
+        self.assertEqual(proposal["notes_marker"], "NOTE(")
+        self.assertEqual(proposal["notes"]["found"], "\\TODO{")
+        self.assertEqual(proposal["detected"]["notes_marker"], "\\TODO{")
+
+    def test_notes_is_not_a_setting(self):
+        self.write_config(self.BASE)
+        before = self.file_text()
+        out = self.write(dict(self.BASE, notes={"found": None}), check=False)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("notes", out.stderr)
+        self.assertEqual(self.file_text(), before)
+        self.assertNotIn("notes", json.loads(self.pc("show").stdout))
+        self.assertNotEqual(self.pc("get", "notes", check=False).returncode, 0)
 
     # --- write -----------------------------------------------------------
 
