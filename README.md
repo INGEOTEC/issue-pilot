@@ -395,7 +395,8 @@ tracker. "No open run" is decided by code (`fix-gate`): no run state for the
 repository, a run that landed with `merge`, `push` or `branch`, or one whose
 pull request GitHub reports as merged or closed.
 
-`/issue-pilot:fix` with no text is refused before the model sees it. Whether a
+`/issue-pilot:fix` with no text is refused before the model sees it, unless the
+project sets `notes_marker` (see [Notes in the files](#notes-in-the-files)). Whether a
 fix with text is accepted is decided by `fix-gate`, which refuses it, with the
 reason, when an issue of the run is not done, the run is blocked, or the run's
 pull request is open but has checks still running, has none failing, has none at
@@ -730,15 +731,20 @@ issue-pilot what a note looks like:
 The marker is a **literal string**, matched line by line, with no knowledge of
 LaTeX or any other syntax. Including the opening brace is what keeps the
 definition line (`\newcommand{\COMMENT}[1]{...}`) from counting as a note. With
-the marker set, `/issue-pilot:fix` with no text lists the notes
-(`scripts/notes_scan.py list`, which reads the tracked files of the branch it
-will work on), takes them as the request, attends each one and deletes the note's
-call, keeping the marker's definition. With text, the text is the request and the
+the marker set, an empty `/issue-pilot:fix` reaches the command without anything
+being looked for first: the notes are typically still on the remote when you type
+it, and a hook must not fetch. The command then syncs the base branch, lists the
+notes (`scripts/notes_scan.py list`, which reads the tracked files of the branch
+it will work on), takes them as the request, attends each one and deletes the
+note's call, keeping the marker's definition. It stops there, saying so, when
+there is no note. With text, the text is the request and the
 notes are left alone unless the text refers to them. `.issue-pilot.json` and, with
 the local tracker, everything under `issues_dir` are not scanned, because they
 quote the marker without being notes; neither are untracked or binary files. With
-no marker, or no note, an empty `/issue-pilot:fix` is refused exactly as before;
-`/issue-pilot:plan` with no text always is. `/issue-pilot:init` does not ask about
+no marker an empty `/issue-pilot:fix` is refused exactly as before, by the hook
+(as it is when the configuration cannot be read); with a marker and no note it is
+refused by the command, after the sync. `/issue-pilot:plan` with no text always is
+refused. `/issue-pilot:init` does not ask about
 the marker.
 
 ### Not supported

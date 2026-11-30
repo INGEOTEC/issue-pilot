@@ -747,6 +747,33 @@ class StandaloneFixDriver(PilotTestCase):
         self.assertNotIn("pull_request", self.state())
         self.assertIn("/issue-pilot:pr", out.stdout)
 
+    def test_the_closing_line_of_a_run_with_no_issues_does_not_mention_issues(self):
+        # Corrects review fix-1: it used to say "all issues implemented".
+        self.fix_add()
+        out = self.run_driver("--fix", check=True)
+        self.assertIn("every fix is applied; open the pull request with: /issue-pilot:pr",
+                      out.stdout)
+        self.assertNotIn("all issues implemented", out.stdout)
+        self.write_config({"test_command": "true", "landing": "merge", "tracker": "local",
+                           "base_branch": "main"})
+        self._git("push", "-q", "origin", "main")
+        self._git("checkout", "-q", "main")
+        self.fix_add("second\n", check=False)       # the run is not landed: review mode
+        self._git("checkout", "-q", self.state()["branch"])
+        out = self.run_driver("--fix", check=True)
+        self.assertIn("every fix is applied; finish the run with: /issue-pilot:pr", out.stdout)
+
+    def test_the_closing_line_of_a_run_with_issues_is_unchanged(self):
+        out = self.run_driver("--no-interview", "1", check=True)
+        self.assertIn("all issues implemented; open the pull request with: /issue-pilot:pr",
+                      out.stdout)
+        self.write_issues({1: issue(1, "first"), 2: issue(2, "second")})
+        self._git("checkout", "-q", "main")
+        self.write_config({"test_command": "true", "landing": "merge", "base_branch": "main"})
+        self._git("push", "-q", "origin", "main")
+        out = self.run_driver("--no-interview", "2", check=True)
+        self.assertIn("all issues implemented; finish the run with: /issue-pilot:pr", out.stdout)
+
     def test_the_branch_starts_at_base_commit_even_if_the_base_moved_since(self):
         self.fix_add()
         base_commit = self.state()["base_commit"]

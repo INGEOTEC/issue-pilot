@@ -758,6 +758,17 @@ if [[ ( $FIX -eq 1 || $RESUME -eq 1 ) && "$(pull_request_kind)" == pull_request 
   esac
 fi
 
+# A run with no issues (a standalone fix run) has nothing to say about issues.
+# (Corrects review fix-1, found after the fact: the closing lines used to say
+# "all issues implemented" for it too.)
+if python3 "$STATE" show | python3 -c '
+import json, sys
+sys.exit(0 if any(isinstance(i["issue"], int) for i in json.load(sys.stdin)["plan"]) else 1)'; then
+  DONE_WHAT="all issues implemented"
+else
+  DONE_WHAT="every fix is applied"
+fi
+
 if [[ $PUBLISHED -ne 0 ]]; then
   :
 elif [[ $OPEN_PR -eq 1 ]]; then
@@ -768,9 +779,9 @@ elif [[ $OPEN_PR -eq 1 ]]; then
     --append-system-prompt "$AUTONOMY_RULES" 2>&1 | tee "$LOGDIR/pull-request.log"
 else
   if [[ "$(cfg landing)" == pull_request || -z "$(cfg landing)" ]]; then
-    echo "all issues implemented; open the pull request with: /issue-pilot:pr"
+    echo "$DONE_WHAT; open the pull request with: /issue-pilot:pr"
   else
-    echo "all issues implemented; finish the run with: /issue-pilot:pr"
+    echo "$DONE_WHAT; finish the run with: /issue-pilot:pr"
   fi
 fi
 

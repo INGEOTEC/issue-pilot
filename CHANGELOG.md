@@ -30,10 +30,13 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   as JSON (`path`, `line`, `text`), skipping `.issue-pilot.json`, the local
   tracker's `issues_dir` and binary files, and exits 3 when no marker is set.
 - `/issue-pilot:fix` with no text is accepted when the project sets
-  `notes_marker` and the tracked files carry a note: the notes are the request,
-  each is attended and its call deleted (the marker's definition stays). It works
-  in the `standalone` and `review` modes; with no marker, no note or a scan that
-  cannot be carried out, an empty fix is refused as before, and
+  `notes_marker`: the hook lets it through without scanning (the notes written
+  on Overleaf are still on the remote when the prompt is typed, and a hook must
+  not fetch), and the command syncs the base, runs `notes_scan.py` and stops
+  there when it finds no note. Otherwise the notes are the request, each is
+  attended and its call deleted (the marker's definition stays). It works in the
+  `standalone` and `review` modes; with no marker, or a configuration the hook
+  cannot read, an empty fix is refused by the hook as before, and
   `/issue-pilot:plan` with no text still is.
 
 ### Changed
@@ -42,6 +45,8 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   there is no run or the run landed: the gate decides. A fix with no text is
   still refused. The refusals of `fix-gate` for a merged or closed pull request
   and for a landed run are now the `standalone` mode.
+- A standalone fix run's closing lines from `issues_run.sh` say "every fix is
+  applied" instead of "all issues implemented".
 - A run with no issues lands with `run_land.sh` and `/issue-pilot:pr` without
   closing anything, and is recorded as closing automatically, so `status` does
   not send you to `/issue-pilot:close`. `status` does not talk about issues for

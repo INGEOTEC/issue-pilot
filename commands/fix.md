@@ -30,11 +30,14 @@ by `issues_state.py fix-gate` — code, with tests — and not by you.
 ## What an empty request means
 
 `$ARGUMENTS` can be empty only when the project sets `notes_marker` in
-`.issue-pilot.json` and its tracked files carry at least one note — a request
-the author left in place, next to the text it is about (`\COMMENT{...}` in a
-LaTeX document edited on Overleaf, say). The `UserPromptSubmit` hook already
-refused every other empty request before you saw it, so if you are here with
-nothing to go on, the notes are the request: a note in a file is something the
+`.issue-pilot.json`. The `UserPromptSubmit` hook refused every other empty
+request before you saw it; with a marker it lets the prompt through **without
+looking for notes**, because they are typically on the remote (written on
+Overleaf, say) and reach this repository only when the base is synced below, and
+a hook must not fetch. So you can be here with no text **and no note at all**:
+the scan after the sync is what decides, and it stops the command when it finds
+nothing. When it finds some — requests the author left in place, next to the text
+they are about (`\COMMENT{...}` in a LaTeX document) — the notes are the request: a note in a file is something the
 user said, which is what the rule "recorded from what you say, not from a guess"
 asks for. The scanner (`scripts/notes_scan.py`) is code, with tests, and decides
 what counts as a note; you only read them. It knows nothing about the syntax of
@@ -72,8 +75,8 @@ This is the only check of the run's state in this command; do not inspect
 | `"mode": "pr_failure"` | The same flow, with the differences marked **pull request** in the steps below: the run's pull request is open, at the commit the run branch is at, and GitHub reports failing checks (they are in the gate's output). |
 | `"mode": "standalone"` | There is no open run, so this fix starts one. The same flow, with the differences marked **standalone** in the steps below. |
 
-(The `UserPromptSubmit` hook only refuses an empty request before the model
-sees the prompt; it cannot ask GitHub, and it does not look at the run at all,
+(The `UserPromptSubmit` hook only refuses an empty request, when the project has
+no `notes_marker`, before the model sees the prompt; it cannot ask GitHub, and it does not look at the run at all,
 so every fix with text reaches this step and the gate decides.)
 
 **Standalone:** right after the gate, bring the base branch up to date:
@@ -96,11 +99,12 @@ mode:
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/notes_scan.py" list --ref <ref>
 ```
 
-If it exits 3 or prints `[]` — or the mode is `pr_failure` — **stop**, saying in
-two lines that this command needs either the finding in words or notes in the
-files, and how the marker is configured (`notes_marker` in `.issue-pilot.json`,
-a literal string such as `\COMMENT{`; with none set, an empty
-`/issue-pilot:fix` is always refused). Otherwise read each note in its file,
+If it exits 3 or prints `[]` — or the mode is `pr_failure` — **stop**. This is
+decided by the scanner's output and exit status, not by your judgement. Say in two
+lines that no note was found in the synced base branch (or in the run branch, in
+`review` mode) and that this command needs either the finding in words or notes
+in the files, and how the marker is configured (`notes_marker` in
+`.issue-pilot.json`, a literal string such as `\COMMENT{`). Otherwise read each note in its file,
 whole — a note can span lines, and the scanner only gives the first — together
 with the text around it: where a note sits is part of what it asks.
 

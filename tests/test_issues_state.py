@@ -1587,12 +1587,27 @@ class StandaloneFixText(unittest.TestCase):
             self.assertIn(needle, text)
         self.assertIn("notes_marker", text.split("---", 2)[1])     # the argument-hint
 
+    def test_fix_md_does_not_claim_the_hook_found_notes(self):
+        # Review fix-1: the hook lets an empty fix through on the marker alone,
+        # because the notes may still be on the remote; the scan after the sync
+        # is what refuses an empty request with no note.
+        text = self.flat("commands/fix.md")
+        self.assertNotIn("its tracked files carry at least one note", text)
+        self.assertNotIn("already refused every other empty request before you saw it, so", text)
+        for needle in ("**without looking for notes**", "a hook must not fetch",
+                       "**and no note at all**", "decided by the scanner's output and exit status",
+                       "no note was found in the synced base branch"):
+            self.assertIn(needle, text)
+
     def test_the_readme_documents_notes_marker_and_the_overleaf_loop(self):
         text = self.flat("README.md")
         self.assertIn("| `notes_marker` | none |", text)
         self.assertIn("### Notes in the files", self.text_of("README.md"))
         self.assertIn("`issues_dir` are not scanned", text)
         self.assertIn("leave notes in the document on Overleaf", text)
+        self.assertIn("reaches the command without anything being looked for first", text)
+        self.assertIn("refused by the command, after the sync", text)
+        self.assertNotIn("no marker, or no note, an empty", text)
         self.assertIn("notes_marker", self.flat("CHANGELOG.md"))
 
     def text_of(self, name):
