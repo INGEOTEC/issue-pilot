@@ -25,8 +25,8 @@ stale base is much better found now than after the questions. If it refuses,
 show the user what it says and stop: it names the way out.
 
 This also holds when the repository already has an `.issue-pilot.json`: init
-then proposes changes to it, and step 6 lands the update the way the project
-lands things.
+then starts from it (step 2), changes only what the user answers differently, and
+step 6 lands the update the way the project lands things.
 
 ## 2. See what the repository suggests
 
@@ -35,8 +35,23 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" detect
 ```
 
 That inspects the project — Makefile targets, `package.json` scripts, Python
-packaging, `Cargo.toml`, `go.mod` — and asks GitHub for the default branch when
-the repository is on GitHub. It is a proposal, not an answer. Then:
+packaging, `Cargo.toml`, `go.mod`, a LaTeX macro for notes — and asks GitHub for
+the default branch when the repository is on GitHub. It is a proposal, not an
+answer. It proposes, per setting, the value the existing `.issue-pilot.json`
+already has, else what it detected, else the default; its `"detected"` entry holds
+what detection alone gives where that differs from the proposal. Then:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" current
+```
+
+prints the settings the repository's `.issue-pilot.json` itself contains, as JSON
+(`{}` when there is no file). When it prints anything the repository is already
+configured: each question of step 4 offers the **current** value first, marked as
+current, and the detected one (from `"detected"`) as the alternative. A setting
+the user set by hand is not to be replaced by a detected one just because
+detection runs again. If it fails because the file is not valid JSON, show its
+message and stop: `write` would refuse the file too. Then:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" hosting
@@ -67,7 +82,8 @@ path.
 that, so this is **two calls, in this order**, and nothing else is asked.
 
 **First call — where things live.** Offer the detected value first, marked as
-recommended.
+recommended (on an already configured repository, the current value first, marked
+as current, as step 2 says).
 
 1. **Issues** (`tracker`): GitHub issues, or markdown files in a directory of
    this project. Recommended: what `detect` proposed.
@@ -118,9 +134,22 @@ alternative:
   now" and "No, I will review it first". If the call cannot hold it, ask it as
   one follow-up question before step 6.
 
-Do not ask about `branch_prefix`, `max_attempts`, `pr_draft` or `issue_labels`
-unless the user brings them up: the defaults are fine and each question spends
-attention that step 3 needed.
+- **Notes left in the files** — asked only when `detect` proposes a
+  `notes_marker` or the file already has one. Whether notes left in the files (the
+  marker is the literal text that starts one, e.g. `\COMMENT{`) are attended by an
+  empty `/issue-pilot:fix`. Recommended: the proposed marker (or the current one,
+  marked as current); the other option is "No" (no `notes_marker`, an empty fix
+  stays refused); "Other" is a different literal marker, taken as typed, not as a
+  regular expression. It goes in this call if there is room, otherwise as a
+  follow-up call. Without a proposal and without a marker in the file, do not ask:
+  the setting is for people who already have notes in their files, and it is
+  documented in the README.
+
+Do not ask about `branch_prefix`, `max_attempts`, `pr_draft`, `watch` or
+`issue_labels` unless the user brings them up: the defaults are fine and each
+question spends attention that step 3 needed. They are nevertheless **kept**: `write`
+(step 5) leaves every setting the file has and the user did not change exactly as
+it was.
 
 ## 5. Write it
 
@@ -142,12 +171,29 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" exclude .issue-pilot.jso
 versioned, show its message and stop: it says how a versioned file becomes an
 ignored one.
 
-Write `.issue-pilot.json` at the repository root, pretty-printed, with
-`test_command`, `base_branch`, `model` and `effort` always, `tracker` and
-`landing` too, `issues_dir` when the tracker is local, plus any other setting that
-differs from its default. `model` and `effort` are written even
-when they are the defaults: the file should say what the runs use, not leave it
-to the plugin's defaults, which can change between versions.
+Write the answers, as a JSON object of just the settings the user answered (or
+changed), to a new file outside the repository (under the directory
+`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" path` prints, so it is not left
+behind as an untracked file), and have the script write `.issue-pilot.json`:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" write --values-file <file>
+```
+
+The values file is JSON rather than command-line arguments because a value such
+as `\COMMENT{` does not survive shell quoting. A value of `null` removes that
+setting (answering "No" to the notes question when the file has a marker). The
+script, not you, merges the answers over the existing file, always writes
+`model`, `effort`, `tracker` and `landing` (and `issues_dir` with a local tracker)
+even when they are the defaults — the file should say what the runs use, not leave
+it to the plugin's defaults, which can change between versions —, validates the
+result as `check` does before touching anything, and writes it atomically. Do not
+write `.issue-pilot.json` with the Write tool, nor copy settings across by hand: a
+file rewritten by a session keeps only what that session remembered, and a
+setting init does not ask about (`notes_marker`, `branch_prefix`, `watch`, ...)
+would silently be lost. If `write` refuses (exit 2), it printed why and left the
+file as it was: show that, fix the answers and run it again. Keep its output for
+step 7.
 
 When the tracker is local, make the directory with `mkdir -p <issues_dir>`, and
 when the issues are to be kept out of git run
@@ -160,7 +206,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" check
 ```
 
 If that reports a problem, fix it and check again. Do not report success on an
-unchecked file.
+unchecked file. (`write` has already validated the result with the same rules;
+this proves what is on disk.)
 
 ## 6. Land it
 
@@ -206,7 +253,8 @@ than reused: it may be an earlier attempt that someone is still looking at.
 ## 7. Report
 
 Show the final configuration, and say what you inferred versus what the user
-chose. Then, asking `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" tracking <path>`
+chose. Say what changed from `write`'s output (`added`, `changed`, `removed`, or
+`unchanged`), not from memory. Then, asking `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" tracking <path>`
 for each — do not repeat the answer from memory — whether `.issue-pilot.json`
 and, with a local tracker, the issues directory are `versioned` or `ignored`.
 Say which landing was chosen and what `/issue-pilot:pr` will therefore do

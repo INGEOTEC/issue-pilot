@@ -41,6 +41,23 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   nothing unless `notes_marker` is set and a note exists at the commit the fix
   starts from, and `fix-gate --notes` refuses a pull request with failing checks.
 
+- `/issue-pilot:init` keeps and proposes settings in code. `pilot_config.py
+  current` prints the settings `.issue-pilot.json` itself holds; `detect` now
+  proposes from that file (existing value, else detected, else default) and adds a
+  `"detected"` entry with what detection alone gives where it differs;
+  `write --values-file <json>` merges the answers over the file (`null` removes a
+  key), always writes `model`, `effort`, `tracker`, `landing` (and `issues_dir`
+  with a local tracker), validates with the rules of `check` before touching the
+  file, and writes it atomically in the order of the settings table, printing
+  what was `added`, `changed` or `removed` (or `unchanged`). A re-run of init can
+  no longer lose a setting it does not ask about (`notes_marker`, `branch_prefix`,
+  `watch`, ...). Corrects a review finding (fix-3).
+- `detect` proposes `notes_marker` (`\COMMENT{`, `\TODO{`, `\NOTE{` or `\FIXME{`)
+  when exactly one of those macros is defined with `\newcommand`,
+  `\renewcommand`, `\providecommand` or `\DeclareRobustCommand` in a tracked
+  `.tex`, `.sty` or `.cls` file, and init asks whether to turn it on. No other
+  language is detected.
+
 ### Changed
 
 - The `UserPromptSubmit` hook still refuses `/issue-pilot:fix <text>` when

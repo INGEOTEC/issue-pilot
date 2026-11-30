@@ -533,6 +533,16 @@ it to a command that exits 0. The file has to be on the base branch (on origin,
 when there is one), which is what init arranges — unless you chose to keep it
 out of git, see [Without GitHub](#without-github).
 
+Running `/issue-pilot:init` again on a repository that is already configured
+starts from the file: every question offers the current value first, and the
+detected one as the alternative, and every setting init does not ask about
+(`branch_prefix`, `max_attempts`, `pr_draft`, `issue_labels`, `watch`,
+`notes_marker` unless you change it) is kept exactly as it was. That is done by
+the scripts, not left to the session: `pilot_config.py current` prints what the
+file holds, `detect` proposes from it, and `write --values-file` is the only thing
+that writes it, validating the result before touching the file and reporting what
+was added, changed or removed.
+
 Every setting can be overridden for a single run by an environment variable
 (`ISSUE_PILOT_TEST_COMMAND`, `ISSUE_PILOT_MODEL`, ...). See
 `.issue-pilot.example.json`.
@@ -749,8 +759,11 @@ quote the marker without being notes; neither are untracked or binary files. Wit
 no marker an empty `/issue-pilot:fix` is refused exactly as before, by the hook
 (as it is when the configuration cannot be read); with a marker and no note it is
 refused by the command, after the sync. `/issue-pilot:plan` with no text always is
-refused. `/issue-pilot:init` does not ask about
-the marker.
+refused. `/issue-pilot:init` proposes the marker when the project defines a LaTeX
+note macro it recognises (`\newcommand{\COMMENT}`, and the same with `\TODO`,
+`\NOTE` or `\FIXME`, in a tracked `.tex`, `.sty` or `.cls` file; exactly one
+name found, else nothing is proposed) and asks whether to turn it on; for any
+other convention, set `notes_marker` by hand.
 
 ### Not supported
 

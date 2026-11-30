@@ -30,6 +30,11 @@ Usage from the shell, which is how the driver and the commands read it:
 
     python3 pilot_config.py get test_command
     python3 pilot_config.py show
+
+What `/issue-pilot:init` keeps, proposes and writes is decided here, not by the
+session that conducts it: `current` says what the file holds, `detect` proposes
+starting from it, and `write` merges the answers over it.  A file rewritten by a
+session keeps only what that session remembered to copy.
 """
 import argparse
 import datetime
@@ -39,6 +44,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 
 CONFIG_FILENAME = ".issue-pilot.json"
 
@@ -347,9 +353,43 @@ def detect_test_command(root):
     return None
 
 
-def detect(root=None) -> dict:
-    """A proposed configuration for this repository, for a human to confirm."""
-    root = root or repo_root()
+# The one case with a known convention: a LaTeX document that defines a macro for
+# its notes.  Anything else (another language, another macro name) is set by hand.
+NOTE_COMMANDS = ("COMMENT", "TODO", "NOTE", "FIXME")
+NOTE_FILES = ("*.tex", "*.sty", "*.cls")
+_DEFINITION = re.compile(
+    r"\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand)\*?\s*\{?\s*"
+    r"\\(%s)(?![A-Za-z])" % "|".join(NOTE_COMMANDS))
+
+
+def detect_notes_marker(root):
+    """The call of the note macro a LaTeX project defines, or None.
+
+    This is the one case with a known convention, so it is the only one
+    detected: tracked `*.tex`, `*.sty` and `*.cls` files are searched (`git
+    grep`) for `\\newcommand{\\NAME}` or `\\newcommand\\NAME` (also
+    `\\renewcommand`, `\\providecommand` and `\\DeclareRobustCommand`) with NAME
+    one of COMMENT, TODO, NOTE, FIXME, upper case.  Exactly one distinct NAME
+    proposes `\\NAME{`; none, or several, propose nothing, because guessing which
+    macro is the notes one is how a real macro gets deleted.  Any other
+    language, or another name, is set by hand in `notes_marker`.
+
+    Never fails: no such files, or a `git grep` that cannot run, propose nothing.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "grep", "-I", "-h", "-E", "newcommand|providecommand|DeclareRobustCommand",
+             "--", *NOTE_FILES], capture_output=True, text=True, errors="replace", cwd=root)
+    except OSError:
+        return None
+    if out.returncode != 0:
+        return None
+    names = {name for line in out.stdout.splitlines() for name in _DEFINITION.findall(line)}
+    return "\\" + names.pop() + "{" if len(names) == 1 else None
+
+
+def _detected(root):
+    """What detection alone proposes, ignoring any `.issue-pilot.json`."""
     cfg = {key: default for key, (default, _) in DEFAULTS.items()}
     # Before the base branch is resolved: a repository that is not on GitHub is
     # never asked of `gh`, and the proposal is then the branch it is on.
@@ -357,6 +397,53 @@ def detect(root=None) -> dict:
         cfg["tracker"], cfg["landing"] = "local", "merge"
     cfg["base_branch"] = resolve_base_branch(cfg)
     cfg["test_command"] = detect_test_command(root)
+    cfg["notes_marker"] = detect_notes_marker(root)
+    return cfg
+
+
+def read_settings(root=None):
+    """`(settings, error)`: what this repository's own `.issue-pilot.json` holds.
+
+    Not the effective configuration: no defaults and no environment overrides,
+    so it is what the file itself says.  `({}, None)` when there is no file; the
+    error is the message `load()` gives when the file is not a JSON object.
+    """
+    path = pathlib.Path(root or repo_root()) / CONFIG_FILENAME
+    if not path.exists():
+        return {}, None
+    try:
+        data = json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        return {}, f"{path}: not valid JSON ({exc})"
+    if not isinstance(data, dict):
+        return {}, f"{path}: expected a JSON object"
+    return data, None
+
+
+def current(root=None) -> dict:
+    """The settings the repository's `.issue-pilot.json` contains; exits on a broken file."""
+    data, error = read_settings(root)
+    if error:
+        sys.exit(error)
+    return data
+
+
+def detect(root=None) -> dict:
+    """A proposed configuration for this repository, for a human to confirm.
+
+    Per setting: the value in the existing `.issue-pilot.json` when it has one,
+    else what is detected, else the default -- so a project that changed
+    `test_command` by hand is not offered the detected one again.  The flat
+    object has one entry per setting plus `"detected"`: what detection alone
+    gives, for the settings where that differs from the proposal, so the
+    detected value can still be shown as the alternative.  It is `{}` when
+    there is no file.
+    """
+    root = root or repo_root()
+    existing = current(root)
+    detected = _detected(root)
+    cfg = {key: existing[key] if key in existing else detected[key] for key in DEFAULTS}
+    cfg["detected"] = {key: value for key, value in detected.items() if value != cfg[key]}
     return cfg
 
 
@@ -434,20 +521,8 @@ def tracking(path, root=None) -> str:
     return "ignored" if out.returncode == 0 else "versioned"
 
 
-def validate(root=None):
-    """Everything wrong with this repository's configuration, as messages."""
-    root = pathlib.Path(root or repo_root())
-    path = root / CONFIG_FILENAME
-
-    if not path.exists():
-        return ["%s is missing from %s" % (CONFIG_FILENAME, root)]
-    try:
-        data = json.loads(path.read_text())
-    except json.JSONDecodeError as exc:
-        return ["%s: not valid JSON (%s)" % (path, exc)]
-    if not isinstance(data, dict):
-        return ["%s: expected a JSON object" % path]
-
+def validate_data(data, path):
+    """Everything wrong with a configuration given as a dict; `path` only names it in messages."""
     problems = []
     unknown = sorted(set(data) - set(DEFAULTS))
     if unknown:
@@ -483,6 +558,92 @@ def validate(root=None):
     return problems
 
 
+def validate(root=None):
+    """Everything wrong with this repository's configuration, as messages."""
+    root = pathlib.Path(root or repo_root())
+    path = root / CONFIG_FILENAME
+
+    if not path.exists():
+        return ["%s is missing from %s" % (CONFIG_FILENAME, root)]
+    data, error = read_settings(root)
+    if error:
+        return [error]
+    return validate_data(data, path)
+
+
+# Settings that are always written, even when they are the defaults: the file
+# should say what the runs use, not leave it to the plugin's defaults, which can
+# change between versions.
+ALWAYS_WRITTEN = ("model", "effort", "tracker", "landing")
+
+
+def write(values, root=None):
+    """Merge `values` over the repository's `.issue-pilot.json` and write the result.
+
+    The only thing that writes the file during `/issue-pilot:init`.  Starts from
+    the settings the file holds, applies `values` on top (`None` removes a key),
+    so whatever is not mentioned stays exactly as it was.  The result is
+    validated with the rules of `check` before the file is touched; on any
+    problem nothing is written and the problems are returned.  Returns
+    `(problems, report)`; `report` has one line per setting that changed.
+    """
+    root = pathlib.Path(root or repo_root())
+    path = root / CONFIG_FILENAME
+    existing, error = read_settings(root)
+    if error:
+        return [error], []
+    if not isinstance(values, dict):
+        return ["the values must be a JSON object of settings"], []
+
+    merged = dict(existing)
+    for key, value in values.items():
+        if value is None:
+            merged.pop(key, None)
+        else:
+            merged[key] = value
+    for key in ALWAYS_WRITTEN:
+        merged.setdefault(key, DEFAULTS[key][0])
+    if merged["tracker"] == "local":
+        merged.setdefault("issues_dir", DEFAULTS["issues_dir"][0])
+
+    problems = validate_data(merged, path)
+    if problems:
+        return problems, []
+
+    result = {key: merged[key] for key in DEFAULTS if key in merged}
+    report = []
+    for key in result:
+        if key not in existing:
+            report.append("added %s: %s" % (key, json.dumps(result[key], ensure_ascii=False)))
+        elif existing[key] != result[key]:
+            report.append("changed %s: %s -> %s" % (
+                key, json.dumps(existing[key], ensure_ascii=False),
+                json.dumps(result[key], ensure_ascii=False)))
+    for key in existing:
+        if key not in result:
+            report.append("removed %s (was %s)" % (key, json.dumps(existing[key], ensure_ascii=False)))
+
+    text = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
+    if not path.exists() or path.read_text() != text:
+        # Temporary file beside the target, then rename: an interrupted write
+        # leaves the old file, never half of a new one.
+        fd, tmp = tempfile.mkstemp(dir=root, prefix=CONFIG_FILENAME + ".")
+        try:
+            with os.fdopen(fd, "w") as handle:
+                handle.write(text)
+            if path.exists():
+                os.chmod(tmp, path.stat().st_mode & 0o777)
+            else:
+                umask = os.umask(0)
+                os.umask(umask)
+                os.chmod(tmp, 0o666 & ~umask)
+            os.replace(tmp, path)
+        except BaseException:
+            pathlib.Path(tmp).unlink(missing_ok=True)
+            raise
+    return [], report or ["unchanged"]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -507,7 +668,11 @@ def main():
     p.add_argument("path")
     sub.add_parser("default-branch", help="print the repository's default branch on GitHub")
     sub.add_parser("check", help="fail unless this repository is configured")
-    sub.add_parser("detect", help="propose a configuration for this repository")
+    sub.add_parser("detect", help="propose a configuration for this repository, starting from the existing file")
+    sub.add_parser("current", help="print as JSON the settings .issue-pilot.json itself contains ({} when there is none)")
+    p = sub.add_parser("write", help="merge settings from a JSON file over .issue-pilot.json, validate, and write it")
+    p.add_argument("--values-file", required=True,
+                   help="JSON object with the settings to set; a null value removes the key")
 
     p = sub.add_parser("branch-name", help="print the branch a run over these issues uses")
     p.add_argument("issues", nargs="+", type=int)
@@ -565,6 +730,21 @@ def main():
         print("ok: %s" % (pathlib.Path(repo_root()) / CONFIG_FILENAME))
     elif args.cmd == "detect":
         print(json.dumps(detect(), indent=2))
+    elif args.cmd == "current":
+        print(json.dumps(current(), indent=2))
+    elif args.cmd == "write":
+        try:
+            values = json.loads(pathlib.Path(args.values_file).read_text())
+        except (OSError, json.JSONDecodeError) as exc:
+            print("error: %s: %s" % (args.values_file, exc), file=sys.stderr)
+            sys.exit(2)
+        problems, report = write(values)
+        if problems:
+            print("nothing was written:", file=sys.stderr)
+            for problem in problems:
+                print("  " + problem, file=sys.stderr)
+            sys.exit(2)
+        print("\n".join(report))
     elif args.cmd == "branch-name":
         print(branch_name(args.issues))
     elif args.cmd == "notes-file":

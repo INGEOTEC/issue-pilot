@@ -1822,10 +1822,27 @@ class WatchInTheCommands(unittest.TestCase):
 
     def test_init_md_always_writes_model_and_effort(self):
         # Corrects a review finding (fix-1): init used to leave out model and
-        # effort when they were the defaults.
+        # effort when they were the defaults.  Since fix-3 it is `write` that
+        # does it, in code, and the command file says so.
         text = " ".join(self.text("init.md").split())
-        self.assertIn("`test_command`, `base_branch`, `model` and `effort` always",
-                      text)
+        self.assertIn("always writes `model`, `effort`, `tracker` and `landing`", text)
+        self.assertIn("even when they are the defaults", text)
+
+    def test_init_md_has_the_script_keep_read_and_write_the_file(self):
+        # Review fix-3: a file rewritten by the session keeps only what the
+        # session remembered, so reading and writing are the script's.
+        text = " ".join(self.text("init.md").split())
+        self.assertIn('pilot_config.py" current', text)
+        self.assertIn('pilot_config.py" write --values-file', text)
+        self.assertIn("Do not write `.issue-pilot.json` with the Write tool", text)
+        self.assertIn("a file rewritten by a session keeps only what that session remembered", text)
+        self.assertIn('"detected"', text)
+        self.assertIn("notes_marker", text)
+        self.assertIn("kept", text)
+        self.assertIn("`write`'s output", text)
+        # The sentences that told the session which keys to include are gone.
+        self.assertNotIn("with `test_command`, `base_branch`, `model` and `effort` always", text)
+        self.assertNotIn("plus any other setting that differs from its default", text)
 
     def test_status_md_never_waits(self):
         self.assertNotIn("wait", self.text("status.md").replace("do not wait", ""))
@@ -1883,7 +1900,7 @@ class IssuesGoThroughTheTracker(unittest.TestCase):
         text = self.text("commands/init.md")
         step = text.split("## 5. Write it", 1)[1].split("## 6.", 1)[0]
         order = [step.index(n) for n in (
-            "base_sync.sh", "exclude .issue-pilot.json", "Write `.issue-pilot.json`",
+            "base_sync.sh", "exclude .issue-pilot.json", "pilot_config.py\" write --values-file",
             "mkdir -p <issues_dir>", "exclude <issues_dir>/", "pilot_config.py\" check",
             "If that reports a problem")]
         self.assertEqual(order, sorted(order))
