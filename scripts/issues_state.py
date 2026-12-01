@@ -11,23 +11,42 @@ Subcommands
   init <issues...> [--branch B] [--base-branch B] [--base-commit SHA] [--repo R] [--notes TEXT]
         Builds the plan (issues_plan.py) and stores it, together with the
         commit of the base branch the run branch was cut from.
-  fix-add --description-file PATH [--issues N [N ...]]
+  fix-add --description-file PATH [--issues N [N ...]] [--notes]
         Appends a review fix (`fix-<k>`) to the plan, as a pending item of its
         own.  Refused while an issue is not done, while the run is blocked,
         when a named issue is not in the run, or when the description is empty;
         and, once a pull request is recorded, unless fix-gate accepts it.  On a
         pull request whose checks fail the fix carries the evidence
         (`fix.pull_request`, and the failing checks and their log tails
-        appended to its description).  No flag chooses the mode: it is read
-        from the state and from GitHub.
-  fix-gate
+        appended to its description).  No flag chooses between those two: it is
+        read from the state and from GitHub.
+        `--notes` says the request is the notes left in the files (an empty
+        /issue-pilot:fix), not words: it is passed by commands/fix.md, never
+        typed.  Only with it is there a way in when no run is open (see
+        fix-gate): the state is replaced by a standalone run, a plan whose only
+        item is `fix-1`, with no issues, on a branch named
+        `<branch_prefix>-fix-<UTC timestamp>` that issues_run.sh --fix cuts from
+        the recorded `base_commit`.  With it, fix-add is also refused unless
+        `notes_marker` is set and notes_scan finds a note at the commit the fix
+        starts from (the local base branch, or the run branch in review mode), so
+        that a standalone run exists only because there were notes; `--issues` is
+        refused in the standalone case.
+  fix-gate [--notes]
         The decision fix-add takes, without adding anything.  Prints
         `{"mode": "review"}` (no pull request recorded) or
         `{"mode": "pr_failure", "pull_request": {...}}` (the recorded pull
         request is open, at the run branch's commit, with a failing check; the
-        logs are left out) and exits 0.  A refusal prints `error: <message>` on
-        stderr and `{"mode": "refused", "reason": "<code>"}` on stdout, and
-        exits 2.  Both commands call the same function, so they cannot disagree.
+        logs are left out) and exits 0.  With `--notes` it can also print
+        `{"mode": "standalone"}`: there is no open run (no state file, a run that
+        landed with merge, push or branch, or one whose pull request GitHub
+        reports merged or closed), and an empty request attended from notes
+        starts one.  Without `--notes` those three cases are refusals (a fix
+        with text needs a plan and a run before it), and with it `pr_failure`
+        is refused (failing checks need the finding in words).  A refusal prints
+        `error: <message>` on stderr and `{"mode": "refused", "reason": "<code>"}`
+        on stdout, and exits 2 (1, with only the message, when there is no state
+        and no `--notes`).  Both commands call the same function, so they cannot
+        disagree.
   fix-publish
         After the driver applied fixes that came from a pull request's failing
         checks: pushes the run branch to origin (by refspec, never forced) and
@@ -104,6 +123,7 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import notes_scan  # noqa: E402
 import pilot_config  # noqa: E402
 import pr_checks  # noqa: E402
 
@@ -285,6 +305,17 @@ def load():
     return json.loads(p.read_text())
 
 
+def load_or_none():
+    """The state, or None when this repository has no run state at all."""
+    p = state_path()
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def has_issues(state):
+    """Whether the plan has any issue; a standalone fix run has only fixes."""
+    return any(isinstance(item["issue"], int) for item in state["plan"])
+
+
 def save(state):
     state["updated_at"] = now()
     state_path().write_text(json.dumps(state, indent=2, ensure_ascii=False))
@@ -343,15 +374,27 @@ def local_head_of(state):
     return (out.stdout.strip() or None) if out.returncode == 0 else None
 
 
-def fix_gate(state):
+def fix_gate(state, notes=False):
     """Decide whether a review fix may be added: `(mode, code, message, evidence)`.
 
     `mode` is `review` (no pull request recorded: the plain path),
     `pr_failure` (the recorded pull request is open, at the run branch's commit,
-    with a failing check; `evidence` says which) or `refused`, with a `code`
-    and a `message` that says what to do.  The one place this is decided: fix-add
-    and fix-gate both call it.
+    with a failing check; `evidence` says which), `standalone` or `refused`,
+    with a `code` and a `message` that says what to do.  The one place this is
+    decided: fix-add and fix-gate both call it.
+
+    `notes` says the request is the notes left in the files, not words.  A fix
+    with text needs a plan and a run before it: with no open run (`state` is
+    None, the run landed with merge, push or branch, or GitHub reports its pull
+    request merged or closed) it is refused, as it always was.  Notes are the
+    one way in then, and the mode is `standalone`: the fix starts a run of its
+    own.  And failing checks need the finding in words, so `pr_failure` is
+    refused for notes.
     """
+    if state is None:
+        # (Only reachable with `notes`: without it the caller needs a run.)
+        return "standalone", None, None, None
+
     issue_numbers = {item["issue"] for item in state["plan"]
                      if isinstance(item["issue"], int)}
     not_done = sorted(n for n in issue_numbers if state["status"][str(n)] != "done")
@@ -370,6 +413,9 @@ def fix_gate(state):
         return "review", None, None, None
 
     if pr.get("kind", "pull_request") != "pull_request":
+        if notes:
+            # The run is over: notes found now start a run of their own.
+            return "standalone", None, None, None
         return ("refused", "landed",
                 "fix-add is refused once the run is landed (" +
                 f"{pr.get('kind')}); what was published would no longer "
@@ -402,7 +448,15 @@ def fix_gate(state):
     result = pr_checks.inspect(pr["number"], local)
     verdict = result["verdict"]
     if verdict == "failing":
+        if notes:
+            return ("refused", "notes_pr_failure",
+                    f"pull request #{pr['number']} has failing checks, and a fix on them "
+                    "needs the finding in words: give it to /issue-pilot:fix instead of "
+                    "attending notes.", None)
         return "pr_failure", None, None, result
+    if verdict in ("merged", "closed") and notes:
+        # As over as a landed run.  An open pull request never gets here.
+        return "standalone", None, None, None
     if verdict == "head_mismatch":
         message = (f"the pull request #{pr['number']} is at {result['head']} but the "
                    f"local run branch {state.get('branch')} is at {local or 'no commit'}; "
@@ -420,7 +474,9 @@ def refuse(message):
 
 
 def cmd_fix_gate(args):
-    mode, code, message, evidence = fix_gate(load())
+    # With no `--notes` a missing state is `load()`'s "no run in progress", as ever.
+    mode, code, message, evidence = fix_gate(
+        load_or_none() if args.notes else load(), notes=args.notes)
     if mode == "refused":
         print(json.dumps({"mode": "refused", "reason": code}))
         refuse(message)
@@ -430,11 +486,101 @@ def cmd_fix_gate(args):
     print(json.dumps(payload, indent=2, ensure_ascii=False))
 
 
+def git_output(root, *argv):
+    """stdout of a git command in `root`, or None when it fails."""
+    out = subprocess.run(["git", "-C", root, *argv], capture_output=True, text=True)
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def require_notes(ref, what):
+    """Refuse (exit 2) unless `notes_marker` is set and `ref` has a note.
+
+    `what` names the ref in the message.  Called by fix-add before anything is
+    written, so that a run which exists only because there were notes cannot be
+    started on no notes by a command file that forgot to look.
+    """
+    cfg = pilot_config.load()
+    marker = cfg.get("notes_marker")
+    if not isinstance(marker, str) or not marker.strip():
+        refuse("--notes needs `notes_marker` set in .issue-pilot.json: without it "
+               "nothing says what a note looks like, and an empty request is not a request.")
+    try:
+        found = notes_scan.scan(marker, ref, pilot_config.repo_root(),
+                                notes_scan.excluded_paths(cfg))
+    except RuntimeError as exc:
+        refuse(f"could not look for notes ({marker}) in {what}: {exc}")
+    if not found:
+        refuse(f"no note ({marker}) was found in {what}, so there is nothing to attend; "
+               "give the finding in words instead.")
+
+
+def standalone_state(description, issues):
+    """The state of a run that has no issues, only `fix-1`; shaped like init's.
+
+    Nothing is created in git: the driver cuts the branch (issues_run.sh --fix)
+    from `base_commit`, which is the commit the local base branch is at now.
+    The command that calls this synced the base a moment before, so that is
+    what is on the remote.
+    """
+    if issues:
+        refuse("--issues names issues of a run, and there is none open: this "
+               "fix starts a run of its own, with no issue in it.")
+    cfg = pilot_config.load()
+    root = pilot_config.repo_root()
+    base = pilot_config.resolve_base_branch(cfg)
+    base_commit = git_output(root, "rev-parse", "--verify", "-q",
+                             f"refs/heads/{base}^{{commit}}")
+    if not base_commit:
+        refuse(f"there is no local branch {base} to start the fix from; check "
+               "it out (or run /issue-pilot:init) and try again.")
+    require_notes(base_commit, f"the base branch {base} ({base_commit[:9]})")
+    branch = pilot_config.fix_branch_name(cfg)
+    if git_output(root, "rev-parse", "--verify", "-q", f"refs/heads/{branch}"):
+        refuse(f"the branch {branch} already exists; try again in a second.")
+    fid = "fix-1"
+    return {
+        "repo_root": root,
+        "repo": None,
+        "branch": branch,
+        "base_branch": base,
+        "base_commit": base_commit,
+        "notes": "",
+        "standalone": True,
+        "plan": [{
+            "issue": fid,
+            "title": description.splitlines()[0][:70],
+            "depends_on": [],
+            "clear_before": True,
+            "fix": {"description": description, "issues": [], "added_at": now()},
+        }],
+        "status": {fid: "pending"},
+        "attempts": {fid: 0},
+        "session": None,
+        "commits": {},
+        "blocked": None,
+        "created_at": now(),
+    }
+
+
 def cmd_fix_add(args):
-    state = load()
-    mode, _, message, evidence = fix_gate(state)
+    state = load_or_none() if args.notes else load()
+    mode, _, message, evidence = fix_gate(state, notes=args.notes)
     if mode == "refused":
         refuse(message)
+
+    if mode == "standalone":
+        description = args.description_file.read_text().strip()
+        if not description:
+            refuse(f"{args.description_file} is empty.")
+        state = standalone_state(description, args.issues)
+        save(state)
+        print("fix-1")
+        return
+
+    if args.notes:
+        # The run branch is where the fix will be made, so that is where the notes are.
+        require_notes(local_head_of(state) or "refs/heads/" + str(state.get("branch")),
+                      f"the run branch {state.get('branch')}")
 
     issue_numbers = {item["issue"] for item in state["plan"]
                      if isinstance(item["issue"], int)}
@@ -744,10 +890,13 @@ def cmd_status(args):
                       "issues_run.sh --fix pushes the branch and comments on it")
             else:
                 print(f"every item is done -- the pull request is {pr['url']}")
-        elif landing_of(state) == "pull_request":
-            print("every issue is done -- open the pull request with /issue-pilot:pr")
         else:
-            print("every issue is done -- finish the run with /issue-pilot:pr")
+            # A run of fixes only has no issue to talk about.
+            what = "issue" if has_issues(state) else "item"
+            if landing_of(state) == "pull_request":
+                print(f"every {what} is done -- open the pull request with /issue-pilot:pr")
+            else:
+                print(f"every {what} is done -- finish the run with /issue-pilot:pr")
     else:
         pending = [n for n, v in state["status"].items() if v == "pending"]
         print(f"pending: {', '.join(label(n) for n in pending)}")
@@ -894,7 +1043,7 @@ def stop_message(state):
     pending = [n for n, v in state["status"].items() if v == "pending"]
     if pending:
         return f"Stopped with {', '.join(label(n) for n in pending)} still pending"
-    return "Finished: every issue is done"
+    return f"Finished: every {'issue' if has_issues(state) else 'item'} is done"
 
 
 def cmd_wait(args):
@@ -960,9 +1109,14 @@ def main():
     p = sub.add_parser("fix-add")
     p.add_argument("--description-file", required=True, type=pathlib.Path)
     p.add_argument("--issues", nargs="+", type=int, default=[])
+    p.add_argument("--notes", action="store_true",
+                   help="the request is the notes in the files (passed by commands/fix.md)")
     p.set_defaults(func=cmd_fix_add)
 
-    sub.add_parser("fix-gate").set_defaults(func=cmd_fix_gate)
+    p = sub.add_parser("fix-gate")
+    p.add_argument("--notes", action="store_true",
+                   help="the request is the notes in the files (passed by commands/fix.md)")
+    p.set_defaults(func=cmd_fix_gate)
     sub.add_parser("fix-publish").set_defaults(func=cmd_fix_publish)
 
     sub.add_parser("next").set_defaults(func=cmd_next)

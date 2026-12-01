@@ -10,5 +10,6 @@
   "tracker": "github",
   "issues_dir": "issues",
   "landing": "pull_request",
+  "notes_marker": "TODO(pilot):",
   "watch": true
 }

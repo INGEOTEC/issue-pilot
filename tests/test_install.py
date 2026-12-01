@@ -65,6 +65,15 @@ class Install(unittest.TestCase):
         self.assertTrue((commands / "run.md").is_file())
         self.assertFalse((commands / "one.md").exists())
 
+    def test_the_notes_scanner_ships_next_to_the_hook_that_calls_it(self):
+        # hooks/require_request.py finds scripts/notes_scan.py as ../scripts from
+        # itself, which holds in lib/ as in the plugin directory.
+        self.install()
+        lib = self.pilot_home / "lib"
+        self.assertTrue((lib / "scripts" / "notes_scan.py").is_file())
+        self.assertTrue(os.access(lib / "scripts" / "notes_scan.py", os.X_OK))
+        self.assertTrue((lib / "hooks" / "require_request.py").is_file())
+
     def test_reinstalling_leaves_exactly_one_manifest(self):
         self.install()
         self.install()

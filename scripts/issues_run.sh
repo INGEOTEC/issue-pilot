@@ -53,7 +53,13 @@
 #                                        # When the run has a pull request (the fix answers its
 #                                        # failing checks) it then pushes the run branch, comments
 #                                        # on the pull request and returns to the base branch;
-#                                        # run again, it retries whatever of that failed
+#                                        # run again, it retries whatever of that failed.
+#                                        # On a standalone fix run (issues_state.py fix-add with
+#                                        # no open run: a plan of fixes and no issues) the run
+#                                        # branch does not exist yet: it is cut from the recorded
+#                                        # base_commit, with no fetch -- the command synced the
+#                                        # base a moment before, and landing merges it in if it
+#                                        # moved.  A missing branch on any other run is an error.
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -436,6 +442,22 @@ elif [[ $FIX -eq 1 ]]; then
   # Unlike --resume, --fix does not unblock anything: fix-add already refuses
   # to add a fix while the run is blocked.
   require_clean_tree
+  if ! git show-ref --verify --quiet "refs/heads/$BRANCH"; then
+    # Only a standalone fix run starts with no branch: fix-add recorded where
+    # to cut it from.  Anywhere else a missing branch is a mistake (deleted by
+    # hand, say) and cutting a new one would silently apply the fix to
+    # something that is not the run's work.
+    STANDALONE_BASE="$(python3 "$STATE" show | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+print((s.get("base_commit") or "") if s.get("standalone") else "")')"
+    if [[ -z "$STANDALONE_BASE" ]]; then
+      echo "error: the run branch $BRANCH does not exist, and this is not a standalone fix run, so there is nothing to cut it from." >&2
+      exit 1
+    fi
+    echo "creating branch $BRANCH at ${STANDALONE_BASE:0:9} (the base branch when the fix was recorded)"
+    git checkout --quiet --no-track -b "$BRANCH" "$STANDALONE_BASE"
+  fi
   [[ "$(git rev-parse --abbrev-ref HEAD)" == "$BRANCH" ]] || git checkout "$BRANCH"
 fi
 
@@ -736,6 +758,17 @@ if [[ ( $FIX -eq 1 || $RESUME -eq 1 ) && "$(pull_request_kind)" == pull_request 
   esac
 fi
 
+# A run with no issues (a standalone fix run) has nothing to say about issues.
+# (Corrects review fix-1, found after the fact: the closing lines used to say
+# "all issues implemented" for it too.)
+if python3 "$STATE" show | python3 -c '
+import json, sys
+sys.exit(0 if any(isinstance(i["issue"], int) for i in json.load(sys.stdin)["plan"]) else 1)'; then
+  DONE_WHAT="all issues implemented"
+else
+  DONE_WHAT="every fix is applied"
+fi
+
 if [[ $PUBLISHED -ne 0 ]]; then
   :
 elif [[ $OPEN_PR -eq 1 ]]; then
@@ -746,9 +779,9 @@ elif [[ $OPEN_PR -eq 1 ]]; then
     --append-system-prompt "$AUTONOMY_RULES" 2>&1 | tee "$LOGDIR/pull-request.log"
 else
   if [[ "$(cfg landing)" == pull_request || -z "$(cfg landing)" ]]; then
-    echo "all issues implemented; open the pull request with: /issue-pilot:pr"
+    echo "$DONE_WHAT; open the pull request with: /issue-pilot:pr"
   else
-    echo "all issues implemented; finish the run with: /issue-pilot:pr"
+    echo "$DONE_WHAT; finish the run with: /issue-pilot:pr"
   fi
 fi
 

@@ -150,6 +150,15 @@ done before redoing it, tests green before any commit — applies unchanged:
   (always, as in step 6) and mark it with
   `issues_state.py done fix-<k> --commit <hash>`, the hash of the fix's own
   commit, not of the comment's.
+- **A standalone run.** When `standalone` is true in `issues_state.py show`,
+  the run has no issues at all: an empty `/issue-pilot:fix` started it, to attend
+  the notes left in the files, so the fix is the work itself, not a correction of earlier work. The commit message is
+  `<summary> (fix-<k>)`, and nothing is said, in the commit or in a comment near
+  the change, about a review finding found after the fact: it would be false.
+  (In a project that used a run like this for ten small edits, every commit
+  carried "a review finding added after the fact", which was untrue and made
+  the history noisy.) There is no issue to comment on and no earlier work to
+  read; the rest of this section applies as it is written.
 - **Step 7 (blocking).** `issues_state.py block fix-<k> --reason '...'`, same as
   for an issue — no comment, since a fix that names no issue has nowhere
   to put one.

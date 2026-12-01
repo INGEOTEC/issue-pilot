@@ -382,15 +382,34 @@ a blocked fix is finished with `issues_run.sh --resume`, and `status` says
 `issues_run.sh --fix` is the next step while a done fix is waiting to be
 published.
 
-`/issue-pilot:fix` refuses, before the model sees it, when the repository has
-no finished run waiting for a fix — no run at all, or one that landed with
-`merge`, `push` or `branch` — and hands back `/issue-pilot:plan <your text>`,
-which is nearly always what was meant. A recorded pull request gets through the
-hook, and `fix-gate` then refuses it, with the reason, when it is merged,
-closed, has checks still running, has none failing, is at another commit than
-the local run branch, `gh` cannot answer, or an earlier fix of that kind is
-still pending or applied but not yet published (`issues_run.sh --fix` publishes
-it; do not push by hand).
+**Notes with no run: standalone fix runs.** A fix with text always corrects a run,
+so there has to have been a plan and a run before it: with no run state, a run
+that landed with `merge`, `push` or `branch`, or a pull request that is merged or
+closed, `/issue-pilot:fix <text>` is refused (by the hook, or by `fix-gate`) and
+`/issue-pilot:plan` is the way to start work. The one way in with no open run is
+an empty `/issue-pilot:fix` in a project that sets `notes_marker` (see
+[Notes in the files](#notes-in-the-files)): it syncs the base branch, finds the
+notes in it and starts a **standalone fix run**, a run with no issues, only
+fixes, which records the fix as `fix-1` on a new branch
+(`<branch_prefix>-fix-<UTC timestamp>`, for example `issues-fix-20261129-180255`)
+that the same driver applies. More `/issue-pilot:fix` calls accumulate on that
+branch, and `/issue-pilot:pr` lands it the way the project is configured; it does
+not land by itself, so there is a review step, and several fixes can land
+together. Nothing is created in the tracker. "A request from notes" is told to the
+code by an internal flag, `--notes`, that `commands/fix.md` passes to
+`fix-gate` and `fix-add` (you never type it); `fix-add --notes` writes nothing
+unless the marker is set and a note exists at the commit the fix starts from, and
+`fix-gate --notes` refuses a pull request with failing checks, which needs the
+finding in words.
+
+`/issue-pilot:fix` with no text is refused before the model sees it, unless the
+project sets `notes_marker`; with text and no run it is refused too. Whether a
+fix is accepted is decided by `fix-gate`, which refuses it, with the
+reason, when an issue of the run is not done, the run is blocked, or the run's
+pull request is open but has checks still running, has none failing, has none at
+all, is at another commit than the local run branch, `gh` cannot answer, or an
+earlier fix of that kind is still pending or applied but not yet published
+(`issues_run.sh --fix` publishes it; do not push by hand).
 
 **Logs.** The driver's own output goes to
 `~/.claude/issue-pilot/logs/<branch>/driver.log`, and every attempt is kept
@@ -514,6 +533,16 @@ it to a command that exits 0. The file has to be on the base branch (on origin,
 when there is one), which is what init arranges — unless you chose to keep it
 out of git, see [Without GitHub](#without-github).
 
+Running `/issue-pilot:init` again on a repository that is already configured
+starts from the file: every question offers the current value first, and the
+detected one as the alternative, and every setting init does not ask about
+(`branch_prefix`, `max_attempts`, `pr_draft`, `issue_labels`, `watch`,
+`notes_marker` unless you change it) is kept exactly as it was. That is done by
+the scripts, not left to the session: `pilot_config.py current` prints what the
+file holds, `detect` proposes from it, and `write --values-file` is the only thing
+that writes it, validating the result before touching the file and reporting what
+was added, changed or removed.
+
 Every setting can be overridden for a single run by an environment variable
 (`ISSUE_PILOT_TEST_COMMAND`, `ISSUE_PILOT_MODEL`, ...). See
 `.issue-pilot.example.json`.
@@ -531,6 +560,7 @@ Every setting can be overridden for a single run by an environment variable
 | `tracker` | `github` | Where issues live: `github`, or `local` (markdown files under `issues_dir`). |
 | `issues_dir` | `issues` | Directory, relative to the repository root, that holds the issues when `tracker` is `local`. |
 | `landing` | `pull_request` | How a finished run reaches the base branch: `pull_request` (GitHub), `merge`, `push` or `branch`. |
+| `notes_marker` | none | Literal text (not a regular expression) that marks a note left in a tracked file for `/issue-pilot:fix` to attend, e.g. `\COMMENT{`, in a document or in a comment of a program; written `"\\COMMENT{"` in the JSON. With it set and notes in the files, `/issue-pilot:fix` needs no text. See [Notes in the files](#notes-in-the-files). |
 | `watch` | `true` | After `/issue-pilot:run` and `/issue-pilot:fix` detach the driver, wait in the background and tell the conversation when it stops. `false` turns it off. |
 
 `ISSUE_PILOT_HOME` (default `~/.claude/issue-pilot`) is where state and logs live.
@@ -544,7 +574,7 @@ Every setting can be overridden for a single run by an environment variable
 | `/issue-pilot:run <n>...` | Asks you everything the run needs, then starts it in the background and tells the conversation when it stops (`"watch": false` turns that off). |
 | `/issue-pilot:status` | Answers at once while a run is going (is it moving, or paused or halted by the usage guard?), and gives the full report, with the usage windows, once it has stopped. |
 | `/issue-pilot:usage` | A live reading of the usage windows and what the usage guard would do with it. Read-only. |
-| `/issue-pilot:fix <finding>` | Records a review finding on a finished run and has the driver correct it on the same branch, and tells the conversation when it stops (`"watch": false` turns that off). Also accepted after the pull request is open when its checks fail (the driver then pushes and comments on it). Refuses, and suggests `/issue-pilot:plan`, when there is no run or it landed with `merge`, `push` or `branch`; refuses with a reason when the pull request has no failing check. |
+| `/issue-pilot:fix <finding>` | Records a review finding on a finished run and has the driver correct it on the same branch, and tells the conversation when it stops (`"watch": false` turns that off). Also accepted after the pull request is open when its checks fail (the driver then pushes and comments on it). With no text it attends the notes in the files, when the project sets `notes_marker`; with no open run (none, one that landed, or one whose pull request is merged or closed) that starts a run of its own with no issues, which `/issue-pilot:pr` lands. A fix with text needs a run before it, and is refused otherwise. Refuses with a reason when the pull request has no failing check. |
 | `/issue-pilot:pr` | Opens the single pull request, if every issue is done, or lands the run the way `landing` says. |
 | `/issue-pilot:close` | Closes the issues by hand once the work is merged, when nothing closed them already. |
 
@@ -691,6 +721,67 @@ tracking <path>` says which one a path is right now.
 
 What arrives in Overleaf is the commits of the run on the document's history, and
 nothing else.
+
+With a `notes_marker` there is a shorter loop, with no issue at all: set
+`notes_marker` in `.issue-pilot.json`, leave notes in the document on Overleaf
+(`\COMMENT{...}`), run `/issue-pilot:fix` with nothing after it (it syncs the base,
+so what was edited on Overleaf comes in), review the branch, and `/issue-pilot:pr`.
+Run `/issue-pilot:fix` again to attend more notes on the same branch before
+landing. A small edit described in words, with no run, goes through
+`/issue-pilot:plan` as above. See [Notes in the files](#notes-in-the-files).
+
+### Notes in the files
+
+A request is often already written where it applies: while editing a document
+(on Overleaf, say) the author leaves `\COMMENT{separate this paragraph in two}`
+next to the text, or a programmer leaves a note in a comment of the code. Typing
+it again as the argument of `/issue-pilot:fix` would be redundant, and an empty
+`/issue-pilot:fix` is refused on purpose (a fix is recorded from what you say, not
+from a guess). A note in a file *is* something you said, so a project can tell
+issue-pilot what a note looks like:
+
+```json
+{ "notes_marker": "\\COMMENT{" }
+```
+
+The marker is a **literal string**, matched line by line in every tracked text
+file, with no knowledge of LaTeX or of any other syntax, so it works the same in a
+LaTeX document, a Quarto or Markdown one, or a program. A note is the marker
+followed by the request, written wherever the file's own syntax allows text. In a
+Quarto document (`report.qmd`) both of these are found:
+
+````markdown
+The effect is small. \COMMENT{say how small, with the interval}
+
+```{r}
+# \COMMENT{use a log scale}
+plot(x, y)
+```
+````
+
+Including the opening brace is what keeps a LaTeX definition line
+(`\newcommand{\COMMENT}[1]{...}`) from counting as a note. With
+the marker set, an empty `/issue-pilot:fix` reaches the command without anything
+being looked for first: the notes are typically still on the remote when you type
+it, and a hook must not fetch. The command then syncs the base branch, lists the
+notes (`scripts/notes_scan.py list`, which reads the tracked files of the branch
+it will work on), takes them as the request, attends each one and deletes the
+note's call, keeping the marker's definition. It stops there, saying so, when
+there is no note. With text, the text is the request (and needs a run to correct) and the
+notes are left alone unless the text refers to them. `.issue-pilot.json` and, with
+the local tracker, everything under `issues_dir` are not scanned, because they
+quote the marker without being notes; neither are untracked or binary files. With
+no marker an empty `/issue-pilot:fix` is refused exactly as before, by the hook
+(as it is when the configuration cannot be read); with a marker and no note it is
+refused by the command, after the sync. `/issue-pilot:plan` with no text always is
+refused. `/issue-pilot:init` always asks whether to turn it on. It recommends a
+marker when it finds one: a project that defines a LaTeX note macro
+(`\newcommand{\COMMENT}`, and the same with `\TODO`, `\NOTE` or `\FIXME`, in a
+tracked `.tex`, `.sty` or `.cls` file), or else notes already in use in any
+tracked file (`\COMMENT{`, `\TODO{`, `\NOTE{` or `\FIXME{`); exactly one name
+found, else nothing is found. When it finds nothing, "No" is the recommended
+answer and `\COMMENT{` is offered as the conventional marker. For any other
+convention, set `notes_marker` by hand.
 
 ### Not supported
 

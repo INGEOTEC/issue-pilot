@@ -38,6 +38,11 @@ What the next step is:
   branch turned up something to correct — it goes onto the same branch and
   the same pull request, so there is no need to decide between them; a fix
   can be added and applied as many times as review turns up findings.
+- A run with no issues (every item is a `fix-<k>`: it was started by an empty
+  `/issue-pilot:fix` attending notes, with no open run) is a standalone fix run. When every item
+  is `done` and nothing is landed, the next step is the same: `/issue-pilot:pr`,
+  or another `/issue-pilot:fix <finding>` to add to the same branch. There are no
+  issues, so say nothing about closing any.
 - `pull_request` is recorded: point at it and, if it is not merged into the
   default branch, at `/issue-pilot:close` once it is. The record may be a
   landing other than a pull request (merge, push, branch): relay the `landed`

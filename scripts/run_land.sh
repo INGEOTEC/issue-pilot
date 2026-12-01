@@ -25,7 +25,8 @@
 #
 # The tests run after the base was merged in, because that merge is code nobody
 # has tested.  Local issues (tracker `local`) are closed on the run branch
-# before it lands, so "merged" and "closed" are the same event; GitHub issues
+# before it lands, so "merged" and "closed" are the same event; a run with no
+# issues (/issue-pilot:fix with no open run) has nothing to close at all; GitHub issues
 # are closed here only for `merge`, where the work is known to be on the base --
 # for `push` and `branch` that is not known yet, and /issue-pilot:close checks
 # it later.
@@ -171,7 +172,9 @@ close_issues() {
 text_local() { echo "Implemented on branch $branch, commit $2. Landing: $landing into $base."; }
 text_github() { echo "Implemented in commit $2, merged into $base."; }
 
-if [[ "$tracker" == local ]]; then
+# A standalone fix run has no issue: nothing to close, and no commit to make
+# for closing nothing.
+if [[ "$tracker" == local && -n "$issues" ]]; then
   # Here a failure is a reason to stop: the files are ours, and a half-closed
   # set would land as it is.
   close_issues text_local || { echo "error: could not close every local issue; nothing was landed." >&2; exit 2; }
@@ -227,7 +230,7 @@ esac
 # (Review fix-1: the record used to claim it regardless, so the warning named a
 # way out that refused to act.)
 github_closed=1
-if [[ "$tracker" == github && "$landing" == merge ]]; then
+if [[ "$tracker" == github && "$landing" == merge && -n "$issues" ]]; then
   close_issues text_github || {
     github_closed=0
     echo "warning: some issues could not be closed; /issue-pilot:close can do it." >&2
@@ -235,8 +238,11 @@ if [[ "$tracker" == github && "$landing" == merge ]]; then
 fi
 
 # ------------------------------------------------------------------- G. record
+# A run with no issues (a standalone fix run) is always recorded as closing
+# automatically: there is nothing to close, and `status` must not send anyone to
+# /issue-pilot:close for it.
 closes=()
-if [[ "$tracker" == local || ( "$landing" == merge && $github_closed -eq 1 ) ]]; then
+if [[ -z "$issues" || "$tracker" == local || ( "$landing" == merge && $github_closed -eq 1 ) ]]; then
   closes=(--closes-automatically)
 fi
 python3 "$STATE" pr "$description" --kind "$landing" --base "$base" --head "$tip" ${closes[@]+"${closes[@]}"} >/dev/null

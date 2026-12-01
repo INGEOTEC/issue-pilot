@@ -162,6 +162,30 @@ class Configuration(PilotTestCase):
                                "base_branch": "main"})
             self.assertEqual(self.check().returncode, 0, landing)
 
+    def test_notes_marker_is_absent_by_default_and_read_back_as_written(self):
+        self.write_config({"test_command": "true"})
+        self.assertEqual(self.run_script("pilot_config.py", "get", "notes_marker").stdout, "")
+        self.assertIsNone(json.loads(self.run_script("pilot_config.py", "show").stdout)["notes_marker"])
+        self.assertEqual(self.check().returncode, 0)
+        self.write_config({"test_command": "true", "notes_marker": "\\COMMENT{"})
+        self.assertEqual(self.run_script("pilot_config.py", "get", "notes_marker").stdout.strip(),
+                         "\\COMMENT{")
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_check_refuses_a_notes_marker_that_is_not_a_single_line_string(self):
+        for bad in ("", 7, None, ["x"], "a\nb", "a\rb"):
+            with self.subTest(notes_marker=bad):
+                self.write_config({"test_command": "true", "notes_marker": bad})
+                out = self.check()
+                self.assertEqual(out.returncode, 1)
+                self.assertIn("notes_marker", out.stderr)
+
+    def test_notes_marker_can_be_set_for_one_run_by_the_environment(self):
+        self.write_config({"test_command": "true"})
+        out = self.run_script("pilot_config.py", "get", "notes_marker",
+                              env={"ISSUE_PILOT_NOTES_MARKER": "TODO(pilot):"})
+        self.assertEqual(out.stdout.strip(), "TODO(pilot):")
+
     def fake_gh_that_logs(self):
         """A `gh` that records any call and fails; returns the log's path."""
         log = self.repo.parent / "gh-calls.log"
@@ -259,6 +283,391 @@ class Configuration(PilotTestCase):
 
 GITHUB_URL = "https://github.com/example/repo.git"
 OVERLEAF_URL = "https://git.overleaf.com/abc123"
+
+
+class ExistingConfiguration(PilotTestCase):
+    """`current`, `detect` and `write`: what init keeps, proposes and writes.
+
+    Added by a review fix (fix-3): init used to leave to the session both
+    reading the existing file and writing the new one, so whatever the session
+    did not remember was lost.
+    """
+
+    BASE = {"test_command": "make test", "base_branch": "main"}
+
+    def pc(self, *args, check=True, env=None):
+        return self.run_script("pilot_config.py", *args, check=check, env=env)
+
+    def current(self):
+        return json.loads(self.pc("current").stdout)
+
+    def detect(self):
+        return json.loads(self.pc("detect").stdout)
+
+    def file_text(self):
+        return (self.repo / ".issue-pilot.json").read_text()
+
+    def write(self, values, check=True):
+        path = self.repo.parent / "values.json"
+        path.write_text(json.dumps(values))
+        return self.pc("write", "--values-file", str(path), check=check)
+
+    def tex(self, body, name="main.tex"):
+        (self.repo / name).write_text(body)
+        self._git("add", name)
+        self._git("commit", "-qm", "add " + name)
+
+    # --- current ---------------------------------------------------------
+
+    def test_current_is_empty_with_no_file(self):
+        self.assertEqual(self.current(), {})
+
+    def test_current_prints_what_the_file_holds_and_nothing_else(self):
+        self.write_config({"test_command": "make test", "watch": False})
+        self.assertEqual(self.current(), {"test_command": "make test", "watch": False})
+
+    def test_current_ignores_the_environment(self):
+        self.write_config({"model": "opus"})
+        out = self.pc("current", env={"ISSUE_PILOT_MODEL": "haiku"})
+        self.assertEqual(json.loads(out.stdout), {"model": "opus"})
+
+    def test_current_fails_on_a_broken_file_or_one_that_is_not_an_object(self):
+        (self.repo / ".issue-pilot.json").write_text("{not json")
+        out = self.pc("current", check=False)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("not valid JSON", out.stderr)
+        (self.repo / ".issue-pilot.json").write_text("[1]")
+        out = self.pc("current", check=False)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("expected a JSON object", out.stderr)
+
+    # --- detect starts from the file ------------------------------------
+
+    def test_detect_with_no_file_has_nothing_detected_apart_from_the_proposal(self):
+        (self.repo / "Makefile").write_text("test:\n\tpytest\n")
+        proposal = self.detect()
+        self.assertEqual(proposal["test_command"], "make test")
+        self.assertEqual(proposal["detected"], {})
+
+    def test_detect_proposes_the_existing_values_and_reports_what_it_detected(self):
+        (self.repo / "Makefile").write_text("test:\n\tpytest\n")
+        self.write_config({"test_command": "python3 -m unittest", "model": "opus",
+                           "branch_prefix": "work", "watch": False})
+        proposal = self.detect()
+        self.assertEqual(proposal["test_command"], "python3 -m unittest")
+        self.assertEqual(proposal["model"], "opus")
+        self.assertEqual(proposal["branch_prefix"], "work")
+        self.assertIs(proposal["watch"], False)
+        self.assertEqual(proposal["effort"], "high")           # neither: the default
+        self.assertEqual(proposal["base_branch"], "main")      # neither: detected
+        self.assertEqual(proposal["detected"], {"test_command": "make test",
+                                                "model": "sonnet", "branch_prefix": "issues",
+                                                "watch": True})
+
+    def test_detect_lists_no_detected_value_for_a_setting_that_agrees_with_the_proposal(self):
+        self.write_config({"test_command": "true", "notes_marker": "NOTE("})
+        proposal = self.detect()
+        self.assertEqual(proposal["notes_marker"], "NOTE(")
+        self.assertIsNone(proposal["detected"].get("notes_marker"))
+
+    def test_detect_fails_on_a_broken_existing_file(self):
+        (self.repo / ".issue-pilot.json").write_text("{not json")
+        out = self.pc("detect", check=False)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("not valid JSON", out.stderr)
+
+    # --- the notes_marker proposal --------------------------------------
+
+    def marker(self):
+        return self.detect()["notes_marker"]
+
+    def test_notes_marker_is_proposed_for_each_form_of_definition(self):
+        forms = ["\\newcommand{\\COMMENT}[1]{#1}", "\\newcommand\\COMMENT[1]{#1}",
+                 "\\renewcommand{\\COMMENT}[1]{#1}", "\\providecommand{\\COMMENT}[1]{#1}",
+                 "\\DeclareRobustCommand{\\COMMENT}[1]{#1}",
+                 "\\newcommand*{\\COMMENT}[1]{#1}"]
+        for form in forms:
+            with self.subTest(form=form):
+                self.tex(form + "\n")
+                self.assertEqual(self.marker(), "\\COMMENT{")
+                self._git("rm", "-qf", "main.tex")
+                self._git("commit", "-qm", "rm")
+
+    def test_notes_marker_uses_the_name_found_and_looks_in_sty_and_cls(self):
+        for name, ext in (("TODO", "sty"), ("NOTE", "cls"), ("FIXME", "tex")):
+            with self.subTest(name=name):
+                self.tex("\\newcommand{\\%s}[1]{}\n" % name, "x." + ext)
+                self.assertEqual(self.marker(), "\\%s{" % name)
+                self._git("rm", "-qf", "x." + ext)
+                self._git("commit", "-qm", "rm")
+
+    def test_notes_marker_is_proposed_from_a_file_in_a_subdirectory(self):
+        (self.repo / "sections").mkdir()
+        self.tex("\\newcommand{\\TODO}[1]{}\n", "sections/a.tex")
+        self.assertEqual(self.marker(), "\\TODO{")
+
+    def test_the_same_name_defined_twice_is_still_one_name(self):
+        self.tex("\\newcommand{\\COMMENT}[1]{}\n", "a.tex")
+        self.tex("\\renewcommand{\\COMMENT}[1]{}\n", "b.tex")
+        self.assertEqual(self.marker(), "\\COMMENT{")
+
+    def test_no_marker_is_proposed_when_nothing_is_defined_and_nothing_is_in_use(self):
+        self.tex("\\section{Intro}\n\\newcommand{\\comment}[1]{}\n")
+        self.assertIsNone(self.marker())
+
+    def test_no_marker_is_proposed_for_other_names_or_spellings(self):
+        self.tex("\\newcommand{\\comment}[1]{}\n\\newcommand{\\COMMENTS}[1]{}\n"
+                 "\\newcommand{\\MYTODO}[1]{}\n")
+        self.assertIsNone(self.marker())
+
+    def test_no_marker_is_proposed_when_two_names_are_defined(self):
+        self.tex("\\newcommand{\\COMMENT}[1]{}\n\\newcommand{\\TODO}[1]{}\n")
+        self.assertIsNone(self.marker())
+
+    def test_no_marker_is_proposed_from_a_file_that_is_not_latex_or_not_tracked(self):
+        (self.repo / "notes.md").write_text("\\newcommand{\\COMMENT}[1]{}\n")
+        self._git("add", "notes.md")
+        (self.repo / "untracked.tex").write_text("\\newcommand{\\COMMENT}[1]{}\n")
+        self.assertIsNone(self.marker())
+
+    def test_no_marker_and_no_failure_with_no_tex_file_at_all(self):
+        proposal = self.detect()
+        self.assertIn("notes_marker", proposal)
+        self.assertIsNone(proposal["notes_marker"])
+
+    def test_no_marker_and_no_failure_when_git_grep_cannot_run(self):
+        # Not a git repository for `git grep`: the repository root is wrong.
+        sys.path.insert(0, str(SCRIPTS))
+        import pilot_config
+        self.assertIsNone(pilot_config.detect_notes_marker(self.repo.parent / "nowhere"))
+
+    def test_a_configured_marker_wins_over_the_detected_one(self):
+        self.tex("\\newcommand{\\COMMENT}[1]{}\n")
+        self.write_config({"test_command": "true", "notes_marker": "\\TODO{"})
+        proposal = self.detect()
+        self.assertEqual(proposal["notes_marker"], "\\TODO{")
+        self.assertEqual(proposal["detected"]["notes_marker"], "\\COMMENT{")
+
+    # --- notes in use, in any kind of file (review fix-4) ----------------
+
+    def notes(self):
+        return self.detect()["notes"]
+
+    def test_a_qmd_with_a_note_proposes_the_marker_from_its_use(self):
+        self.tex("# Results\n\n\\COMMENT{split this paragraph}\n", "report.qmd")
+        proposal = self.detect()
+        self.assertEqual(proposal["notes_marker"], "\\COMMENT{")
+        self.assertEqual(proposal["notes"], {"suggested": "\\COMMENT{", "found": "\\COMMENT{",
+                                             "source": "use"})
+
+    def test_a_note_in_a_comment_of_a_program_is_found_too(self):
+        self.tex("x = 1\n# \\TODO{use a log scale}\n", "analysis.py")
+        proposal = self.detect()
+        self.assertEqual(proposal["notes_marker"], "\\TODO{")
+        self.assertEqual(proposal["notes"]["found"], "\\TODO{")
+        self.assertEqual(proposal["notes"]["source"], "use")
+        self.assertEqual(proposal["notes"]["suggested"], "\\COMMENT{")
+
+    def test_a_latex_definition_still_reports_its_source_as_definition(self):
+        self.tex("\\newcommand{\\NOTE}[1]{}\n\\NOTE{a use as well}\n")
+        notes = self.notes()
+        self.assertEqual((notes["found"], notes["source"]), ("\\NOTE{", "definition"))
+
+    def test_the_definition_wins_over_a_different_name_in_use(self):
+        self.tex("\\newcommand{\\COMMENT}[1]{}\n")
+        self.tex("\\TODO{something}\n", "a.qmd")
+        self.assertEqual(self.marker(), "\\COMMENT{")
+
+    def test_two_names_in_use_propose_nothing(self):
+        self.tex("\\COMMENT{one}\n", "a.qmd")
+        self.tex("\\TODO{two}\n", "b.md")
+        proposal = self.detect()
+        self.assertIsNone(proposal["notes_marker"])
+        self.assertEqual(proposal["notes"], {"suggested": "\\COMMENT{", "found": None,
+                                             "source": None})
+
+    def test_the_same_name_used_in_several_files_is_one_name(self):
+        self.tex("\\COMMENT{one}\n", "a.qmd")
+        self.tex("# \\COMMENT{two}\n", "b.py")
+        self.assertEqual(self.marker(), "\\COMMENT{")
+
+    def test_no_note_at_all_proposes_nothing_and_still_suggests_the_conventional_one(self):
+        self.tex("plain text\n", "a.qmd")
+        proposal = self.detect()
+        self.assertIsNone(proposal["notes_marker"])
+        self.assertEqual(proposal["notes"], {"suggested": "\\COMMENT{", "found": None,
+                                             "source": None})
+
+    def test_an_opening_brace_is_part_of_what_counts_as_a_note(self):
+        self.tex("\\COMMENTS and \\COMMENT alone and \\COMMENT[x]\n", "a.qmd")
+        self.assertIsNone(self.marker())
+
+    def test_the_configured_value_in_the_config_file_is_not_a_find(self):
+        self.write_config({"test_command": "true", "notes_marker": "\\COMMENT{"})
+        self._git("add", ".issue-pilot.json")           # tracked, and `git grep` would see it
+        proposal = self.detect()
+        self.assertEqual(proposal["notes_marker"], "\\COMMENT{")          # the existing value
+        self.assertIsNone(proposal["notes"]["found"])
+
+    def test_an_untracked_file_is_not_a_find(self):
+        (self.repo / "draft.qmd").write_text("\\COMMENT{not tracked}\n")
+        self.assertIsNone(self.notes()["found"])
+
+    def test_with_the_local_tracker_the_issues_directory_is_not_searched(self):
+        (self.repo / "issues").mkdir()
+        self.tex("\\COMMENT{quoted in an issue body}\n", "issues/0001-a.md")
+        self.write_config({"test_command": "true", "tracker": "local"})
+        self.assertIsNone(self.notes()["found"])
+        self.tex("\\COMMENT{a real note}\n", "a.qmd")
+        self.assertEqual(self.notes()["found"], "\\COMMENT{")
+
+    def test_a_directory_named_issues_is_searched_with_another_tracker(self):
+        (self.repo / "issues").mkdir()
+        self.tex("\\COMMENT{a note}\n", "issues/a.qmd")
+        self.write_config({"test_command": "true", "tracker": "github"})
+        self.assertEqual(self.notes()["found"], "\\COMMENT{")
+
+    def test_a_marker_already_in_the_file_stays_the_proposal_whatever_is_found(self):
+        self.tex("\\TODO{a note}\n", "a.qmd")
+        self.write_config({"test_command": "true", "notes_marker": "NOTE("})
+        proposal = self.detect()
+        self.assertEqual(proposal["notes_marker"], "NOTE(")
+        self.assertEqual(proposal["notes"]["found"], "\\TODO{")
+        self.assertEqual(proposal["detected"]["notes_marker"], "\\TODO{")
+
+    def test_notes_is_not_a_setting(self):
+        self.write_config(self.BASE)
+        before = self.file_text()
+        out = self.write(dict(self.BASE, notes={"found": None}), check=False)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("notes", out.stderr)
+        self.assertEqual(self.file_text(), before)
+        self.assertNotIn("notes", json.loads(self.pc("show").stdout))
+        self.assertNotEqual(self.pc("get", "notes", check=False).returncode, 0)
+
+    # --- write -----------------------------------------------------------
+
+    def test_write_creates_the_file_with_the_settings_that_are_always_there(self):
+        out = self.write(self.BASE)
+        data = json.loads(self.file_text())
+        self.assertEqual(data, {"base_branch": "main", "test_command": "make test",
+                                "model": "sonnet", "effort": "high",
+                                "tracker": "github", "landing": "pull_request"})
+        self.assertEqual(list(data), ["base_branch", "test_command", "model", "effort",
+                                      "tracker", "landing"])      # the order of DEFAULTS
+        self.assertIn('added model: "sonnet"', out.stdout)
+        self.assertEqual(self.pc("check").returncode, 0)
+
+    def test_write_formats_the_file_and_keeps_non_ascii(self):
+        self.write(dict(self.BASE, test_command="echo ñ"))
+        text = self.file_text()
+        self.assertTrue(text.endswith("}\n"))
+        self.assertIn('\n  "test_command": "echo ñ",\n', text)
+
+    def test_write_adds_issues_dir_with_a_local_tracker(self):
+        self.write(dict(self.BASE, tracker="local", landing="merge"))
+        self.assertEqual(json.loads(self.file_text())["issues_dir"], "issues")
+        self.write(dict(self.BASE, issues_dir="tickets"))
+        self.assertEqual(json.loads(self.file_text())["issues_dir"], "tickets")
+
+    def test_write_merges_and_keeps_what_it_was_not_given(self):
+        self.write_config({"test_command": "make test", "base_branch": "main",
+                           "notes_marker": "\\COMMENT{", "branch_prefix": "work",
+                           "watch": False, "max_attempts": 5, "pr_draft": True,
+                           "issue_labels": ["a", "b"]})
+        out = self.write({"test_command": "python3 -m unittest", "model": "opus"})
+        data = json.loads(self.file_text())
+        self.assertEqual(data["test_command"], "python3 -m unittest")
+        self.assertEqual(data["model"], "opus")
+        self.assertEqual(data["notes_marker"], "\\COMMENT{")
+        self.assertEqual(data["branch_prefix"], "work")
+        self.assertIs(data["watch"], False)
+        self.assertEqual((data["max_attempts"], data["pr_draft"], data["issue_labels"]),
+                         (5, True, ["a", "b"]))
+        self.assertIn('changed test_command: "make test" -> "python3 -m unittest"', out.stdout)
+        self.assertIn('added model: "opus"', out.stdout)
+        self.assertNotIn("notes_marker", out.stdout)
+        self.assertNotIn("watch", out.stdout)
+
+    def test_write_removes_a_key_given_as_null(self):
+        self.write_config(dict(self.BASE, notes_marker="\\COMMENT{"))
+        out = self.write({"notes_marker": None})
+        self.assertNotIn("notes_marker", json.loads(self.file_text()))
+        self.assertIn('removed notes_marker (was "\\\\COMMENT{")', out.stdout)
+
+    def test_write_says_unchanged_when_nothing_changes(self):
+        self.write(self.BASE)
+        before = self.file_text()
+        out = self.write({"model": "sonnet"})
+        self.assertEqual(out.stdout.strip(), "unchanged")
+        self.assertEqual(self.file_text(), before)
+
+    def test_write_refuses_an_invalid_result_and_leaves_the_file_as_it_was(self):
+        self.write_config(self.BASE)
+        before = self.file_text()
+        for values, needle in (({"tracker": "jira"}, "tracker"),
+                               ({"landing": "yolo"}, "landing"),
+                               ({"issues_dir": "../out"}, "issues_dir"),
+                               ({"notes_marker": ""}, "notes_marker"),
+                               ({"notes_marker": "a\nb"}, "notes_marker"),
+                               ({"test_command": None}, "test_command")):
+            with self.subTest(values=values):
+                out = self.write(values, check=False)
+                self.assertEqual(out.returncode, 2)
+                self.assertIn(needle, out.stderr)
+                self.assertEqual(self.file_text(), before)
+
+    def test_write_refuses_an_unknown_key_and_names_it(self):
+        self.write_config(self.BASE)
+        before = self.file_text()
+        out = self.write({"modle": "opus"}, check=False)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("modle", out.stderr)
+        self.assertEqual(self.file_text(), before)
+
+    def test_write_refuses_an_unknown_key_already_in_the_file(self):
+        self.write_config(dict(self.BASE, modle="opus"))
+        before = self.file_text()
+        out = self.write({"model": "opus"}, check=False)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("modle", out.stderr)
+        self.assertEqual(self.file_text(), before)
+
+    def test_write_refuses_a_broken_existing_file_without_touching_it(self):
+        (self.repo / ".issue-pilot.json").write_text("{not json")
+        out = self.write(self.BASE, check=False)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("not valid JSON", out.stderr)
+        self.assertEqual(self.file_text(), "{not json")
+
+    def test_write_refuses_a_values_file_that_is_not_an_object_or_not_json(self):
+        path = self.repo.parent / "values.json"
+        for body in ("[1]", "{nope", ""):
+            with self.subTest(body=body):
+                path.write_text(body)
+                out = self.pc("write", "--values-file", str(path), check=False)
+                self.assertEqual(out.returncode, 2)
+                self.assertFalse((self.repo / ".issue-pilot.json").exists())
+        out = self.pc("write", "--values-file", str(path) + ".missing", check=False)
+        self.assertEqual(out.returncode, 2)
+
+    def test_a_marker_with_backslashes_survives_the_round_trip(self):
+        self.write(dict(self.BASE, notes_marker="\\COMMENT{"))
+        self.assertEqual(self.pc("get", "notes_marker").stdout.strip(), "\\COMMENT{")
+        self.assertIn('"notes_marker": "\\\\COMMENT{"', self.file_text())
+
+    def test_write_leaves_no_temporary_file_behind(self):
+        self.write(self.BASE)
+        self.write({"model": "opus"})
+        self.assertEqual(sorted(p.name for p in self.repo.iterdir() if p.name.startswith(".issue-pilot")),
+                         [".issue-pilot.json"])
+
+    def test_a_second_write_keeps_the_file_mode(self):
+        self.write(self.BASE)
+        path = self.repo / ".issue-pilot.json"
+        path.chmod(0o640)
+        self.write({"model": "opus"})
+        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
 
 
 class Hosting(PilotTestCase):
