@@ -9,6 +9,9 @@ or a markdown file in the project), and
 then a Claude Code run implements it — reading the issue, writing the code and
 the tests, committing, commenting on the issue, and moving on to the next one.
 
+Website: https://ingeotec.github.io/issue-pilot/ — a shorter introduction, with
+use cases.
+
 ## Where it works
 
 issue-pilot needs a git repository and nothing else; which of the cases below

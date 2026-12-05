@@ -1970,13 +1970,14 @@ class IssuesGoThroughTheTracker(unittest.TestCase):
         example = json.loads((SCRIPTS.parent / ".issue-pilot.example.json").read_text())
         self.assertEqual(set(example), set(pilot_config.DEFAULTS))
 
-    def test_the_release_is_one_section_with_an_empty_unreleased_above_it(self):
+    def test_the_release_is_one_section_with_unreleased_above_it(self):
         changelog = (SCRIPTS.parent / "CHANGELOG.md").read_text()
         version = json.loads((SCRIPTS.parent / ".claude-plugin" / "plugin.json").read_text())["version"]
         self.assertEqual(version, "0.9.0")
         self.assertEqual(changelog.count("## [0.9.0] - "), 1)
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("## [0.9.0]", 1)[0]
-        self.assertEqual(unreleased.strip(), "")
+        # "[Unreleased]" sits above the release. It is not required to be empty:
+        # changes that do not warrant a release (the website) wait there.
+        self.assertLess(changelog.index("## [Unreleased]"), changelog.index("## [0.9.0] - "))
         self.assertNotRegex(changelog, r"\[0\.(8\.[1-9]|9\.[1-9])\]")
 
     def test_plan_commits_and_pushes_the_new_issue(self):

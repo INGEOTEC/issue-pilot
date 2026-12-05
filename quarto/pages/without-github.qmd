@@ -1,0 +1,133 @@
+---
+title: "Without GitHub"
+---
+
+issue-pilot needs a git repository and nothing else. Which of the cases below you
+are in decides where the issues live and how a finished run lands.
+
+| The project's git | Where issues live (`tracker`) | How a run lands (`landing`) | Needs `gh` |
+|---|---|---|---|
+| GitHub | `github` | `pull_request` | yes |
+| A server of your own (Gitea, GitLab, bare ssh) | `local` | `merge`, `push` or `branch` | no |
+| Overleaf's git (a single branch) | `local` | `merge` | no |
+| No remote at all | `local` | `merge` or `branch` | no |
+
+The two settings are independent, so mixed setups exist (GitHub issues with
+`landing: merge`, local issues with a GitHub pull request); `gh` is needed whenever
+either one is GitHub's. `/issue-pilot:init` looks at where `origin` points, offline,
+and when it is not GitHub it proposes `tracker: local` and `landing: merge` and asks
+the questions below.
+
+## tracker and landing
+
+**`tracker`** is where issues live: `github` (the default), or `local`, markdown
+files in `issues_dir` (default `issues`).
+
+**`landing`** is how a finished run reaches the base branch:
+
+| `landing` | What `/issue-pilot:pr` does |
+|---|---|
+| `pull_request` | Pushes the run branch and opens a GitHub pull request. The default. |
+| `merge` | Brings the base into the run branch if it moved, runs the tests, then makes the base equal to the run branch: pushed to `origin` *as* the base branch when there is a remote, a local fast-forward when there is none. The run branch itself is never pushed. This is the one for a single-branch remote such as Overleaf's. |
+| `push` | Runs the tests and pushes the run branch to `origin`; you merge it on your server. |
+| `branch` | Runs the tests and leaves the branch for you to merge by hand. |
+
+Nothing is rebased or force-pushed in any landing, so the remote's base only ever
+moves forward. Without GitHub, `base_branch` has to be set, because there is no
+default branch to ask for, and `gh` is not needed.
+
+## Local issues
+
+One file per issue, `issues/NNNN-<slug>.md`, the number zero-padded to four digits.
+The file is the issue's whole history, comments included:
+
+```markdown
+---
+number: 7
+title: Add a --format flag to the export command
+state: open
+created: 2026-11-25
+closed:
+labels: bug, export
+---
+
+The body, in markdown.
+
+<!-- issue-pilot:comment 2026-11-25T18:03:11Z -->
+
+The first comment.
+```
+
+The header is plain `key: value` lines, with no YAML, and the marker is an HTML
+comment so markdown renderers hide it. A file you write by hand, with no header at
+all, is accepted: its number is the leading digits of its name, its title the first
+`# ` heading, and it is open. `#N` mentions between issues decide which of them
+share a conversation exactly as on GitHub. Closed issues stay where they are with
+`state: closed`.
+
+## Versioned or ignored
+
+`/issue-pilot:init` asks, separately for `.issue-pilot.json` and for the issues
+directory, whether each is **versioned** in the project's git or **ignored**.
+Ignoring uses `.git/info/exclude`, the clone-local ignore file, so choosing it
+changes nothing in the repository.
+
+- **Versioned** is shared and travels with the repository, but it is a visible
+  commit on the base branch. In an Overleaf project every versioned file shows up
+  in everybody's file tree.
+- **Ignored** leaves no trace, but exists only in this clone and has to be
+  recreated in the next. Without GitHub this is the recommendation.
+
+## A walkthrough: an Overleaf project
+
+1. Clone the project from Overleaf (`git clone https://git.overleaf.com/<id>`).
+2. `/issue-pilot:init`: local issues, landing `merge`, and both the configuration
+   and the issues ignored. Nothing is committed.
+3. `/issue-pilot:plan make the introduction shorter` writes `issues/0001-...md`, in
+   this clone only.
+4. `/issue-pilot:run 1` implements it on a branch, unattended.
+5. `/issue-pilot:pr` merges the base into the branch if someone edited the document
+   meanwhile, runs the tests, pushes the branch as the base, and closes the issue.
+
+What arrives in Overleaf is the commits of the run on the document's history, and
+nothing else.
+
+## Notes in the files
+
+A request is often already written where it applies: while editing a document, on
+Overleaf say, the author leaves `\COMMENT{separate this paragraph in two}` next to
+the text, or a programmer leaves a note in a comment of the code. A project can tell
+issue-pilot what a note looks like:
+
+```json
+{ "notes_marker": "\\COMMENT{" }
+```
+
+The marker is a **literal string**, matched line by line in every tracked text file,
+with no knowledge of LaTeX or of any other syntax, so it works the same in a LaTeX
+document, a Quarto or Markdown one, or a program. Including the opening brace is
+what keeps a LaTeX definition line (`\newcommand{\COMMENT}[1]{...}`) from counting
+as a note.
+
+With the marker set, `/issue-pilot:fix` needs no text. The command syncs the base
+branch, so what was edited on Overleaf comes in, lists the notes, takes them as the
+request, attends each one and deletes the note's call. It stops there, saying so,
+when there is no note.
+
+That gives a shorter loop, with no issue at all:
+
+1. Set `notes_marker` in `.issue-pilot.json`.
+2. Leave notes in the document on Overleaf (`\COMMENT{...}`).
+3. Run `/issue-pilot:fix` with nothing after it.
+4. Review the branch, and run `/issue-pilot:pr`.
+
+Run `/issue-pilot:fix` again to attend more notes on the same branch before
+landing. When there is no open run, an empty `/issue-pilot:fix` starts a **standalone
+fix run**: a run with no issues, only fixes, on a branch of its own. The details
+are in the
+[README](https://github.com/INGEOTEC/issue-pilot#notes-in-the-files).
+
+## Not supported
+
+Merge requests on other forges (GitLab, Gitea), and a remote that is not named
+`origin`.

@@ -1,0 +1,52 @@
+name: Publish website
+
+# The Quarto site in quarto/ is built on every pull request that touches it and
+# deployed to GitHub Pages from main only. Pages itself is enabled once, by a
+# maintainer, with `gh api -X POST repos/INGEOTEC/issue-pilot/pages -f
+# build_type=workflow`; until then the deploy job fails and the build job still
+# passes. No page runs code, so the build needs nothing but Quarto.
+on:
+  pull_request:
+    paths:
+      - "quarto/**"
+      - ".github/workflows/website.yml"
+  push:
+    branches: [main]
+    paths:
+      - "quarto/**"
+      - ".github/workflows/website.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          # The version the render was verified with.
+          version: 1.9.38
+
+      - run: quarto render quarto
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: quarto/_site
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: website
+      cancel-in-progress: true
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

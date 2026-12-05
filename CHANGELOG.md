@@ -6,6 +6,15 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A website, built with Quarto from `quarto/` and published on GitHub Pages at
+  https://ingeotec.github.io/issue-pilot/ by the new `Publish website` workflow
+  (built on every pull request that touches it, deployed from `main`). Five
+  pages in English: Home, Install, Usage, Without GitHub and Use cases. The
+  README stays the complete reference. Enabling Pages is a one-time step for a
+  maintainer; see CONTRIBUTING.md.
+
 ## [0.9.0] - 2026-11-29
 
 ### Added

@@ -1,0 +1,195 @@
+---
+title: "Usage"
+---
+
+issue-pilot is a loop. Each step is a command; the first is done once per
+repository and the rest as often as there is work.
+
+```
+  /issue-pilot:init        ->  .issue-pilot.json, once per repository
+              |
+  /issue-pilot:plan        ->  a well-formed issue (on GitHub, or a file)
+              |
+  /issue-pilot:run <n>...
+              |
+      the asking: your session reads every issue and asks you everything it
+              needs, once, and writes the answers to disk. Then it starts the
+              run in the background and hands you back the prompt.
+              |
+      the doing: one issue at a time, unattended. Fresh conversation when the
+              plan says the issue is independent; resumed when it is not.
+              Implement -> test -> commit -> comment -> mark done.
+              |
+              |    `--->  /issue-pilot:status  ->  where the run is right now
+              |
+   the review: /issue-pilot:fix <what you found>  ->  correct it on the same
+              branch, as many times as review turns anything up
+              |
+     the close: /issue-pilot:pr  ->  one pull request
+              (or, without GitHub, the run lands the way `landing` says)
+              |
+  /issue-pilot:close       ->  the issues closed by hand, after the merge
+```
+
+## init
+
+```
+/issue-pilot:init
+```
+
+Say what this project's tests are. Nothing else runs without `.issue-pilot.json`,
+and that is deliberate: an unattended run has nobody to ask what "green" means.
+Init inspects the project, proposes a configuration and asks you to confirm it.
+On GitHub it opens a pull request against the base branch with the file and offers
+to merge it right away. In a project with a git of its own it asks the extra
+questions of [Without GitHub](without-github.qmd).
+
+A minimal `.issue-pilot.json`:
+
+```json
+{
+  "base_branch": "main",
+  "test_command": "python3 -m unittest discover -s tests -t tests",
+  "model": "sonnet",
+  "effort": "high"
+}
+```
+
+`test_command` is the one setting with no sensible fallback: it is the suite that
+has to be green before a commit. A project with no tests can set it to a command
+that exits 0. Every other setting has a default, listed in the
+[README](https://github.com/INGEOTEC/issue-pilot#configuration).
+
+## plan
+
+```
+/issue-pilot:plan add a --format flag to the export command
+```
+
+The request is not optional: with nothing after it the command is refused before
+it reaches the model. The session reads your code on the base branch, asks
+everything it cannot settle with a sensible default in one batch, and opens an
+issue with the sections the autonomous side knows how to read: context, scope
+(including what is *out* of scope), implementation plan, acceptance criteria,
+tests, the defaults it decided, and the commit the plan was read against. It
+prints the command to implement it.
+
+## run
+
+```
+/issue-pilot:run 165 166 170
+```
+
+There are two halves.
+
+**The asking.** The session reads every issue and the code, and asks you
+everything the run will need, in one batch. Everything after that has nobody to
+answer, so this is the only time you are asked. The answers go to a file and are
+handed to every autonomous session.
+
+**The doing.** The run starts in the background and gives you the prompt back. It
+works one issue at a time on one branch, cut from the base branch as it is on
+origin: implement, test, commit, comment on the issue, mark it done. It takes
+hours, and you are not meant to sit in front of it. The conversation is told when
+the run stops.
+
+How a run behaves (retries, blockers, resuming, logs) is in the
+[README](https://github.com/INGEOTEC/issue-pilot#how-the-run-behaves).
+
+## status
+
+```
+/issue-pilot:status
+```
+
+Where the run is right now, from any session, while it runs: is it moving, or
+paused or halted by the usage guard? Once it has stopped it gives the full report.
+
+```
+repository : /home/you/project
+branch     : issues-165-166-170 (off develop at 3c9d1e2f0)
+model      : sonnet, effort high
+
+ + #165    done     fresh=True  depends=-        attempts=1 commit=a1b2c3d4e
+     Extract the reader into its own module
+ + #166    done     fresh=False depends=#165     attempts=2 commit=9f8e7d6c5
+     Use the new reader in the CLI
+ . #170    pending  fresh=True  depends=-        attempts=0
+     Add a --format flag to the export command
+
+pending: #170
+```
+
+## usage
+
+```
+/issue-pilot:usage
+```
+
+A live reading of your usage windows and what the usage guard would do about it:
+per window, how much is used and when it resets. It is read-only. The guard itself
+is described in the
+[README](https://github.com/INGEOTEC/issue-pilot#the-usage-guard).
+
+## fix
+
+```
+/issue-pilot:fix <what you found>
+```
+
+Between a finished run and the pull request there is usually a review of the
+branch. A finding from it is recorded as a fix of its own, applied by the driver
+on the same branch, and it lands with the run. Run it as many times as review
+turns anything up. It is also accepted once the pull request is open, when its
+checks fail.
+
+With a `notes_marker` set, `/issue-pilot:fix` with no text attends the notes left
+in the files; see [Without GitHub](without-github.qmd#notes-in-the-files).
+
+## pr
+
+```
+/issue-pilot:pr
+```
+
+Opens the single pull request, if every issue is done, or lands the run the way
+`landing` says. A run is never one pull request per issue.
+
+## close
+
+```
+/issue-pilot:close
+```
+
+GitHub closes the issues of a pull request only when it merges into the
+repository's default branch. For a run whose base is another branch, status says
+so, and this command closes the issues by hand after the merge: it checks the pull
+request really is merged, comments on each issue and closes it.
+
+## The commands
+
+| Command | What it does |
+|---|---|
+| `/issue-pilot:init` | Configures issue-pilot for this repository. Run it once, before anything else. |
+| `/issue-pilot:plan <idea>` | Interviews you and opens a well-formed implementation issue. |
+| `/issue-pilot:run <n>...` | Asks you everything the run needs, then starts it in the background. |
+| `/issue-pilot:status` | Where the run is; the full report once it has stopped. |
+| `/issue-pilot:usage` | A live reading of the usage windows. Read-only. |
+| `/issue-pilot:fix <finding>` | Records a review finding and has the run correct it on the same branch. |
+| `/issue-pilot:pr` | Opens the single pull request, or lands the run as configured. |
+| `/issue-pilot:close` | Closes the issues by hand once the work is merged. |
+
+## Writing an issue it can implement
+
+The autonomous session has your issue and nothing else, so the difference between a
+run that works and one that stalls is almost always in the issue.
+`/issue-pilot:plan` exists to write them, but if you write your own:
+
+- Say what is **out** of scope. That is what stops an unattended session from
+  wandering into a refactor.
+- Give acceptance criteria that can be checked, and name the test command.
+- Say how long anything slow takes and how to tell it finished. A session that does
+  not know this is the most common way a run dies.
+- Mention a sibling issue with `#N` **only** when the work genuinely continues from
+  it: that mention is what makes them share a conversation. For background reading,
+  say so in words without the number.
