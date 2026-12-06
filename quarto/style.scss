@@ -77,6 +77,16 @@ h1.title {
   border-bottom: 1px solid #e2e5e8;
 }
 
+// The logo SVGs carry explicit width and height, and the navbar logo is sized
+// here rather than left to the file's intrinsic size: without this the image
+// collapses to zero height (review fix-1 of issue 51).
+.navbar-brand img,
+.navbar-logo {
+  height: 28px;
+  width: auto;
+  max-height: none;
+}
+
 .page-footer {
   font-size: 0.8rem;
   color: #898f94;

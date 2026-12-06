@@ -152,6 +152,23 @@ class LogoTests(unittest.TestCase):
                 with self.subTest(path=path):
                     self.assertTrue((ROOT / path).is_file())
 
+    def test_svgs_have_a_size_matching_their_viewbox(self):
+        # Without width and height an SVG has no intrinsic size and the navbar
+        # image collapses to zero height (review fix-1 of issue 51).
+        for name in LOGO_COLOURS:
+            with self.subTest(svg=name):
+                root = ET.fromstring(self.read(name))
+                _, _, vw, vh = (float(v) for v in root.get("viewBox").split())
+                width, height = float(root.get("width")), float(root.get("height"))
+                self.assertGreater(width, 0)
+                self.assertGreater(height, 0)
+                self.assertAlmostEqual(width / height, vw / vh, places=3)
+
+    def test_navbar_logo_has_an_explicit_height(self):
+        scss = (QUARTO / "style.scss").read_text()
+        rules = re.findall(r"([^{}]*\.navbar-(?:brand img|logo)[^{}]*)\{([^}]*)\}", scss)
+        self.assertTrue(any(re.search(r"(?<!-)height:\s*\d", body) for _, body in rules))
+
     def test_old_blue_accent_is_gone(self):
         self.assertNotIn("#1d4ed8", (QUARTO / "style.scss").read_text().lower())
 
