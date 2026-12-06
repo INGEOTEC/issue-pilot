@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="quarto/logo/issue-pilot-logo-negative.svg">
+    <img src="quarto/logo/issue-pilot-logo.svg" alt="issue-pilot" width="360">
+  </picture>
+</p>
+
 # issue-pilot
 
 Turn a list of issues into one reviewed branch, unattended — on GitHub (ending

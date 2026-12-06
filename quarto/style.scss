@@ -10,7 +10,7 @@ $font-family-monospace: "SFMono-Regular", Consolas, "Liberation Mono", Menlo,
 
 $body-bg: #ffffff;
 $body-color: #1c1f22;
-$link-color: #1d4ed8;
+$link-color: #6d28d9;
 $link-decoration: none;
 
 $grid-body-width: 820px;
@@ -42,8 +42,8 @@ h1.title {
 
   .pillar {
     border: 1px solid #e2e5e8;
-    border-top: 3px solid #1d4ed8;
-    background: #f6f8fd;
+    border-top: 3px solid #6d28d9;
+    background: #f7f5fd;
     border-radius: 4px;
     padding: 1rem 1.1rem 1.2rem;
 
@@ -51,7 +51,7 @@ h1.title {
       margin: 0 0 0.5rem;
       font-size: 0.95rem;
       font-weight: 700;
-      color: #1d4ed8;
+      color: #6d28d9;
     }
 
     p {

@@ -8,6 +8,10 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A logo, in `quarto/logo/` (full, negative, one-colour and symbol-only SVG,
+  with the name as outlines in Inter Bold). The website shows the symbol in the
+  navbar and as favicon and takes its accent colour from the logo's violet; the
+  README opens with the logo.
 - A website, built with Quarto from `quarto/` and published on GitHub Pages at
   https://ingeotec.github.io/issue-pilot/ by the new `Publish website` workflow
   (built on every pull request that touches it, deployed from `main`). Five
