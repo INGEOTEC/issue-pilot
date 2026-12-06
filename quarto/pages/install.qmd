@@ -1,0 +1,99 @@
+---
+title: "Install"
+---
+
+## Requirements
+
+- `git`.
+- `python3` 3.10 or newer; the standard library is all it uses.
+- `curl`.
+- The [GitHub CLI](https://cli.github.com), authenticated (`gh auth login`),
+  unless the project uses no GitHub at all (`tracker` `local` and a `landing`
+  other than `pull_request`; see [Without GitHub](without-github.qmd)).
+- A `claude` that can start subprocesses of its own: run `claude setup-token`
+  once, or export `CLAUDE_CODE_OAUTH_TOKEN`. Being logged in inside a session is
+  not enough, because that token is not passed to subprocesses, and the driver
+  launches one per issue.
+
+## As a plugin
+
+```
+/plugin marketplace add INGEOTEC/issue-pilot
+/plugin install issue-pilot@ingeotec
+```
+
+The repository is its own marketplace, named `ingeotec`; the part after the `@`
+is that marketplace, not the GitHub organisation, though here they happen to read
+the same. Plain `/plugin install issue-pilot` also works as long as no other
+marketplace you have added offers a plugin of that name.
+
+Restart Claude Code, then configure the repository you want to use it on:
+
+```
+/issue-pilot:init
+```
+
+That lands `.issue-pilot.json` on the repository's base branch through a pull
+request, and offers to merge it right away.
+
+## As plain files
+
+Prefer plain files under `~/.claude`, or on an older Claude Code without
+`/plugin`? Clone the repository and run the installer instead. It puts the
+commands in `~/.claude/commands/issue-pilot/`, so they are invoked by exactly the
+same names:
+
+```bash
+git clone https://github.com/INGEOTEC/issue-pilot
+cd issue-pilot
+./install.sh --hook      # --hook also registers the usage guard
+```
+
+## Update
+
+Plugin install: refresh the marketplace before updating, since `/plugin update`
+only acts when the version in `plugin.json` has changed.
+
+```
+/plugin marketplace update ingeotec
+/plugin update issue-pilot@ingeotec
+```
+
+Restart Claude Code afterwards: the commands and hooks are loaded at start-up.
+
+Plain-files install: pull the checkout and run the installer again, with
+`--hook` again if you registered the hooks the first time.
+
+```bash
+git pull
+./install.sh --hook
+```
+
+Neither path touches `.issue-pilot.json` in your repositories or the run state, so
+a run in progress survives an update of the tooling.
+
+## Uninstall
+
+Plugin install:
+
+```
+/plugin uninstall issue-pilot@ingeotec
+/plugin marketplace remove ingeotec   # only if you do not want the marketplace either
+```
+
+Plain-files install, from the checkout:
+
+```bash
+./install.sh --uninstall
+```
+
+Restart Claude Code afterwards. Uninstalling does not stop a run in progress, so
+finish or kill it first. Some things are deliberately left behind: the hook
+entries in `~/.claude/settings.json`, the run state and logs under
+`ISSUE_PILOT_HOME`, and `.issue-pilot.json` in each repository. The
+[README](https://github.com/INGEOTEC/issue-pilot#uninstall) says how to deal with
+each.
+
+## Next
+
+[Usage](usage.qmd) walks through the loop, starting with `/issue-pilot:init`.

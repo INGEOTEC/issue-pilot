@@ -36,6 +36,32 @@ Add a test for any change to:
 - configuration precedence (`tests/test_pilot_config.py`),
 - what the guard does with a reading (`tests/test_usage_guard.py`).
 
+## The website
+
+The site at https://ingeotec.github.io/issue-pilot/ lives in `quarto/` (pages in
+`quarto/index.qmd` and `quarto/pages/`, the navbar in `quarto/_quarto.yml`) and is
+published by `.github/workflows/website.yml`. To build or preview it locally you
+need [Quarto](https://quarto.org); nothing else, no page runs code:
+
+```bash
+quarto render quarto     # writes quarto/_site/, which is not tracked
+quarto preview quarto
+```
+
+A change to the install or command text of the README has to be mirrored in the
+site: `tests/test_website.py` checks the links, the install lines and that every
+command in `commands/` is on the Usage page, but not the wording.
+
+GitHub Pages is enabled once, by a maintainer:
+
+```bash
+gh api -X POST repos/INGEOTEC/issue-pilot/pages -f build_type=workflow
+gh repo edit INGEOTEC/issue-pilot --homepage https://ingeotec.github.io/issue-pilot/
+```
+
+Until then the workflow's `deploy` job fails on `main`; the `build` job still
+passes.
+
 ## Checking the plugin
 
 ```bash

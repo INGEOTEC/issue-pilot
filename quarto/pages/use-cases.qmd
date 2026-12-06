@@ -1,0 +1,163 @@
+---
+title: "Use cases"
+---
+
+issue-pilot is used in many repositories, and they are not all programs. What every
+one of them has is a command that says "this is still fine": that command is the
+`test_command` in `.issue-pilot.json`, and it is what lets a run go on unattended.
+This page groups real setups by kind of project. Where the project is public it is
+named and linked; the others are described by kind only.
+
+## Python packages on GitHub
+
+**[LegalIA](https://github.com/INGEOTEC/LegalIA)** is a monorepo of Python packages
+for the analysis of legal texts in the Mexican context. It uses GitHub issues and
+pull requests, with `master` as the base branch. The test command chains `pytest`
+over five packages, ignoring the tests that need the network. It is the heaviest
+user of issue-pilot.
+
+In outline (`<pkg>` stands for each of the five packages in turn):
+
+```json
+{
+  "base_branch": "master",
+  "test_command": "uv run pytest packages/<pkg> -q && ...",
+  "issue_labels": ["enhancement"],
+  "max_attempts": 3,
+  "pr_draft": false,
+  "model": "sonnet",
+  "effort": "high"
+}
+```
+
+**[EvoDAG](https://github.com/mgraffg/EvoDAG)** is a genetic-programming library with
+Cython extensions. Its test command first builds the extensions and then runs the
+tests:
+
+```json
+{
+  "base_branch": "master",
+  "test_command": ".venv/bin/python setup.py build_ext --inplace && .venv/bin/python -m pytest -q tests"
+}
+```
+
+**[document2md](https://github.com/legistlan/document2md)**, which converts PDFs or
+scanned pages to Markdown, uses GitHub issues and pull requests.
+
+Some private Python packages use a stricter command, lint, then format check, then
+the tests that do not need the network, on a `develop` base branch:
+
+```json
+{
+  "base_branch": "develop",
+  "test_command": "uv run ruff check . && uv run ruff format --check . && uv run pytest -m \"not network\""
+}
+```
+
+**issue-pilot itself** is developed with issue-pilot. Every release since 0.1.0 was
+implemented with it, and its test command is the standard-library test suite:
+
+```json
+{
+  "base_branch": "main",
+  "test_command": "python3 -m unittest discover -s tests -t tests"
+}
+```
+
+## Documents that are not programs
+
+When the project is a book, slides or a site, the "tests" are that it still builds.
+
+**[AprendizajeComputacional](https://github.com/INGEOTEC/AprendizajeComputacional)**
+is a machine-learning course written in Quarto. It is not a program, so the check is
+that the book renders:
+
+```json
+{
+  "base_branch": "develop",
+  "test_command": "python3 scripts/render.py",
+  "model": "opus",
+  "effort": "medium"
+}
+```
+
+**[talks](https://github.com/INGEOTEC/talks)** holds research talks as Quarto slides.
+Its check renders them and then verifies the result:
+
+```json
+{
+  "test_command": "quarto render . && python3 scripts/render.py --verify-only"
+}
+```
+
+**[mgraffg.github.io](https://github.com/mgraffg/mgraffg.github.io)** is a personal
+site in Jekyll. The check is that it builds:
+
+```json
+{
+  "test_command": "bundle exec jekyll build"
+}
+```
+
+## Papers and letters on Overleaf, without GitHub
+
+Several papers, a report, a conference abstract and a folder of letters, all in
+LaTeX, have an Overleaf git as their only remote: a single branch, no pull requests,
+no GitHub. They are configured with local issues and a landing by merge:
+
+```json
+{
+  "tracker": "local",
+  "issues_dir": "issues",
+  "landing": "merge",
+  "model": "opus",
+  "effort": "medium"
+}
+```
+
+The "test" is that the document compiles. It compiles in a temporary directory, so no
+build product reaches Overleaf, for example:
+
+```bash
+d="$(mktemp -d)" && latexmk -pdf -interaction=nonstopmode -halt-on-error -outdir="$d" main.tex
+```
+
+For a paper, the check can also verify that every link in the bibliography resolves,
+and fail when the log has undefined references or "Rerun to get". For the folder of
+letters, every `*.tex` is compiled with `pdflatex -halt-on-error` and the run fails
+if any of them does not build.
+
+Co-authors keep editing on Overleaf and see only ordinary commits in the document's
+history. The walkthrough is on [Without GitHub](without-github.qmd).
+
+## A paper on Overleaf with GitHub and in-file notes
+
+One paper is on Overleaf and synchronised with a private GitHub repository. It uses
+GitHub issues and pull requests, plus a `notes_marker`:
+
+```json
+{
+  "tracker": "github",
+  "landing": "pull_request",
+  "notes_marker": "\\COMMENT{"
+}
+```
+
+The author writes `\COMMENT{...}` next to the text while reading on Overleaf, and an
+empty `/issue-pilot:fix` attends every note and deletes it. The test command compiles
+the LaTeX and checks that citations appear in order. See
+[Notes in the files](without-github.qmd#notes-in-the-files).
+
+## Repositories with no tests
+
+A datasets repository has nothing to run. Its configuration says so, with a command
+that always succeeds, because `test_command` is the one setting that has to be there:
+
+```json
+{
+  "test_command": "true"
+}
+```
+
+See [Writing an issue it can implement](usage.qmd#writing-an-issue-it-can-implement)
+for what an issue should say about what done looks like.
