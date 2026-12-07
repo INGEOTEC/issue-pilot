@@ -6,8 +6,31 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The home page's section "Why work this way" is retitled "Design principles",
+  and its eight block headings are reworded in a more academic register (for
+  example "Say it once" becomes "Upfront requirement elicitation"); the text of
+  the blocks is unchanged.
+- The authentication requirement in the README and on the install page is
+  corrected: a terminal login with `claude` (`claude login`) is enough, since the
+  driver reads it from the Keychain or `~/.claude/.credentials.json`;
+  `claude setup-token` / `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`) is the
+  alternative for machines where an interactive login is not practical. Also
+  fixes a doubled "the" in the README's requirements.
+- The tagline is reworded: "Implements your issues one by one, unattended, on a
+  single branch ready for review" replaces "Turn a list of issues into one
+  reviewed branch, unattended" (the branch is left for you to review; nothing
+  has reviewed it). Changed in the website's subtitle and opening paragraph, the
+  README, and the descriptions in `.claude-plugin/plugin.json` and
+  `marketplace.json`.
+
 ### Added
 
+- A logo, in `quarto/logo/` (full, negative, one-colour and symbol-only SVG,
+  with the name as outlines in Inter Bold). The website shows the symbol in the
+  navbar and as favicon and takes its accent colour from the logo's violet; the
+  README opens with the logo.
 - A website, built with Quarto from `quarto/` and published on GitHub Pages at
   https://ingeotec.github.io/issue-pilot/ by the new `Publish website` workflow
   (built on every pull request that touches it, deployed from `main`). Five

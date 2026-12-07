@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100" role="img" aria-label="issue-pilot">
+  <g fill="none" stroke="#6d28d9" stroke-width="9" stroke-linecap="round">
+    <path d="M20 22 H38 C58 22 54 50 74 50"/>
+    <path d="M20 50 H74"/>
+    <path d="M20 78 H38 C58 78 54 50 74 50"/>
+  </g>
+  <circle cx="18" cy="22" r="8" fill="#6d28d9"/>
+  <circle cx="18" cy="50" r="8" fill="#6d28d9"/>
+  <circle cx="18" cy="78" r="8" fill="#6d28d9"/>
+  <circle cx="80" cy="50" r="13" fill="#14b8a6"/>
+</svg>

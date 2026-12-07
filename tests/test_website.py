@@ -6,6 +6,7 @@ changed install line), not prose.
 """
 import re
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -91,6 +92,85 @@ class QuartoContentTests(unittest.TestCase):
         for command in commands:
             with self.subTest(command=command.stem):
                 self.assertIn("/issue-pilot:" + command.stem, text)
+
+
+LOGO = QUARTO / "logo"
+LOGO_COLOURS = {
+    "issue-pilot-logo.svg": {"#6d28d9", "#14b8a6", "#1e1b4b"},
+    "issue-pilot-symbol.svg": {"#6d28d9", "#14b8a6"},
+    "issue-pilot-logo-negative.svg": {"#c4b5fd", "#2dd4bf", "#ffffff"},
+    "issue-pilot-logo-mono.svg": {"#1e1b4b"},
+}
+
+
+class LogoTests(unittest.TestCase):
+    def read(self, name):
+        return (LOGO / name).read_text()
+
+    def test_svgs_exist_parse_and_have_a_viewbox(self):
+        for name in LOGO_COLOURS:
+            with self.subTest(svg=name):
+                self.assertTrue((LOGO / name).is_file())
+                root = ET.fromstring(self.read(name))
+                self.assertTrue(root.tag.endswith("svg"))
+                self.assertTrue(root.get("viewBox"))
+
+    def test_svgs_are_self_contained_and_have_no_text(self):
+        for name in LOGO_COLOURS:
+            with self.subTest(svg=name):
+                root = ET.fromstring(self.read(name))
+                tags = {el.tag.rsplit("}", 1)[-1] for el in root.iter()}
+                self.assertFalse(tags & {"text", "image"})
+                self.assertNotIn("font-family", self.read(name))
+                for el in root.iter():
+                    for attr in el.attrib:
+                        self.assertFalse(attr.rsplit("}", 1)[-1] == "href", attr)
+
+    def test_colours_are_the_palette_of_each_variant(self):
+        for name, allowed in LOGO_COLOURS.items():
+            with self.subTest(svg=name):
+                used = set(re.findall(r"#[0-9a-fA-F]{6}\b", self.read(name)))
+                self.assertLessEqual({c.lower() for c in used}, allowed)
+        used = set(re.findall(r"#[0-9a-fA-F]{6}\b", self.read("issue-pilot-logo.svg")))
+        self.assertEqual(used, LOGO_COLOURS["issue-pilot-logo.svg"])
+
+    def test_quarto_config_points_at_existing_logo_files(self):
+        config = (QUARTO / "_quarto.yml").read_text()
+        for key in ("favicon", "logo"):
+            with self.subTest(key=key):
+                values = re.findall(r"(?m)^\s*%s:\s*(\S+)\s*$" % key, config)
+                self.assertTrue(values, key)
+                for value in values:
+                    self.assertTrue((QUARTO / value).is_file(), value)
+
+    def test_readme_images_exist(self):
+        readme = (ROOT / "README.md").read_text()
+        paths = re.findall(r'(?:src|srcset)="([^"]+)"', readme)
+        self.assertTrue(paths)
+        for path in paths:
+            if not is_external(path):
+                with self.subTest(path=path):
+                    self.assertTrue((ROOT / path).is_file())
+
+    def test_svgs_have_a_size_matching_their_viewbox(self):
+        # Without width and height an SVG has no intrinsic size and the navbar
+        # image collapses to zero height (review fix-1 of issue 51).
+        for name in LOGO_COLOURS:
+            with self.subTest(svg=name):
+                root = ET.fromstring(self.read(name))
+                _, _, vw, vh = (float(v) for v in root.get("viewBox").split())
+                width, height = float(root.get("width")), float(root.get("height"))
+                self.assertGreater(width, 0)
+                self.assertGreater(height, 0)
+                self.assertAlmostEqual(width / height, vw / vh, places=3)
+
+    def test_navbar_logo_has_an_explicit_height(self):
+        scss = (QUARTO / "style.scss").read_text()
+        rules = re.findall(r"([^{}]*\.navbar-(?:brand img|logo)[^{}]*)\{([^}]*)\}", scss)
+        self.assertTrue(any(re.search(r"(?<!-)height:\s*\d", body) for _, body in rules))
+
+    def test_old_blue_accent_is_gone(self):
+        self.assertNotIn("#1d4ed8", (QUARTO / "style.scss").read_text().lower())
 
 
 class WorkflowTests(unittest.TestCase):

@@ -1,14 +1,15 @@
 ---
 title: "issue-pilot"
-subtitle: "Turn a list of issues into one reviewed branch, unattended"
+subtitle: "Implements your issues one by one, unattended, on a single branch ready for review"
 toc: false
 ---
 
 ::: {.home-lead}
 **issue-pilot** is a [Claude Code](https://claude.com/claude-code) plugin that
-turns a list of issues into one reviewed branch, unattended. You write down what
-you want as an issue, on GitHub or as a markdown file in the project; a Claude
-Code run then reads it, writes the code and the tests, commits, comments on the
+implements a list of issues for you, one after another and with nobody watching,
+and leaves all the work on a single branch, ready for you to review. You write
+down what you want as an issue, on GitHub or as a markdown file in the project;
+a Claude Code run then reads it, writes the code and the tests, commits, comments on the
 issue and moves on to the next one.
 :::
 
@@ -16,58 +17,58 @@ issue and moves on to the next one.
 server of your own, or no remote at all works too. See
 [Without GitHub](pages/without-github.qmd).
 
-## Why work this way
+## Design principles
 
 ::: {.pillars}
 ::: {.pillar}
-### Say it once
+### Upfront requirement elicitation
 
 You write *what* you want, and are asked everything the run will need up front,
 in one batch. After that the run needs nobody.
 :::
 ::: {.pillar}
-### A long run forgets on purpose
+### Deterministic context management
 
 Which issues share a conversation is decided deterministically from the `#N`
 mentions between them, before the run starts, not by the model in the middle of
 it. You can read the decision off the plan.
 :::
 ::: {.pillar}
-### It survives its sessions dying
+### Fault tolerance through persistent state
 
 The plan, the answers, the status of each issue and the commits live in a state
 file on disk. A session that died mid-task is retried by *continuing* it, and
 only a declared blocker stops the run.
 :::
 ::: {.pillar}
-### It fits your usage window
+### Usage-aware scheduling
 
 A bundled guard measures your 5-hour and weekly windows. Over the 5-hour
 threshold it pauses until the window resets; over the weekly one it halts the run
 cleanly and tells you when to come back.
 :::
 ::: {.pillar}
-### One branch to review
+### A single unit of review
 
 A run makes one branch and one pull request (or one landing), never one per
 issue. What review turns up goes back in with `/issue-pilot:fix`, on the same
 branch.
 :::
 ::: {.pillar}
-### No GitHub needed
+### Independence from GitHub
 
 Issues can be markdown files in the project, and a finished run can land by
 merge or push. See [Without GitHub](pages/without-github.qmd).
 :::
 ::: {.pillar}
-### Not only for code
+### Applicability beyond source code
 
 Anything with a command that says "this is still fine" works: a LaTeX document
 that compiles, a Quarto book that renders, a Jekyll site that builds. See
 [Use cases](pages/use-cases.qmd).
 :::
 ::: {.pillar}
-### Nothing to install but the plugin
+### Minimal dependencies
 
 `git`, `python3` and `curl`, with the standard library only, and `gh` only when
 GitHub is used.

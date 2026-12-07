@@ -8,7 +8,10 @@ website:
   title: "issue-pilot"
   site-url: https://ingeotec.github.io/issue-pilot/
   repo-url: https://github.com/INGEOTEC/issue-pilot
+  favicon: logo/issue-pilot-symbol.svg
   navbar:
+    logo: logo/issue-pilot-symbol.svg
+    logo-alt: "issue-pilot"
     left:
       - href: index.qmd
         text: Home
