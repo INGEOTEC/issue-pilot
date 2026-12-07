@@ -6,6 +6,15 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The tagline is reworded: "Implements your issues one by one, unattended, on a
+  single branch ready for review" replaces "Turn a list of issues into one
+  reviewed branch, unattended" (the branch is left for you to review; nothing
+  has reviewed it). Changed in the website's subtitle and opening paragraph, the
+  README, and the descriptions in `.claude-plugin/plugin.json` and
+  `marketplace.json`.
+
 ### Added
 
 - A logo, in `quarto/logo/` (full, negative, one-colour and symbol-only SVG,

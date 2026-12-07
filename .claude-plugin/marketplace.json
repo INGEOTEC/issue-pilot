@@ -11,7 +11,7 @@
       "name": "issue-pilot",
       "source": "./",
       "category": "workflow",
-      "description": "Turn a list of issues into one reviewed branch, unattended — on GitHub (issues and a pull request) or without it (markdown issues in the repository, merged or pushed your way): a deterministic plan decides when the conversation is cleared, on-disk state survives it, and a usage guard keeps the run inside your 5-hour and weekly windows.",
+      "description": "Implements your issues one by one, unattended, on a single branch ready for review — on GitHub (issues and a pull request) or without it (markdown issues in the repository, merged or pushed your way): a deterministic plan decides when the conversation is cleared, on-disk state survives it, and a usage guard keeps the run inside your 5-hour and weekly windows.",
       "author": {
         "name": "INGEOTEC",
         "url": "https://github.com/INGEOTEC"

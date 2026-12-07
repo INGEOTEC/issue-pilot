@@ -7,8 +7,8 @@
 
 # issue-pilot
 
-Turn a list of issues into one reviewed branch, unattended — on GitHub (ending
-in a pull request), or without it (see [Without GitHub](#without-github)).
+Implements your issues one by one, unattended, on a single branch ready for
+review — on GitHub (ending in a pull request), or without it (see [Without GitHub](#without-github)).
 
 `issue-pilot` is a [Claude Code](https://claude.com/claude-code) plugin for a
 specific way of working: you write down what you want as an issue (on GitHub,

@@ -1,14 +1,15 @@
 ---
 title: "issue-pilot"
-subtitle: "Turn a list of issues into one reviewed branch, unattended"
+subtitle: "Implements your issues one by one, unattended, on a single branch ready for review"
 toc: false
 ---
 
 ::: {.home-lead}
 **issue-pilot** is a [Claude Code](https://claude.com/claude-code) plugin that
-turns a list of issues into one reviewed branch, unattended. You write down what
-you want as an issue, on GitHub or as a markdown file in the project; a Claude
-Code run then reads it, writes the code and the tests, commits, comments on the
+implements a list of issues for you, one after another and with nobody watching,
+and leaves all the work on a single branch, ready for you to review. You write
+down what you want as an issue, on GitHub or as a markdown file in the project;
+a Claude Code run then reads it, writes the code and the tests, commits, comments on the
 issue and moves on to the next one.
 :::
 
