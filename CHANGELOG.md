@@ -8,6 +8,10 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The home page's section "Why work this way" is retitled "Design principles",
+  and its eight block headings are reworded in a more academic register (for
+  example "Say it once" becomes "Upfront requirement elicitation"); the text of
+  the blocks is unchanged.
 - The authentication requirement in the README and on the install page is
   corrected: a terminal login with `claude` (`claude login`) is enough, since the
   driver reads it from the Keychain or `~/.claude/.credentials.json`;
