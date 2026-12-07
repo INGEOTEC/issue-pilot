@@ -96,14 +96,19 @@ cd issue-pilot
 ./install.sh --hook      # --hook also registers the usage guard
 ```
 
-**Requirements:** `git`, `python3` (3.10+, standard library only), the
-the [GitHub CLI](https://cli.github.com) authenticated (`gh auth login`) unless
+**Requirements:** `git`, `python3` (3.10+, standard library only), `curl`, the
+[GitHub CLI](https://cli.github.com) authenticated (`gh auth login`) unless
 the project uses no GitHub at all (`tracker` `local` and a `landing` other than
-`pull_request`), `curl`,
-and a `claude` that can start subprocesses of its own — run `claude setup-token`
-once, or export `CLAUDE_CODE_OAUTH_TOKEN`. Being logged in inside a session is
-not enough: that token is not passed to subprocesses, and the driver launches
-one per issue.
+`pull_request`), and credentials that a `claude` started by the driver can find
+by itself, because the driver launches one per issue. The ordinary way is to
+have logged in with `claude` in a terminal on that machine (`claude login`),
+which stores the login in the macOS Keychain, or in `~/.claude/.credentials.json`
+elsewhere. On a machine where an interactive login is not practical (a remote,
+ssh-only one), run `claude setup-token` once and export
+`CLAUDE_CODE_OAUTH_TOKEN` (or set `ANTHROPIC_API_KEY`). A login that exists only
+inside a running session is not enough, since the driver does not inherit that
+session's token. The driver checks this before starting and stops with a message
+naming these options if it finds none.
 
 ## Update
 

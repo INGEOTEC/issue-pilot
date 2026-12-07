@@ -8,6 +8,12 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The authentication requirement in the README and on the install page is
+  corrected: a terminal login with `claude` (`claude login`) is enough, since the
+  driver reads it from the Keychain or `~/.claude/.credentials.json`;
+  `claude setup-token` / `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`) is the
+  alternative for machines where an interactive login is not practical. Also
+  fixes a doubled "the" in the README's requirements.
 - The tagline is reworded: "Implements your issues one by one, unattended, on a
   single branch ready for review" replaces "Turn a list of issues into one
   reviewed branch, unattended" (the branch is left for you to review; nothing
