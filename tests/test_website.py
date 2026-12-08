@@ -93,6 +93,32 @@ class QuartoContentTests(unittest.TestCase):
             with self.subTest(command=command.stem):
                 self.assertIn("/issue-pilot:" + command.stem, text)
 
+    # The home page's comparison with Claude Code's plan mode (issue 53). These
+    # pin that the content exists, not its wording.
+    def plan_mode_section(self):
+        text = (QUARTO / "index.qmd").read_text()
+        match = re.search(r"^##\s+[^\n]*plan mode[^\n]*\n(.*?)(?=^## |\Z)",
+                          text, re.M | re.S | re.I)
+        self.assertIsNotNone(match, "no section heading mentions plan mode")
+        return match.group(1)
+
+    def test_home_page_has_a_plan_mode_comparison_table(self):
+        section = self.plan_mode_section()
+        lines = section.splitlines()
+        tables = [i for i, line in enumerate(lines[:-1])
+                  if line.startswith("|")
+                  and re.fullmatch(r"\|[ |:-]+\|", lines[i + 1])]
+        self.assertTrue(tables, "no markdown table in the plan mode section")
+
+    def test_plan_mode_section_names_the_two_models(self):
+        section = self.plan_mode_section()
+        self.assertIn(".issue-pilot.json", section)
+        self.assertIn("model", section)
+
+    def test_the_unclear_block_heading_is_gone(self):
+        text = (QUARTO / "index.qmd").read_text()
+        self.assertNotIn("Applicability beyond", text)
+
 
 LOGO = QUARTO / "logo"
 LOGO_COLOURS = {

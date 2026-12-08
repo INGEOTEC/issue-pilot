@@ -10,14 +10,41 @@
 Implements your issues one by one, unattended, on a single branch ready for
 review — on GitHub (ending in a pull request), or without it (see [Without GitHub](#without-github)).
 
-`issue-pilot` is a [Claude Code](https://claude.com/claude-code) plugin for a
-specific way of working: you write down what you want as an issue (on GitHub,
-or a markdown file in the project), and
-then a Claude Code run implements it — reading the issue, writing the code and
-the tests, committing, commenting on the issue, and moving on to the next one.
+`issue-pilot` is a [Claude Code](https://claude.com/claude-code) plugin that
+turns a list of issues into working, tested code without you sitting in front of
+it. You describe each change as an issue (on GitHub, or as a markdown file in the
+project) and answer the questions it has once, at the start. A Claude Code run
+then implements the issues one after another — reading each one, writing the code
+and the tests, committing, commenting on the issue, and moving on to the next —
+and leaves everything on a single branch, ready for you to review. Your time goes
+into deciding what should be built and into reviewing the result, not into
+supervising the work in between.
 
 Website: https://ingeotec.github.io/issue-pilot/ — a shorter introduction, with
-use cases.
+use cases and a table comparing the plugin with Claude Code's plan mode.
+
+**Plan with one model, implement with another.** You write the plan with
+`/issue-pilot:plan`, in your ordinary Claude Code conversation, so it uses the
+model you have selected there — typically the most capable one, since planning is
+where the decisions are made and it is short. The implementation, started with
+`/issue-pilot:run`, does not use that model: every autonomous session always uses
+the `model` and `effort` named in `.issue-pilot.json` (`sonnet` and `high` by
+default). The most capable model is spent on the plan, and a more economical one
+on the long, unattended part.
+
+**How this differs from Claude Code's plan mode.** Claude Code already separates
+planning from doing, and a plan made in it can be carried out on a different
+model. issue-pilot extends that to work that is long, spans several issues and
+runs with nobody present: the plan is an issue that can be read, edited and
+reviewed by others and implemented days later, every question is asked before the
+run starts, each session's state is kept on disk, and what is left at the end is a
+commit per issue on one branch. For a small change that you want to watch being
+made, plan mode is the better tool. The website has the
+[comparison in a table](https://ingeotec.github.io/issue-pilot/#plan-mode).
+
+**It works for documents as well as code.** The only condition is a command that
+checks the work, the `test_command` in `.issue-pilot.json`: a LaTeX article that
+compiles, a Quarto book that renders, a site that builds.
 
 ## Where it works
 
