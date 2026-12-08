@@ -25,11 +25,13 @@ server of your own, or no remote at all works too. See
 ::: {.pillar}
 ### Plan with one model, implement with another
 
-The plan is written interactively, on the model you choose for that conversation.
-The run uses the `model` and `effort` set in `.issue-pilot.json`, whatever the
-interactive session is using. The most capable model can therefore be reserved for
-the short part where the decisions are made, and a more economical one does the
-long, unattended part. See [how this differs from Claude Code's plan
+You write the plan with `/issue-pilot:plan`, in an ordinary Claude Code
+conversation, so it uses the model you have selected there. The implementation,
+started with `/issue-pilot:run`, does not use that model: it always uses the one
+named in `.issue-pilot.json` (`model`, together with `effort`). You can therefore
+plan with the most capable model, in the short part where the decisions are made,
+and leave the long, unattended part to a more economical one. See [how this
+differs from Claude Code's plan
 mode](#plan-mode).
 :::
 ::: {.pillar}

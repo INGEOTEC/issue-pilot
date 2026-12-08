@@ -23,13 +23,14 @@ supervising the work in between.
 Website: https://ingeotec.github.io/issue-pilot/ — a shorter introduction, with
 use cases and a table comparing the plugin with Claude Code's plan mode.
 
-**Plan with one model, implement with another.** `/issue-pilot:plan` runs in your
-interactive session, on whichever model you chose for it — typically the most
-capable one, since planning is where the decisions are made and it is short. Every
-autonomous session of `/issue-pilot:run` runs on the `model` and `effort` set in
-`.issue-pilot.json` (`sonnet` and `high` by default), never on whatever the session
-that started the run happens to be using. The most capable model is spent on the
-plan, and a more economical one on the long, unattended part.
+**Plan with one model, implement with another.** You write the plan with
+`/issue-pilot:plan`, in your ordinary Claude Code conversation, so it uses the
+model you have selected there — typically the most capable one, since planning is
+where the decisions are made and it is short. The implementation, started with
+`/issue-pilot:run`, does not use that model: every autonomous session always uses
+the `model` and `effort` named in `.issue-pilot.json` (`sonnet` and `high` by
+default). The most capable model is spent on the plan, and a more economical one
+on the long, unattended part.
 
 **How this differs from Claude Code's plan mode.** Claude Code already separates
 planning from doing, and a plan made in it can be carried out on a different
