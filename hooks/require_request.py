@@ -44,6 +44,15 @@ with no run waiting for one (no run, or one that landed with merge, push or
 branch).  Anything else, including a payload it cannot parse and any doubt about
 the repository or its state for a fix with text, exits 0: this hook must never
 get in the way of any other prompt.
+
+Under GitHub Copilot CLI (recognised by `pilot_host.hook_host()`, that is by
+COPILOT_HOOK_DEPTH, and only then) exit 2 does not block a prompt and the commands'
+`${CLAUDE_PLUGIN_ROOT}` is not expanded, so `copilot_response` answers instead
+with JSON on stdout, `{"additionalContext": ...}`, and exit 0: the plugin root
+for an issue-pilot command, or -- where this hook would exit 2 -- an instruction
+to refuse with the very same message.  That is one early branch of `main`; the
+flow above it is the one that has always run, and it is what runs under Claude
+Code and on any doubt about the host.
 """
 import json
 import os
@@ -175,12 +184,73 @@ def verdict(prompt, cwd=None):
     return 2, PLAN_MESSAGE
 
 
+def is_copilot_hook():
+    """Whether Copilot CLI launched this hook; False on any doubt."""
+    try:
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            import pilot_host
+            return pilot_host.hook_host() == "copilot"
+        finally:
+            sys.path.remove(str(SCRIPTS))
+    except Exception:
+        return False
+
+
+ISSUE_PILOT_COMMAND = re.compile(r"^/issue-pilot:")
+
+COPILOT_ROOT_CONTEXT = """\
+The issue-pilot command files write ${CLAUDE_PLUGIN_ROOT} for the directory of
+the issue-pilot plugin. Here that directory is {root} . Wherever the
+instructions of this command contain ${CLAUDE_PLUGIN_ROOT}, read it as that
+path (for example python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" is
+python3 "{root}/scripts/pilot_config.py"); the variable is not set in your
+shell, so write the path out in full when you run a command.
+"""
+
+COPILOT_REFUSAL_CONTEXT = """\
+STOP. This issue-pilot request is refused and must not be carried out. Do not
+run the command, do not read or explore the repository, do not run any tool and
+do not ask questions. Reply with the message between the lines below, exactly as
+written, and then stop.
+
+-----
+{message}
+-----
+"""
+
+
+def copilot_response(prompt, cwd):
+    """The JSON to print under Copilot CLI, or None to print nothing.
+
+    Reuses `verdict` for which prompts are refused and with what text: exit 2 is
+    not honoured there, so the refusal travels as an instruction instead.
+    """
+    if not ISSUE_PILOT_COMMAND.match((prompt or "").strip()):
+        return None
+    code, message = verdict(prompt, cwd)
+    if code == 2 and message:
+        text = COPILOT_REFUSAL_CONTEXT.format(message=message.rstrip("\n"))
+    else:
+        root = os.environ.get("CLAUDE_PLUGIN_ROOT") or str(SCRIPTS.parent)
+        text = COPILOT_ROOT_CONTEXT.replace("{root}", root)
+    return json.dumps({"additionalContext": text})
+
+
 def main():
     try:
         payload = json.load(sys.stdin)
         prompt, cwd = payload.get("prompt"), payload.get("cwd")
     except Exception:
         return 0
+    if is_copilot_hook():
+        try:
+            answer = copilot_response(prompt, cwd)
+        except Exception:
+            answer = None
+        if answer:
+            sys.stdout.write(answer + "\n")
+            return 0
     code, message = verdict(prompt, cwd)
     if message:
         sys.stderr.write(message)

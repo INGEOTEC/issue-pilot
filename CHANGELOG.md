@@ -8,6 +8,17 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- GitHub Copilot CLI can load the plugin and run its interactive commands
+  (`copilot --plugin-dir <clone>`, or `copilot plugin marketplace add
+  INGEOTEC/issue-pilot` and `copilot plugin install issue-pilot@ingeotec`).
+  `hooks/require_request.py` recognises Copilot by `COPILOT_HOOK_DEPTH` (through
+  `scripts/pilot_host.py`) and there prints `{"additionalContext": ...}` and
+  exits 0: the plugin root, which Copilot does not expand in the commands, for
+  an issue-pilot command, or, where the hook exits 2 under Claude Code, an
+  instruction to refuse with the same message (Copilot ignores exit 2). The
+  Claude Code path is unchanged. The commands name Copilot's `ask_user` beside
+  `AskUserQuestion`, and the install instructions have a Copilot section. The
+  autonomous run and the usage guard remain Claude-only.
 - `scripts/pilot_host.py`, the single place that decides which host code is
   running under (Claude Code or GitHub Copilot CLI), with Claude as the default
   for any doubt, and `tests/test_claude_contract.py`, which pins what Claude Code

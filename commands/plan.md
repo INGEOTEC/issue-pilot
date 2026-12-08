@@ -73,7 +73,7 @@ could have looked up:
 
 ## 3. Ask everything, once
 
-Put **all** your open questions into a single `AskUserQuestion` batch. What
+Put **all** your open questions into a single `AskUserQuestion` batch (or your host's question tool, `ask_user` in Copilot CLI). What
 counts as a question: where two readings lead to materially different work, a
 design decision the request does not settle, a trade-off with no obvious default,
 or scope that could reasonably be cut. What does not: anything a sensible default

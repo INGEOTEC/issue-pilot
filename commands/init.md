@@ -80,7 +80,8 @@ path.
 
 ## 4. Confirm with the user
 
-`AskUserQuestion` takes at most four questions per call, and there are more than
+`AskUserQuestion` takes at most four questions per call (your host's question tool
+may be `ask_user` in Copilot CLI; the limit is stated for `AskUserQuestion`), and there are more than
 that, so this is **two calls, in this order**, and nothing else is asked.
 
 **First call — where things live.** Offer the detected value first, marked as

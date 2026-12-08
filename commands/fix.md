@@ -157,7 +157,7 @@ described, and their text is context for what "correct" means here.
 
 ## 3. Ask what is not obvious, once
 
-One `AskUserQuestion` batch, only for what the diff and the issues do not
+One `AskUserQuestion` batch (or your host's question tool, `ask_user` in Copilot CLI), only for what the diff and the issues do not
 already settle (**notes:** only where a note has two readings that lead to
 different text; typos in a note are read charitably, and the reading goes into
 the spec):

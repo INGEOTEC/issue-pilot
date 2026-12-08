@@ -137,6 +137,32 @@ inside a running session is not enough, since the driver does not inherit that
 session's token. The driver checks this before starting and stops with a message
 naming these options if it finds none.
 
+### GitHub Copilot CLI
+
+issue-pilot's interactive commands also load in
+[GitHub Copilot CLI](https://docs.github.com/copilot/concepts/agents/about-copilot-cli).
+To try it from a clone, without installing anything:
+
+```bash
+git clone https://github.com/INGEOTEC/issue-pilot
+copilot --plugin-dir ./issue-pilot
+```
+
+To install it:
+
+```bash
+copilot plugin marketplace add INGEOTEC/issue-pilot
+copilot plugin install issue-pilot@ingeotec
+```
+
+What works there: the interactive commands (`/issue-pilot:plan`, `init`,
+`status`, `usage`, `fix`, `close`, `pr`, and the interactive half of `run`). The
+plugin's prompt hook tells Copilot where the plugin lives and repeats the
+refusals (an empty `/issue-pilot:plan`, say) as an instruction, because Copilot
+does not block a prompt the way Claude Code does. What does not work yet: the
+autonomous run still launches `claude` for each issue, and the usage guard reads
+Claude's usage windows.
+
 ## Update
 
 Plugin install: refresh the marketplace before updating, since

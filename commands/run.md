@@ -83,7 +83,7 @@ the third and the fifth is exactly the kind of thing that has to surface now.
 
 ## 3. Ask everything, once
 
-Put **all** your questions into a single `AskUserQuestion` batch. What counts as
+Put **all** your questions into a single `AskUserQuestion` batch (or your host's question tool, `ask_user` in Copilot CLI). What counts as
 a question: where two readings of an issue lead to materially different work,
 where a design decision is not settled, where two issues contradict each other,
 where an issue depends on one that is not in the list, where the code has moved

@@ -7,6 +7,7 @@ one outcome this workflow exists to rule out.
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -309,6 +310,130 @@ class RequireRequest(unittest.TestCase):
                         json.dumps({"prompt": None})):
             with self.subTest(payload=payload):
                 self.assertEqual(self.hook(payload).returncode, 0)
+
+
+class CopilotHook(unittest.TestCase):
+    """Under Copilot CLI (COPILOT_HOOK_DEPTH) exit 2 blocks nothing, so the hook
+    answers with `additionalContext` instead; under Claude Code it is untouched."""
+
+    ROOT = HOOK.parent.parent
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name).resolve()
+        self.tmp = root
+        self.repo = root / "repo"
+        self.repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
+        self.env = {k: v for k, v in os.environ.items()
+                    if not k.startswith(("ISSUE_PILOT_", "COPILOT_", "CLAUDE"))}
+        self.env["ISSUE_PILOT_HOME"] = str(root / "pilot-home")
+
+    def run_hook(self, prompt, hook=HOOK, **env):
+        full = dict(self.env)
+        for key, value in env.items():
+            if value is None:
+                full.pop(key, None)
+            else:
+                full[key] = value
+        payload = json.dumps({"prompt": prompt, "cwd": str(self.repo)})
+        return subprocess.run([sys.executable, str(hook)], input=payload,
+                              capture_output=True, text=True, env=full)
+
+    def copilot(self, prompt, **env):
+        env.setdefault("COPILOT_HOOK_DEPTH", "1")
+        return self.run_hook(prompt, **env)
+
+    def context(self, out):
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stderr, "")
+        data = json.loads(out.stdout)
+        self.assertEqual(list(data), ["additionalContext"])
+        return data["additionalContext"]
+
+    def test_without_the_depth_marker_nothing_changes_even_with_copilot_cli(self):
+        cases = {"/issue-pilot:plan": 2, "/issue-pilot:fix": 2,
+                 "/issue-pilot:fix the flag is ignored": 2,
+                 "/issue-pilot:status": 0, "/issue-pilot:plan add a flag": 0,
+                 "hello": 0}
+        for extra in ({}, {"COPILOT_CLI": "1"}, {"COPILOT_CLI": "1", "CLAUDECODE": "1"}):
+            for prompt, code in cases.items():
+                with self.subTest(prompt=prompt, env=extra):
+                    out = self.run_hook(prompt, **extra)
+                    self.assertEqual(out.returncode, code)
+                    self.assertEqual(out.stdout, "")
+                    self.assertEqual(bool(out.stderr), code == 2)
+
+    def test_a_command_gets_the_plugin_root_as_context(self):
+        root = str(self.tmp / "plugins" / "issue-pilot")
+        text = self.context(self.copilot("/issue-pilot:status",
+                                         CLAUDE_PLUGIN_ROOT=root))
+        self.assertIn(root, text)
+        self.assertIn("${CLAUDE_PLUGIN_ROOT}", text)
+
+    def test_the_root_falls_back_to_the_parent_of_the_hooks_directory(self):
+        text = self.context(self.copilot("/issue-pilot:status",
+                                         CLAUDE_PLUGIN_ROOT=None))
+        self.assertIn(str(self.ROOT), text)
+        self.assertTrue((pathlib.Path(self.ROOT) / "scripts" / "pilot_config.py").is_file())
+
+    def test_a_request_with_text_gets_the_root_not_a_refusal(self):
+        for prompt in ("/issue-pilot:plan add a flag", "/issue-pilot:plan --update 4",
+                       "/issue-pilot:init"):
+            with self.subTest(prompt=prompt):
+                text = self.context(self.copilot(prompt))
+                self.assertIn("${CLAUDE_PLUGIN_ROOT}", text)
+                self.assertNotIn("STOP", text)
+
+    def test_a_bare_plan_is_refused_in_the_context(self):
+        text = self.context(self.copilot("/issue-pilot:plan"))
+        self.assertIn("needs to be told what to plan", text)
+        self.assertIn("must not be carried out", text)
+        self.assertIn("then stop", text)
+        # The refusal replaces the plugin root; it is not added to it.
+        self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", text)
+
+    def test_the_two_fix_refusals_are_in_the_context(self):
+        text = self.context(self.copilot("/issue-pilot:fix"))
+        self.assertIn("needs to be told what the review found", text)
+        self.assertIn("must not be carried out", text)
+        text = self.context(self.copilot("/issue-pilot:fix the flag is ignored"))
+        self.assertIn("has no finished run to fix here", text)
+        self.assertIn("/issue-pilot:plan the flag is ignored", text)
+        self.assertIn("must not be carried out", text)
+
+    def test_the_refusal_text_is_the_one_claude_code_prints(self):
+        for prompt in ("/issue-pilot:plan", "/issue-pilot:fix",
+                       "/issue-pilot:fix the flag is ignored"):
+            with self.subTest(prompt=prompt):
+                claude = self.run_hook(prompt)
+                self.assertEqual(claude.returncode, 2)
+                self.assertIn(claude.stderr.rstrip("\n"),
+                              self.context(self.copilot(prompt)))
+
+    def test_any_other_prompt_prints_nothing(self):
+        for prompt in ("hello", "/other:plan", "please /issue-pilot:plan", ""):
+            with self.subTest(prompt=prompt):
+                out = self.copilot(prompt)
+                self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
+
+    def test_a_payload_it_cannot_read_prints_nothing_under_copilot(self):
+        out = subprocess.run([sys.executable, str(HOOK)], input="{not json",
+                              capture_output=True, text=True,
+                              env=dict(self.env, COPILOT_HOOK_DEPTH="1"))
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+
+    def test_a_hook_that_cannot_import_the_host_module_behaves_as_under_claude(self):
+        bare = self.tmp / "bare" / "hooks"
+        bare.mkdir(parents=True)
+        shutil.copy(HOOK, bare / "require_request.py")
+        for prompt, code in (("/issue-pilot:plan", 2), ("/issue-pilot:status", 0)):
+            with self.subTest(prompt=prompt):
+                out = self.run_hook(prompt, hook=bare / "require_request.py",
+                                    COPILOT_HOOK_DEPTH="1")
+                self.assertEqual(out.returncode, code)
+                self.assertEqual(out.stdout, "")
 
 
 if __name__ == "__main__":
