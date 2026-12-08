@@ -8,6 +8,16 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The home page and the README's introduction are rewritten to make the case for
+  the plugin. They now state that the plan and the run use different models (the
+  interactive session's for `/issue-pilot:plan`, the `model` of
+  `.issue-pilot.json` for the run), and the home page gains a section comparing
+  the plugin with Claude Code's plan mode, with a table and a sentence on when
+  plan mode is the better tool. The block "Applicability beyond source code" is
+  now "Works for documents as well as code" and says what the condition is, the
+  `test_command`; the other block headings are reworded so that each can be
+  understood without its paragraph, and a block on the commit a plan was written
+  against is added.
 - The home page's section "Why work this way" is retitled "Design principles",
   and its eight block headings are reworded in a more academic register (for
   example "Say it once" becomes "Upfront requirement elicitation"); the text of

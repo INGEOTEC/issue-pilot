@@ -6,11 +6,13 @@ toc: false
 
 ::: {.home-lead}
 **issue-pilot** is a [Claude Code](https://claude.com/claude-code) plugin that
-implements a list of issues for you, one after another and with nobody watching,
-and leaves all the work on a single branch, ready for you to review. You write
-down what you want as an issue, on GitHub or as a markdown file in the project;
-a Claude Code run then reads it, writes the code and the tests, commits, comments on the
-issue and moves on to the next one.
+turns a list of issues into working, tested code without you sitting in front of
+it. You describe each change as an issue, on GitHub or as a markdown file in the
+project, and answer the questions it has once, at the start. A run then
+implements the issues one after another, commits them, comments on each one and
+leaves everything on a single branch, ready for you to review. Your time goes into
+deciding what should be built and into reviewing the result, not into supervising
+the work in between.
 :::
 
 **GitHub is not required.** A project whose only remote is Overleaf's git, a
@@ -21,51 +23,76 @@ server of your own, or no remote at all works too. See
 
 ::: {.pillars}
 ::: {.pillar}
-### Upfront requirement elicitation
+### Plan with one model, implement with another
 
-You write *what* you want, and are asked everything the run will need up front,
-in one batch. After that the run needs nobody.
+The plan is written interactively, on the model you choose for that conversation.
+The run uses the `model` and `effort` set in `.issue-pilot.json`, whatever the
+interactive session is using. The most capable model can therefore be reserved for
+the short part where the decisions are made, and a more economical one does the
+long, unattended part. See [how this differs from Claude Code's plan
+mode](#plan-mode).
 :::
 ::: {.pillar}
-### Deterministic context management
+### All questions are asked before the run starts
 
-Which issues share a conversation is decided deterministically from the `#N`
-mentions between them, before the run starts, not by the model in the middle of
-it. You can read the decision off the plan.
+An unattended run has nobody to answer, so everything it will need is asked once,
+in one batch, before it begins. The answers are stored and handed to every session
+of the run, which then needs nobody.
 :::
 ::: {.pillar}
-### Fault tolerance through persistent state
+### Each issue gets the context it needs, and no more
 
-The plan, the answers, the status of each issue and the commits live in a state
-file on disk. A session that died mid-task is retried by *continuing* it, and
-only a declared blocker stops the run.
+An issue that continues earlier work is implemented in the same conversation; an
+independent one starts clean, so it is not burdened with unrelated history. Which
+is which is decided from the `#N` mentions between the issues, before the run
+starts, not by the model in the middle of it, so you can read the decision off the
+plan.
 :::
 ::: {.pillar}
-### Usage-aware scheduling
+### A run survives its sessions failing
 
-A bundled guard measures your 5-hour and weekly windows. Over the 5-hour
-threshold it pauses until the window resets; over the weekly one it halts the run
-cleanly and tells you when to come back.
+The plan, the answers, the status of each issue and the commits are kept in a
+state file on disk. A session that died mid-task is retried by *continuing* it, so
+finished work is not lost, and only a blocker that a session declares stops the
+run.
 :::
 ::: {.pillar}
-### A single unit of review
+### A run stays within your usage window
 
-A run makes one branch and one pull request (or one landing), never one per
-issue. What review turns up goes back in with `/issue-pilot:fix`, on the same
-branch.
+A bundled guard measures your 5-hour and weekly usage windows. Over the 5-hour
+threshold it pauses until the window resets, instead of failing in the middle of an
+issue; over the weekly one it halts the run cleanly and tells you when to come
+back.
+:::
+::: {.pillar}
+### One branch and one pull request to review
+
+A run produces one branch and one pull request (or one landing), never one per
+issue, so there is a single place to read the work. What review turns up goes back
+in with `/issue-pilot:fix`, on the same branch.
+:::
+::: {.pillar}
+### The plan records the code it was written against
+
+An issue ends with the commit its plan was read against. When the run starts, it
+lists what has landed on the base branch since, so a plan that has been overtaken
+by other changes is noticed while there is still somebody to ask.
+:::
+::: {.pillar}
+### Works for documents as well as code
+
+The only condition is that the project has a command that checks the work, the
+`test_command` in `.issue-pilot.json`: a LaTeX article that compiles, a Quarto book
+that renders, a site that builds. If that command passes, the run can continue
+unattended, so the project does not have to be a program. See
+[Use cases](pages/use-cases.qmd).
 :::
 ::: {.pillar}
 ### Independence from GitHub
 
 Issues can be markdown files in the project, and a finished run can land by
-merge or push. See [Without GitHub](pages/without-github.qmd).
-:::
-::: {.pillar}
-### Applicability beyond source code
-
-Anything with a command that says "this is still fine" works: a LaTeX document
-that compiles, a Quarto book that renders, a Jekyll site that builds. See
-[Use cases](pages/use-cases.qmd).
+merge or push, so a project without GitHub is served as well as one with it. See
+[Without GitHub](pages/without-github.qmd).
 :::
 ::: {.pillar}
 ### Minimal dependencies
@@ -74,6 +101,28 @@ that compiles, a Quarto book that renders, a Jekyll site that builds. See
 GitHub is used.
 :::
 :::
+
+## How it differs from Claude Code's plan mode {#plan-mode}
+
+Claude Code already separates planning from doing, and a plan made in it can be
+carried out on a different model. issue-pilot builds on that idea and extends it
+to work that is long, spans several issues and runs without anyone present. The
+plan becomes a document that outlives the conversation, and the doing becomes a
+process that outlives the session.
+
+| | Claude Code's plan mode | issue-pilot |
+|---|---|---|
+| Where the plan lives | In the conversation that produced it | In an issue, on GitHub or as a markdown file: it can be read, edited and reviewed by others, and implemented days later |
+| Who has to be present | The person, in the session, while the work is done | Nobody: every question is asked before the run starts |
+| How much work | One plan, carried out in the same conversation | A list of issues, one after another; which ones share a conversation is decided from their `#N` mentions |
+| Models | Chosen by the person, for the session or for each phase | One for planning (the interactive session's) and one for implementing (`model` in `.issue-pilot.json`) |
+| When a session dies or the usage limit is near | The person resumes the work | The state is on disk and the session is continued; the run waits out the 5-hour window and halts, saying when to come back, at the weekly one |
+| What is left at the end | What the session produced; the person decides how to commit and publish it | A commit per issue on one branch, and one pull request (or one landing, as configured) |
+| When the code has changed since the plan | Not applicable | The issue records the commit it was planned against, and the run reports what has landed since |
+
+When a change is small and you want to watch it being made, and steer it as it
+goes, plan mode is the better tool: nothing needs to be written down or set up.
+issue-pilot pays off when there is more work than a person wants to supervise.
 
 ## The loop in brief
 
