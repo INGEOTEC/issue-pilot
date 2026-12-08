@@ -17,6 +17,12 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `commands/close.md` and `commands/pr.md` have their `argument-hint` and
+  `description` quoted. GitHub Copilot CLI reads the frontmatter as strict YAML
+  and refused to load both (`[--force]` is a YAML list; the description had a
+  second `: `); the text Claude Code shows is unchanged. The new
+  `tests/test_commands.py` fails if any command file's frontmatter would be
+  rejected by a strict YAML parser.
 - The Claude-specific half of the driver (the `claude` prerequisite and
   credentials checks, the autonomy rules, the retry prompt and the three
   `claude` calls) moved, unchanged, to `scripts/engines/claude.sh`, behind

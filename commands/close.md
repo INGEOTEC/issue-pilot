@@ -1,6 +1,6 @@
 ---
 description: Close the issues of a run once its work is merged, when nothing closed them automatically
-argument-hint: [--force]
+argument-hint: "[--force]"
 allowed-tools: Bash
 ---
 
