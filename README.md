@@ -159,9 +159,11 @@ What works there: the interactive commands (`/issue-pilot:plan`, `init`,
 `status`, `usage`, `fix`, `close`, `pr`, and the interactive half of `run`). The
 plugin's prompt hook tells Copilot where the plugin lives and repeats the
 refusals (an empty `/issue-pilot:plan`, say) as an instruction, because Copilot
-does not block a prompt the way Claude Code does. What does not work yet: the
-autonomous run still launches `claude` for each issue, and the usage guard reads
-Claude's usage windows.
+does not block a prompt the way Claude Code does. The autonomous run started
+from Copilot CLI is driven by `copilot` itself (see
+[Choosing the engine](#choosing-the-engine)), with its own model settings. What
+does not work yet: the usage guard reads Claude's usage windows, so a Copilot
+run is not guarded against its plan's limits.
 
 ## Update
 
@@ -400,7 +402,9 @@ one session that still has somebody to ask.
 
 **The model.** Every autonomous session runs on the model and effort level in
 `.issue-pilot.json` (`sonnet` and `high` by default), never on whatever the
-session that started the run happens to be using.
+session that started the run happens to be using. With the Copilot engine the
+settings are `copilot_model` and `copilot_effort`; see
+[Choosing the engine](#choosing-the-engine).
 
 **Retries.** A session that ends without marking its issue done has almost never
 hit a blocker — it died mid-task. The driver resumes that same conversation, so
@@ -620,8 +624,11 @@ Every setting can be overridden for a single run by an environment variable
 | `base_branch` | the repository's default branch on GitHub, when it is on GitHub | Branch a run starts from and its pull request or landing targets. Required without GitHub. |
 | `branch_prefix` | `issues` | The issue numbers are appended: `issues-165-166`. |
 | `test_command` | inferred from the project | The suite that has to be green before a commit. |
-| `model` | `sonnet` | Model every autonomous session runs on, whatever your interactive default is. |
-| `effort` | `high` | Effort level of those sessions. |
+| `engine` | the CLI the run is started from | CLI that runs the autonomous sessions: `claude` or `copilot`. A plain terminal means `claude`; see [Choosing the engine](#choosing-the-engine). |
+| `model` | `sonnet` | Model every autonomous session runs on when the engine is `claude`, whatever your interactive default is. |
+| `effort` | `high` | Effort level of those sessions when the engine is `claude`. |
+| `copilot_model` | `claude-sonnet-5.5` | Model of the autonomous sessions when the engine is `copilot` (a full id; `copilot help config` lists them). `model` is not read there. |
+| `copilot_effort` | `high` | Reasoning effort of those sessions when the engine is `copilot`; `off` sends none, for a model that has no effort setting. `effort` is not read there. |
 | `max_attempts` | `3` | Attempts on one issue before the run stops. |
 | `pr_draft` | `false` | Open the final pull request as a draft. |
 | `issue_labels` | `[]` | Labels applied to issues opened by `/issue-pilot:plan`. |
@@ -632,6 +639,45 @@ Every setting can be overridden for a single run by an environment variable
 | `watch` | `true` | After `/issue-pilot:run` and `/issue-pilot:fix` detach the driver, wait in the background and tell the conversation when it stops. `false` turns it off. |
 
 `ISSUE_PILOT_HOME` (default `~/.claude/issue-pilot`) is where state and logs live.
+
+### Choosing the engine
+
+The autonomous sessions are run by Claude Code (`claude`) or by GitHub Copilot
+CLI (`copilot`). The `engine` setting (`claude` or `copilot`, in
+`.issue-pilot.json` or as `ISSUE_PILOT_ENGINE` for one run) says which. When it
+is not set, the driver uses the CLI it was started from: `/issue-pilot:run` typed
+in Copilot CLI runs on Copilot, typed in Claude Code runs on Claude, and a plain
+terminal means Claude. If both CLIs' markers are in the environment (one running
+inside the other) the driver does not guess either: in doubt it uses Claude, says
+so on stderr, and `engine` selects Copilot there. `--resume` and `--fix` stay on the engine the run was started with, and
+`/issue-pilot:status` names it for a Copilot run.
+
+Each engine has its own model settings, and neither reads the other's, so one
+`.issue-pilot.json` serves both CLIs without being edited:
+
+| Engine | Model | Effort | Environment overrides |
+|---|---|---|---|
+| `claude` | `model` (default `sonnet`) | `effort` (default `high`) | `ISSUE_PILOT_MODEL`, `ISSUE_PILOT_EFFORT` |
+| `copilot` | `copilot_model` (default `claude-sonnet-5.5`) | `copilot_effort` (default `high`; `off` sends none) | `ISSUE_PILOT_COPILOT_MODEL`, `ISSUE_PILOT_COPILOT_EFFORT` |
+
+Copilot wants a full model id, not an alias such as `sonnet`; `copilot help
+config` lists them under `model` (`claude-sonnet-5.5`, `claude-opus-5.5`,
+`claude-haiku-4.5`, `gpt-6.2-sol`, `auto`, ...). issue-pilot does not check the
+name: Copilot does, and when it refuses the model, or an effort the model has no
+setting for, the run stops at once with a message naming the setting to change.
+That costs no attempt, and `--resume` continues once it is fixed. A model with no
+effort setting (`claude-haiku-4.5`, for one) needs `"copilot_effort": "off"`.
+
+The mixed workflow needs nothing more: run `/issue-pilot:init` and
+`/issue-pilot:plan` in Claude Code, which writes `model` and `effort` and plans
+the issues, then open Copilot CLI in the same repository and type
+`/issue-pilot:run 12 13`. The driver reads the same file, finds Copilot as its
+host, and runs `copilot` on `claude-sonnet-5.5` and `high`; a project that wants
+another Copilot model adds one key, `"copilot_model": "gpt-6.2-sol"`.
+
+If you have turned on `continueOnAutoMode` in Copilot's own settings, Copilot may
+switch models when it meets a rate limit, so the model that finishes a run is not
+always `copilot_model`.
 
 ## Commands
 

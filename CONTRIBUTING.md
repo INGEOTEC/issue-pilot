@@ -53,8 +53,11 @@ Copilot CLI as well.  Claude Code is the installed base, so the rules are:
   driver sources one file and calls the same functions whichever engine it is
   (`engine_prerequisites`, `engine_credentials`, `engine_autonomy_rules`,
   `engine_retry_prompt`, `engine_session_print`, `engine_session_pr`,
-  `engine_session_interactive`).  A new engine is a new file, not new branches
-  inside the Claude one.
+  `engine_session_interactive`), plus optional hooks the driver calls only when
+  the file defines them (`engine_settings`, `engine_check_item_prompt`,
+  `engine_item_prompt`, `engine_after_session`; `copilot.sh` has them,
+  `claude.sh` none).  A new engine is a new file, not new branches inside the
+  Claude one.  Each engine reads only its own model settings.
 - **`tests/test_claude_contract.py` is the list of what Claude Code users get.**
   It is changed only for a deliberate change to Claude Code's behaviour, never to
   make room for another host.  The same goes for the golden prompts it holds.

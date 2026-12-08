@@ -60,6 +60,45 @@ has to be green before a commit. A project with no tests can set it to a command
 that exits 0. Every other setting has a default, listed in the
 [README](https://github.com/INGEOTEC/issue-pilot#configuration).
 
+### Choosing the engine
+
+The autonomous sessions are run by Claude Code (`claude`) or by GitHub Copilot
+CLI (`copilot`). The `engine` setting (`claude` or `copilot`, in
+`.issue-pilot.json` or as `ISSUE_PILOT_ENGINE` for one run) says which. When it
+is not set, the driver uses the CLI it was started from: `/issue-pilot:run` typed
+in Copilot CLI runs on Copilot, typed in Claude Code runs on Claude, and a plain
+terminal means Claude. If both CLIs' markers are in the environment (one running
+inside the other) the driver does not guess either: in doubt it uses Claude, says
+so on stderr, and `engine` selects Copilot there. `--resume` and `--fix` stay on the engine the run was started with, and
+`/issue-pilot:status` names it for a Copilot run.
+
+Each engine has its own model settings, and neither reads the other's, so one
+`.issue-pilot.json` serves both CLIs without being edited:
+
+| Engine | Model | Effort | Environment overrides |
+|---|---|---|---|
+| `claude` | `model` (default `sonnet`) | `effort` (default `high`) | `ISSUE_PILOT_MODEL`, `ISSUE_PILOT_EFFORT` |
+| `copilot` | `copilot_model` (default `claude-sonnet-5.5`) | `copilot_effort` (default `high`; `off` sends none) | `ISSUE_PILOT_COPILOT_MODEL`, `ISSUE_PILOT_COPILOT_EFFORT` |
+
+Copilot wants a full model id, not an alias such as `sonnet`; `copilot help
+config` lists them under `model` (`claude-sonnet-5.5`, `claude-opus-5.5`,
+`claude-haiku-4.5`, `gpt-6.2-sol`, `auto`, ...). issue-pilot does not check the
+name: Copilot does, and when it refuses the model, or an effort the model has no
+setting for, the run stops at once with a message naming the setting to change.
+That costs no attempt, and `--resume` continues once it is fixed. A model with no
+effort setting (`claude-haiku-4.5`, for one) needs `"copilot_effort": "off"`.
+
+The mixed workflow needs nothing more: run `/issue-pilot:init` and
+`/issue-pilot:plan` in Claude Code, which writes `model` and `effort` and plans
+the issues, then open Copilot CLI in the same repository and type
+`/issue-pilot:run 12 13`. The driver reads the same file, finds Copilot as its
+host, and runs `copilot` on `claude-sonnet-5.5` and `high`; a project that wants
+another Copilot model adds one key, `"copilot_model": "gpt-6.2-sol"`.
+
+If you have turned on `continueOnAutoMode` in Copilot's own settings, Copilot may
+switch models when it meets a rate limit, so the model that finishes a run is not
+always `copilot_model`.
+
 ## plan
 
 ```

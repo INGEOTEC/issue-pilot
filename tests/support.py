@@ -67,6 +67,7 @@ class PilotTestCase(unittest.TestCase):
 
         self.home = root / "pilot-home"
         self.claude_log = root / "claude-invocations.jsonl"
+        self.copilot_log = root / "copilot-invocations.jsonl"
         self.env = dict(os.environ)
         self.env.update({
             "PATH": f"{self.bindir}{os.pathsep}{os.environ['PATH']}",
@@ -77,6 +78,7 @@ class PilotTestCase(unittest.TestCase):
             "FAKE_GH_ISSUE_LOG": str(root / "gh-issues.jsonl"),
             "FAKE_GH_RELEASE_LOG": str(root / "gh-releases.jsonl"),
             "FAKE_CLAUDE_LOG": str(self.claude_log),
+            "FAKE_COPILOT_LOG": str(self.copilot_log),
             "FAKE_CLAUDE_COUNTER": str(root / "claude-counter"),
             "FAKE_NOTIFY_LOG": str(root / "notify-send.log"),
             "FAKE_CLAUDE_STATE": str(SCRIPTS / "issues_state.py"),
@@ -165,6 +167,13 @@ class PilotTestCase(unittest.TestCase):
         """The branch each `claude` invocation found checked out, in order."""
         log = self.claude_log.with_name(self.claude_log.name + ".branch")
         return log.read_text().split() if log.exists() else []
+
+    def copilot_calls(self):
+        """Every `copilot` command line the driver ran, in order."""
+        if not self.copilot_log.exists():
+            return []
+        return [json.loads(line) for line in
+                self.copilot_log.read_text().splitlines() if line.strip()]
 
     def claude_calls(self):
         """Every `claude` command line the driver ran, in order."""

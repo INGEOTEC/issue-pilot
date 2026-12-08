@@ -39,6 +39,17 @@
 # driver it launched (issues_state.py driver-pointer), which is how `wait`,
 # `quick` and `report` know whose driver to look at.
 #
+# The sessions are run by Claude Code (`claude`) or by GitHub Copilot CLI
+# (`copilot`): the `engine` setting (ISSUE_PILOT_ENGINE, or .issue-pilot.json)
+# says which, and without it the driver uses the CLI it was started from -- a
+# plain terminal, or any doubt, means claude -- also with both CLIs' markers at
+# once (one inside the other), which prints a note saying so.  --resume and --fix
+# continue on the engine the run was started with.  Each engine has model
+# settings of its own and neither reads the other's: `model` and `effort` for
+# claude; `copilot_model` (default claude-sonnet-5.5) and `copilot_effort`
+# (default high, `off` sends none) for copilot.  A model or effort the CLI refuses
+# stops the run with exit 78, naming the setting, and costs no attempt.
+#
 #   issues_run.sh 165 166 170           # base branch synced with origin, run branch cut from it
 #   issues_run.sh --from-head 165 166   # cut it from HEAD instead (offline, or on purpose)
 #   issues_run.sh --notes "answers agreed elsewhere" 165 166  # skips phase 1
@@ -116,11 +127,39 @@ if [[ $FIX -eq 1 && ( ${#ARGS[@]} -gt 0 || $RESUME -eq 1 || $PLAN_ONLY -eq 1 ) ]
 fi
 
 # --------------------------------------------------------------- the engine
-# Everything specific to the tool that runs the sessions (`claude`) lives in
-# scripts/engines/<engine>.sh, behind functions the driver calls whichever the
-# engine is.  Look for the file before anything is created or touched, so a
-# broken install fails here and not on the first issue.
-ENGINE=claude
+# Everything specific to the tool that runs the sessions (`claude` or `copilot`)
+# lives in scripts/engines/<engine>.sh, behind functions the driver calls
+# whichever the engine is.  Which one: the `engine` setting (ISSUE_PILOT_ENGINE,
+# then .issue-pilot.json) when it is set; otherwise, on --resume and --fix, the
+# engine the run was started with (a conversation id belongs to one CLI); otherwise
+# the CLI the driver was started from (pilot_host.py).  Only a positive Copilot
+# answer selects Copilot: a plain terminal, and any failure to tell, mean claude.
+# Look for the file before anything is created or touched, so a broken install
+# fails here and not on the first issue.
+ENGINE="$(cfg engine)"
+if [[ -z "$ENGINE" ]]; then
+  if [[ $RESUME -eq 1 || $FIX -eq 1 ]] && recorded="$(python3 "$STATE" show 2>/dev/null \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin).get("engine") or "claude")' 2>/dev/null)" \
+      && [[ -n "$recorded" ]]; then
+    ENGINE="$recorded"
+  else
+    case "$(python3 "$SCRIPTS/pilot_host.py" shell 2>/dev/null || true)" in
+      copilot) ENGINE=copilot;;
+      ambiguous)
+        # One CLI inside the other.  In doubt, claude: as before engines
+        # existed, so a Claude run whose terminal was opened from Copilot does
+        # not start failing; whoever wants Copilot there sets `engine`.
+        echo "note: both COPILOT_CLI and CLAUDECODE are set; this run uses claude. Set \`engine\` or ISSUE_PILOT_ENGINE=copilot to use the other." >&2
+        ENGINE=claude;;
+      *) ENGINE=claude;;
+    esac
+  fi
+fi
+case "$ENGINE" in
+  claude|copilot) ;;
+  *) echo "error: engine is '$ENGINE'; it must be claude or copilot (setting \`engine\`, or ISSUE_PILOT_ENGINE)." >&2
+     exit 78;;
+esac
 ENGINE_FILE="$SCRIPTS/engines/$ENGINE.sh"
 if [[ ! -f "$ENGINE_FILE" ]]; then
   echo "error: the engine file $ENGINE_FILE is missing; reinstall issue-pilot." >&2
@@ -128,6 +167,9 @@ if [[ ! -f "$ENGINE_FILE" ]]; then
 fi
 # shellcheck source=/dev/null
 source "$ENGINE_FILE"
+# An engine with settings of its own (model, effort) says which; the Claude
+# engine uses `model` and `effort`, read above.
+if declare -F engine_settings >/dev/null; then engine_settings; fi
 
 # --------------------------------------------------------------- prerequisites
 for tool in git python3; do
@@ -160,6 +202,11 @@ if [[ $PLAN_ONLY -eq 0 && ! -f "$ITEM_PROMPT" ]]; then
   echo "error: the per-issue prompt $ITEM_PROMPT is missing; reinstall issue-pilot." >&2
   exit 78
 fi
+# An engine that derives its per-issue prompt from that file checks, now, that it
+# still can; a prompt it cannot build must not be found out on the first issue.
+if [[ $PLAN_ONLY -eq 0 ]] && declare -F engine_check_item_prompt >/dev/null; then
+  engine_check_item_prompt "$ITEM_PROMPT"
+fi
 
 # --------------------------------------------------------------- authentication
 # Every issue runs in a subprocess of the engine's tool, which needs credentials
@@ -170,6 +217,8 @@ engine_credentials
 # The usage guard uses it to tell an autonomous session from an interactive one
 # when it has to decide how hard to stop.
 export ISSUE_PILOT_RUN=1
+# ...and which engine runs them, for the hooks inside a session.
+export ISSUE_PILOT_ENGINE="$ENGINE"
 
 # ------------------------------------------------- the rule that keeps a run alive
 # Every autonomous session is told, in its system prompt, never to end its turn
@@ -513,7 +562,7 @@ EOF
   echo "run initialised on branch $BRANCH"
 fi
 
-python3 "$STATE" engine --model "$MODEL" --effort "$EFFORT" >/dev/null
+python3 "$STATE" engine --model "$MODEL" --effort "$EFFORT" --engine "$ENGINE" >/dev/null
 
 python3 "$STATE" show | python3 -c '
 import json, sys
@@ -582,6 +631,8 @@ while next_json=$(python3 "$STATE" next); do
       prompt="$(cat "$ITEM_PROMPT")"
       prompt="${prompt//\{\{ITEM\}\}/$issue}"
       prompt="${prompt//\{\{ROOT\}\}/$ROOT}"
+      # An engine with no system-prompt flag rewrites the rules section here.
+      if declare -F engine_item_prompt >/dev/null; then prompt="$(engine_item_prompt "$prompt")"; fi
     else
       # A session that exits with the issue still pending has almost always
       # ended its turn while work was in flight, not hit a real blocker.
@@ -608,6 +659,10 @@ while next_json=$(python3 "$STATE" next); do
     rc=0
     engine_session_print "$prompt" "$log" "${session_args[@]}" || rc=$?
     echo "--- $ENGINE_NAME exited with status $rc (session ${session_args[1]})" | tee -a "$log"
+
+    # An engine may recognise a session that was refused before it began (a
+    # model its CLI does not offer): that is not an attempt, and it stops the run.
+    if declare -F engine_after_session >/dev/null; then engine_after_session "$issue" "$log"; fi
 
     status="$(status_of "$issue")"
     [[ "$status" == "done" ]] && break

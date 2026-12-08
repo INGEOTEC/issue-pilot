@@ -188,8 +188,9 @@ yourself. If it says there is no detached driver, say so and stop.
 
 ## What the driver does, so you can read its log
 
-- **Prerequisites and credentials.** It checks `git`, `claude` and
-  `python3`; `gh` too, and that it is authenticated, but only when the
+- **Prerequisites and credentials.** It checks `git`, the CLI that runs the
+  sessions (`claude`, or `copilot` when the engine is copilot, see **The model**)
+  and `python3`; `gh` too, and that it is authenticated, but only when the
   project uses GitHub (`pilot_config.py uses-github`: the tracker is `github`
   or the landing is `pull_request`). It resolves a
   token for the `claude` subprocesses it launches: `CLAUDE_CODE_OAUTH_TOKEN`, else that same export in
@@ -223,7 +224,11 @@ yourself. If it says there is no detached driver, say so and stop.
 
 - **The model.** Every autonomous session runs on the model and effort level in
   `.issue-pilot.json` (`sonnet`/`high` by default), never on whatever this
-  conversation happens to be using.
+  conversation happens to be using. The sessions can be run by Claude Code or by
+  GitHub Copilot CLI: the `engine` setting says which, and without it the driver
+  uses the CLI it was started from. Each engine has its own model settings and
+  neither reads the other's: `model` and `effort` for the Claude engine,
+  `copilot_model` and `copilot_effort` for the Copilot one.
 
 - **Retries.** A session that ends without marking the issue has almost never hit
   a real blocker: it died mid-task, typically by ending its turn to wait for a

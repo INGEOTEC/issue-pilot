@@ -26,6 +26,22 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   installer). Nothing calls the host detection yet; this is groundwork and
   changes no behaviour.
 
+- The driver can run its sessions on GitHub Copilot CLI instead of Claude Code.
+  The new `engine` setting (`claude` or `copilot`; also `ISSUE_PILOT_ENGINE`)
+  chooses; without it the driver uses the CLI it was started from, a plain
+  terminal means `claude`, and so do both CLIs' markers at once (one inside
+  the other; a note on stderr says so, and `engine` selects the other). `--resume` and `--fix` stay on the engine the run was
+  started with, which `issues_state.py status` shows for a Copilot run. Each
+  engine has settings of its own and neither reads the other's: `model` and
+  `effort` for `claude`; the new `copilot_model` (default `claude-sonnet-5.5`)
+  and `copilot_effort` (default `high`, `off` sends none) for `copilot`, so one
+  `.issue-pilot.json` works from both hosts. A model or effort Copilot refuses
+  stops the run at once, naming the setting, without costing an attempt. The
+  engine lives in `scripts/engines/copilot.sh`; its prompts are derived from the
+  Claude ones (`scripts/prompts/one-copilot-rules.md`, the body of
+  `commands/pr.md`), which are untouched, and a run on `claude` is unchanged.
+  `issues_state.py attempt --undo` takes an attempt back.
+
 ### Changed
 
 - `commands/close.md` and `commands/pr.md` have their `argument-hint` and

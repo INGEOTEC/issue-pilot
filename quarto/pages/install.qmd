@@ -77,9 +77,11 @@ What works there: the interactive commands (`/issue-pilot:plan`, `init`,
 `status`, `usage`, `fix`, `close`, `pr`, and the interactive half of `run`). The
 plugin's prompt hook tells Copilot where the plugin lives and repeats the
 refusals (an empty `/issue-pilot:plan`, say) as an instruction, because Copilot
-does not block a prompt the way Claude Code does. What does not work yet: the
-autonomous run still launches `claude` for each issue, and the usage guard reads
-Claude's usage windows.
+does not block a prompt the way Claude Code does. The autonomous run started
+from Copilot CLI is driven by `copilot` itself (see
+[Choosing the engine](usage.qmd#choosing-the-engine)), with its own model settings. What
+does not work yet: the usage guard reads Claude's usage windows, so a Copilot
+run is not guarded against its plan's limits.
 
 ## Update
 

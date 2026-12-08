@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""The `copilot` the driver launches per issue, for the tests.
+
+It is tests/stubs/claude for the other engine: the same plan ($FAKE_CLAUDE_PLAN),
+counter and state, so a test can swap engines and keep its expectations, but it
+records every invocation to $FAKE_COPILOT_LOG (and the branch it ran on to
+$FAKE_COPILOT_LOG.branch), which is how a test tells which binary was called.
+$FAKE_COPILOT_REFUSE is a line to print, and exit 1 on, instead of working: how
+Copilot answers a model or effort it does not accept, before any model request.
+
+Like the claude stub it acts out $FAKE_CLAUDE_PLAN, a JSON list of outcomes consumed
+one per invocation:
+
+  done     implement the issue: commit, and mark it done
+  touch    commit something but never mark the issue done (a session that died
+           mid-task, which is what the driver's retries exist for)
+  nothing  change nothing at all and exit
+  block    declare a real blocker, which stops the run without retries
+  nopr     in the pull request session: open nothing, record nothing (a pr
+           session that failed); any other outcome records a pull request
+
+The pull request session (`/issue-pilot:pr`) does not touch the branch: the
+driver decides where the tree ends up from the state, not from what it left.
+
+Anything past the end of the plan is "done".
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+argv = sys.argv[1:]
+with open(os.environ["FAKE_COPILOT_LOG"], "a") as fh:
+    fh.write(json.dumps(argv) + "\n")
+# ...and the engine the driver told this session it is on.
+with open(os.environ["FAKE_COPILOT_LOG"] + ".engine", "a") as fh:
+    fh.write(os.environ.get("ISSUE_PILOT_ENGINE", "") + "\n")
+# ...and the branch each one ran on, one per line next to the command lines,
+# so a test can tell where the driver had the tree at that moment.
+with open(os.environ["FAKE_COPILOT_LOG"] + ".branch", "a") as fh:
+    fh.write(subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                            capture_output=True, text=True).stdout)
+
+refusal = os.environ.get("FAKE_COPILOT_REFUSE")
+if refusal:
+    print(refusal)
+    sys.exit(1)
+
+prompt = argv[argv.index("-p") + 1] if "-p" in argv else ""
+found = (re.search(r"\Aissue-pilot item: (\S+)", prompt)
+        or re.search(r"#(\d+)", prompt)
+        or re.search(r"\b(fix-\d+)\b", prompt))
+issue = found.group(1) if found else None
+# The pull request prompt is the body of commands/pr.md, which may mention "#n".
+is_pr = "/issue-pilot:pr" in prompt or "Close the issue-pilot run by opening" in prompt
+if is_pr:
+    issue = None
+
+plan = json.loads(os.environ.get("FAKE_CLAUDE_PLAN", "[]"))
+counter = os.environ["FAKE_CLAUDE_COUNTER"]
+seen = int(open(counter).read() or 0) if os.path.exists(counter) else 0
+open(counter, "w").write(str(seen + 1))
+action = plan[seen] if seen < len(plan) else "done"
+
+state = os.environ["FAKE_CLAUDE_STATE"]
+
+
+def run(*cmd):
+    subprocess.run(cmd, check=True, capture_output=True)
+
+
+if issue and action in ("done", "touch"):
+    # Appending, so a second attempt on the same issue still has something to
+    # commit -- an empty commit would fail and look like a stub bug.
+    with open("item-%s.txt" % issue, "a") as fh:
+        fh.write("work for %s (invocation %d)\n" % (issue, seen))
+    run("git", "add", "-A")
+    run("git", "commit", "-qm", "implement %s" % issue)
+
+if issue and action == "done":
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,
+                          text=True).stdout.strip()
+    run(sys.executable, state, "done", issue, "--commit", head)
+
+if is_pr and action != "nopr":
+    run(sys.executable, state, "pr", "https://example.invalid/pull/1",
+        "--number", "1", "--base", "main")
+
+if issue and action == "block":
+    run(sys.executable, state, "block", issue, "--reason", "staged blocker")
+
+sys.exit(0)

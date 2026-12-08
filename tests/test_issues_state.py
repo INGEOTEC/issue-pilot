@@ -140,6 +140,38 @@ class RunState(PilotTestCase):
         self.assertIn("needs a decision", out)
         self.assertIn("do not touch the parser", out)
 
+    def test_engine_records_the_cli_only_when_it_is_not_claude(self):
+        self.init()
+        before = self.run_script("issues_state.py", "status").stdout
+        self.run_script("issues_state.py", "engine", "--model", "sonnet", "--effort", "high")
+        self.assertNotIn("engine", self.state())
+        self.run_script("issues_state.py", "engine", "--model", "sonnet",
+                        "--effort", "high", "--engine", "claude")
+        self.assertNotIn("engine", self.state())
+        self.assertIn("model      : sonnet, effort high\n",
+                      self.run_script("issues_state.py", "status").stdout)
+        self.assertNotIn("(claude)", self.run_script("issues_state.py", "status").stdout)
+        self.assertNotEqual(before, "")
+        self.run_script("issues_state.py", "engine", "--model", "claude-sonnet-5.5",
+                        "--effort", "high", "--engine", "copilot")
+        self.assertEqual(self.state()["engine"], "copilot")
+        out = self.run_script("issues_state.py", "status").stdout
+        self.assertIn("model      : claude-sonnet-5.5, effort high (copilot)\n", out)
+        # Going back to claude forgets it.
+        self.run_script("issues_state.py", "engine", "--model", "sonnet",
+                        "--effort", "high", "--engine", "claude")
+        self.assertNotIn("engine", self.state())
+
+    def test_attempt_undo_takes_one_back_and_stops_at_zero(self):
+        self.init()
+        self.run_script("issues_state.py", "attempt", "1")
+        self.run_script("issues_state.py", "attempt", "1")
+        self.run_script("issues_state.py", "attempt", "1", "--undo")
+        self.assertEqual(self.state()["attempts"]["1"], 1)
+        self.run_script("issues_state.py", "attempt", "1", "--undo")
+        self.run_script("issues_state.py", "attempt", "1", "--undo")
+        self.assertEqual(self.state()["attempts"]["1"], 0)
+
     def test_a_pull_request_into_the_default_branch_needs_no_follow_up(self):
         self.init(1)
         self.run_script("issues_state.py", "done", "1")
