@@ -12,7 +12,9 @@
 #   engine_retry_prompt LABEL ID STATE  prints the prompt of a retry
 #   engine_check_item_prompt FILE       the per-issue prompt can be built, or exit 78
 #   engine_item_prompt PROMPT           the per-issue prompt, in Copilot's terms
-#   engine_after_session ISSUE LOG      stops the run when the model or effort was refused
+#   engine_after_session ISSUE LOG      after a session: reports what it spent; stops the run
+#                                       when the model or effort was refused; halts it, or
+#                                       waits and asks for a retry (return 22), on a limit
 #   engine_session_print PROMPT LOG SESSION-ARGS...   one autonomous session
 #   engine_session_pr LOG SESSION-ID    the pull request session
 #   engine_session_interactive PROMPT   the interview
@@ -35,6 +37,17 @@ engine_settings() {
   EFFORT="$(cfg copilot_effort)"; EFFORT="${EFFORT:-high}"
   COPILOT_ARGS=(--model "$MODEL")
   [[ "$EFFORT" == off ]] || COPILOT_ARGS+=(--reasoning-effort "$EFFORT")
+  # An optional cap on what one non-interactive session may spend (soft: the
+  # response that crosses it finishes, the next model call is blocked).
+  COPILOT_MAX_CREDITS="$(cfg copilot_max_credits)"
+}
+
+# What every non-interactive session is given besides its model: where to write
+# what it spent (next to its log, so the run's logs say what the run cost) and,
+# when asked for, the cap.  Sets COPILOT_SESSION_ARGS.
+copilot_session_args() {  # copilot_session_args <log>
+  COPILOT_SESSION_ARGS=(--usage-output-file "${1%.log}.usage.json")
+  [[ -z "${COPILOT_MAX_CREDITS:-}" ]] || COPILOT_SESSION_ARGS+=(--max-ai-credits "$COPILOT_MAX_CREDITS")
 }
 
 engine_prerequisites() {
@@ -112,12 +125,28 @@ engine_item_prompt() {  # engine_item_prompt <rendered prompt>
   python3 "$SCRIPTS/engines/copilot_prompt.py" build "$COPILOT_RULES_FILE" <<<"$1" || exit 78
 }
 
-# ------------------------------------------------------------ a refused session
+# ----------------------------------------------------------- after a session
+# What the session spent: `--usage-output-file` wrote it (10^9 nano-AIU is one AI
+# credit).  A missing or unreadable file is not an error: nothing is said.
+copilot_report_credits() {  # copilot_report_credits <log>
+  local file="${1%.log}.usage.json" credits
+  [[ -r "$file" ]] || return 0
+  credits="$(python3 -c '
+import json, sys
+try:
+    print("%.2f" % (int(json.load(open(sys.argv[1]))["totalNanoAiu"]) / 1e9))
+except Exception:
+    pass
+' "$file" 2>/dev/null || true)"
+  [[ -n "$credits" ]] || return 0
+  echo "--- copilot spent $credits AI credits in this session" | tee -a "$1"
+}
+
 # Copilot rejects a model it does not offer, and an effort the model has no
 # setting for, before any model request, with one line.  That is a mistake in a
 # setting, not an attempt: stop the run, take the attempt back, and say which
 # setting to change.  The issue stays pending, so --resume continues.
-engine_after_session() {  # engine_after_session <issue> <log>
+copilot_refused_session() {  # copilot_refused_session <issue> <log>
   local issue="$1" log="$2" line setting variable hint=""
   line="$(tail -n 20 "$log" | grep -E 'Model ".*" is not available|does not support reasoning effort configuration' | tail -n 1 || true)"
   [[ -n "$line" ]] || return 0
@@ -141,6 +170,94 @@ MSG
   exit 78
 }
 
+# ------------------------------------------------------------ limits, when hit
+# Copilot's Session and Weekly rate limits cannot be read ahead of time (they
+# arrive in headers the CLI keeps to itself), so they are recognised when they
+# are hit, from the end of the session's output.  Every text, and where it comes
+# from, is here and nowhere else:
+#
+#   `copilot help limits`:  "You've hit the rate limit for this model."
+#                           "You've hit your session rate limit."
+#                           "You've reached your weekly rate limit."
+#                           "You've hit your rate limit."
+#   `copilot help billing`: the footer of an exhausted plan, "Plan: 100% used,
+#                           resets <date>"; and the service's quota message when
+#                           model calls fail (a line with `quota` and `exceeded`,
+#                           `exhausted` or `reached`).
+#
+# Matched case-insensitively, on the last 200 lines of that attempt's log only:
+# a session that wrote or read about rate limits earlier in its transcript is
+# less likely to be taken for one that hit them.
+COPILOT_LIMIT_TAIL=200
+COPILOT_HALTING_LIMIT='weekly rate limit|Plan: 100% used'
+COPILOT_QUOTA_WORDS='quota'
+COPILOT_QUOTA_STATE='exceeded|exhausted|reached'
+COPILOT_WAITING_LIMIT='rate limit'
+
+# The line of the log that is the limit, and which kind: `halt` or `wait`.
+copilot_limit_line() {  # copilot_limit_line <log>; prints "<kind> <line>"
+  local tail_text line
+  tail_text="$(tail -n "$COPILOT_LIMIT_TAIL" "$1")"
+  line="$(grep -iE "$COPILOT_HALTING_LIMIT" <<<"$tail_text" | tail -n 1 || true)"
+  if [[ -z "$line" ]]; then
+    line="$(grep -iE "$COPILOT_QUOTA_WORDS" <<<"$tail_text" | grep -iE "$COPILOT_QUOTA_STATE" | tail -n 1 || true)"
+  fi
+  if [[ -n "$line" ]]; then echo "halt $line"; return 0; fi
+  line="$(grep -iE "$COPILOT_WAITING_LIMIT" <<<"$tail_text" | tail -n 1 || true)"
+  if [[ -n "$line" ]]; then echo "wait $line"; fi
+  return 0
+}
+
+# Halting is what the usage guard does with a window that cannot be waited out:
+# a halt on record, which the driver's check_usage turns into "stop and say how
+# to resume".  Nothing is blocked and the attempt is taken back: the issue is
+# not at fault.
+copilot_halt() {  # copilot_halt <issue> <reason>
+  printf '%s\n' "$2" >"$PILOT_HOME/usage-guard.halt"
+  python3 "$STATE" attempt "$1" --undo >/dev/null
+  echo "=== copilot limit: $2" >&2
+  return 21
+}
+
+COPILOT_WAIT_ISSUE=""
+COPILOT_WAITS=0
+
+# Returns 0 for "nothing found", 21 for "halt" (a halt is on record and the
+# driver stops), 22 for "waited: try the same conversation again".
+copilot_limit_session() {  # copilot_limit_session <issue> <log>
+  local issue="$1" log="$2" found kind line wait retries
+  [[ "$(status_of "$issue")" == pending ]] || return 0
+  found="$(copilot_limit_line "$log")"
+  [[ -n "$found" ]] || return 0
+  kind="${found%% *}"; line="${found#* }"
+  if [[ "$kind" == halt ]]; then
+    copilot_halt "$issue" "copilot plan or weekly limit reached on $(label "$issue"): $line"
+    return $?
+  fi
+  wait="${ISSUE_PILOT_RATE_LIMIT_WAIT:-1800}"
+  retries="${ISSUE_PILOT_RATE_LIMIT_RETRIES:-4}"
+  [[ "$wait" =~ ^[0-9]+$ ]] || wait=1800
+  [[ "$retries" =~ ^[0-9]+$ ]] || retries=4
+  if [[ "$COPILOT_WAIT_ISSUE" != "$issue" ]]; then COPILOT_WAIT_ISSUE="$issue"; COPILOT_WAITS=0; fi
+  if (( COPILOT_WAITS >= retries )); then
+    copilot_halt "$issue" "copilot rate limit still hit on $(label "$issue") after $COPILOT_WAITS waits of ${wait}s: $line"
+    return $?
+  fi
+  COPILOT_WAITS=$((COPILOT_WAITS + 1))
+  echo "=== copilot rate limit on $(label "$issue"): \"$line\"; waiting ${wait}s, then resuming the same conversation (wait $COPILOT_WAITS/$retries, not an attempt) ===" | tee -a "$log"
+  python3 "$STATE" attempt "$issue" --undo >/dev/null
+  sleep "$wait"
+  return 22
+}
+
+# The driver calls this after every non-interactive session, and acts on what it
+# returns (see issues_run.sh).  A refused model or effort exits here, as before.
+engine_after_session() {  # engine_after_session <issue> <log>
+  copilot_report_credits "$2"
+  copilot_refused_session "$1" "$2"
+  copilot_limit_session "$1" "$2"
+}
+
 # ------------------------------------------------------------------ the sessions
 # One autonomous session.  Same shape as the Claude one: no `|| true`, the
 # pipeline's exit status is the driver's, and the log is kept.  --allow-all
@@ -150,7 +267,9 @@ MSG
 engine_session_print() {  # engine_session_print <prompt> <log> <session-args...>
   local prompt="$1" log="$2"
   shift 2
-  copilot -p "$prompt" "${COPILOT_ARGS[@]}" --allow-all --no-ask-user "$@" 2>&1 | tee "$log"
+  copilot_session_args "$log"
+  copilot -p "$prompt" "${COPILOT_ARGS[@]}" --allow-all --no-ask-user \
+    "${COPILOT_SESSION_ARGS[@]}" "$@" 2>&1 | tee "$log"
 }
 
 # `-p "/issue-pilot:pr"` is not expanded by Copilot: the model would get the
@@ -163,9 +282,11 @@ engine_session_pr() {  # engine_session_pr <log> <session-id>
                state < 2 && $0 == "---" { state++; next }
                state >= 2 { print }' "$ROOT/commands/pr.md")"
   body="${body//'${CLAUDE_PLUGIN_ROOT}'/$ROOT}"
+  copilot_session_args "$1"
   copilot -p "$(engine_autonomy_rules)
 
-$body" "${COPILOT_ARGS[@]}" --allow-all --no-ask-user --session-id "$2" 2>&1 | tee "$1"
+$body" "${COPILOT_ARGS[@]}" --allow-all --no-ask-user "${COPILOT_SESSION_ARGS[@]}" \
+    --session-id "$2" 2>&1 | tee "$1"
 }
 
 # Interactive: the prompt goes with -i, and the question tool stays (asking is

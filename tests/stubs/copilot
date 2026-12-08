@@ -63,6 +63,19 @@ seen = int(open(counter).read() or 0) if os.path.exists(counter) else 0
 open(counter, "w").write(str(seen + 1))
 action = plan[seen] if seen < len(plan) else "done"
 
+# $FAKE_COPILOT_SAY: a JSON list, one entry per invocation like the plan, of a line
+# (or null) to print, as Copilot prints a rate limit.  $FAKE_COPILOT_NANO: the same
+# for the `totalNanoAiu` written to the --usage-output-file, when one was given
+# (not at all with $FAKE_COPILOT_NO_USAGE: a session that died before writing it).
+say = json.loads(os.environ.get("FAKE_COPILOT_SAY", "[]"))
+if seen < len(say) and say[seen]:
+    print(say[seen])
+nano = json.loads(os.environ.get("FAKE_COPILOT_NANO", "[]"))
+if "--usage-output-file" in argv and not os.environ.get("FAKE_COPILOT_NO_USAGE"):
+    with open(argv[argv.index("--usage-output-file") + 1], "w") as fh:
+        json.dump({"totalNanoAiu": nano[seen] if seen < len(nano) and nano[seen] is not None else 0,
+                   "totalPremiumRequestCost": 0, "models": {}}, fh)
+
 state = os.environ["FAKE_CLAUDE_STATE"]
 
 

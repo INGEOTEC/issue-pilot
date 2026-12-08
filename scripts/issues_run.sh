@@ -616,13 +616,16 @@ while next_json=$(python3 "$STATE" next); do
 
   attempt=1
   stale=0
+  # An engine that waited out a rate limit (engine_after_session returns 22) goes
+  # round again on the same conversation: not an attempt, not a stale one.
+  waited=0
   while :; do
-    log="$LOGDIR/issue-$issue-attempt-$attempt.log"
+    log="$LOGDIR/issue-$issue-attempt-$attempt$([[ $waited -eq 0 ]] || echo "-wait$waited").log"
     echo "=== $(label "$issue"), attempt $attempt/$MAX_ATTEMPTS (fresh conversation: $clear) -> $log ==="
     python3 "$STATE" attempt "$issue" >/dev/null
     before="$(fingerprint)"
 
-    if [[ $attempt -eq 1 ]]; then
+    if [[ $attempt -eq 1 && $waited -eq 0 ]]; then
       # The first line of the file is "issue-pilot item: {{ITEM}}"; substitute
       # with parameter expansion, not sed: ROOT is a path and may hold
       # characters special to a sed replacement.
@@ -643,7 +646,7 @@ while next_json=$(python3 "$STATE" next); do
     # A fresh conversation gets a new id; anything else goes back to the one
     # the run is in.  A run recorded before sessions were tracked, or resumed
     # into an empty state, simply starts one.
-    if [[ $attempt -eq 1 && "$clear" == "True" ]]; then
+    if [[ $attempt -eq 1 && $waited -eq 0 && "$clear" == "True" ]]; then
       session_args=(--session-id "$(new_session)")
     else
       sid="$(current_session)"
@@ -662,7 +665,20 @@ while next_json=$(python3 "$STATE" next); do
 
     # An engine may recognise a session that was refused before it began (a
     # model its CLI does not offer): that is not an attempt, and it stops the run.
-    if declare -F engine_after_session >/dev/null; then engine_after_session "$issue" "$log"; fi
+    # It may also have hit a limit: 21 is a halt on record, which stops the run as
+    # check_usage does, and 22 is "waited; the same conversation again".  Neither
+    # is an attempt, and neither blocks the issue.
+    if declare -F engine_after_session >/dev/null; then
+      after=0
+      engine_after_session "$issue" "$log" || after=$?
+      if [[ $after -eq 22 ]]; then
+        waited=$((waited + 1))
+        continue
+      elif [[ $after -ne 0 ]]; then
+        check_usage
+        exit 1
+      fi
+    fi
 
     status="$(status_of "$issue")"
     [[ "$status" == "done" ]] && break

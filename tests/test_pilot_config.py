@@ -82,9 +82,24 @@ class Configuration(PilotTestCase):
                            "copilot_model": "anything-at-all", "copilot_effort": "off"})
         self.assertEqual(self.run_script("pilot_config.py", "check", check=False).returncode, 0)
 
+    def test_copilot_max_credits_has_no_default_and_an_environment_override(self):
+        self.assertEqual(self.get("copilot_max_credits"), "")
+        self.write_config({"copilot_max_credits": 200})
+        self.assertEqual(self.get("copilot_max_credits"), "200")
+        self.assertEqual(self.get("copilot_max_credits",
+                                  env={"ISSUE_PILOT_COPILOT_MAX_CREDITS": "50"}), "50")
+
+    def test_copilot_max_credits_is_validated(self):
+        for value, ok in ((30, True), (200, True), (29, False), (0, False), (-5, False),
+                          ("100", False), (True, False), (31.5, False)):
+            with self.subTest(value=value):
+                self.write_config({"test_command": "true", "copilot_max_credits": value})
+                code = self.run_script("pilot_config.py", "check", check=False).returncode
+                self.assertEqual(code == 0, ok)
+
     def test_the_new_settings_are_described(self):
         out = self.run_script("pilot_config.py", "show", "--describe").stdout
-        for key in ("engine", "copilot_model", "copilot_effort"):
+        for key in ("engine", "copilot_model", "copilot_effort", "copilot_max_credits"):
             self.assertRegex(out, r"(?m)^%s\n" % key)
 
     def test_watch_is_on_by_default(self):
@@ -600,7 +615,7 @@ class ExistingConfiguration(PilotTestCase):
     def test_write_does_not_add_the_engine_settings_by_itself(self):
         self.write(self.BASE)
         data = json.loads(self.file_text())
-        for key in ("engine", "copilot_model", "copilot_effort"):
+        for key in ("engine", "copilot_model", "copilot_effort", "copilot_max_credits"):
             self.assertNotIn(key, data)
 
     def test_write_formats_the_file_and_keeps_non_ascii(self):

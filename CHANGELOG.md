@@ -42,6 +42,24 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   `commands/pr.md`), which are untouched, and a run on `claude` is unchanged.
   `issues_state.py attempt --undo` takes an attempt back.
 
+- The usage guard protects a run on GitHub Copilot CLI. With
+  `ISSUE_PILOT_ENGINE=copilot`, or a Copilot host when that is unset
+  (`USAGE_GUARD_SOURCE=copilot` pins it), it reads the plan's monthly AI-credit
+  budget (`GET /copilot_internal/user`, an undocumented endpoint; a token from
+  `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`, else `gh api`) as one
+  long window, `plan`, with the verdicts and `USAGE_GUARD_LONG_*` settings the
+  Claude weekly window has; and under Copilot a refusal reaches the model as the
+  JSON a Copilot hook can deny a call with, because exit 2 loses the explanation.
+  The code is in `hooks/usage-guard-copilot.sh`, read only on that path.
+  Under Claude Code nothing changes. The driver, on the Copilot engine: an
+  optional `copilot_max_credits` cap per session (`--max-ai-credits`, 30 or
+  more), the credits each session spent (`--usage-output-file`, in the log
+  directory, shown by `status`), and a recognised limit in a session's output
+  handled as such: a weekly limit or exhausted plan halts the run, any other rate
+  limit waits `ISSUE_PILOT_RATE_LIMIT_WAIT` seconds (1800) and resumes the same
+  conversation, at most `ISSUE_PILOT_RATE_LIMIT_RETRIES` (4) times; neither costs
+  an attempt. Copilot's Session and Weekly limits cannot be read in advance.
+
 ### Changed
 
 - `commands/close.md` and `commands/pr.md` have their `argument-hint` and

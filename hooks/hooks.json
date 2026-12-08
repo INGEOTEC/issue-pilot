@@ -1,5 +1,5 @@
 {
-  "description": "Measures your Claude usage windows every few minutes and pauses the session before a long autonomous run exhausts them; refuses /issue-pilot:plan when given nothing to plan, /issue-pilot:fix with text when there is no run to fix (no run, or one that landed with merge, push or branch), and /issue-pilot:fix with no text unless the project sets notes_marker (the command then looks for notes after syncing the base)",
+  "description": "Measures your Claude usage windows (or, under GitHub Copilot CLI, the plan's monthly AI-credit budget) every few minutes and pauses the session before a long autonomous run exhausts them; refuses /issue-pilot:plan when given nothing to plan, /issue-pilot:fix with text when there is no run to fix (no run, or one that landed with merge, push or branch), and /issue-pilot:fix with no text unless the project sets notes_marker (the command then looks for notes after syncing the base)",
   "hooks": {
     "PreToolUse": [
       {

@@ -829,6 +829,22 @@ def landing_of(state):
         return "pull_request"
 
 
+def credits_spent(state):
+    """AI credits the sessions of a Copilot run have spent, from the usage file each
+    one wrote (`--usage-output-file`, next to its log); None for any other run,
+    and when there is nothing readable to add up."""
+    if state.get("engine") != "copilot":
+        return None
+    nano, found = 0, False
+    for path in branch_log_dir(state.get("branch")).glob("*.usage.json"):
+        try:
+            nano += int(json.loads(path.read_text())["totalNanoAiu"])
+            found = True
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return nano / 1e9 if found else None
+
+
 def cmd_status(args):
     """The state file, read out loud.  `show` is for scripts; this is for people."""
     state = load()
@@ -851,6 +867,9 @@ def cmd_status(args):
         if state.get("engine") and state["engine"] != "claude":
             line += f" ({state['engine']})"
         print(line)
+        credits = credits_spent(state)
+        if credits is not None:
+            print(f"credits    : {credits:.2f} AI credits spent so far")
     print(f"started    : {state.get('created_at', '?')}")
     running = driver(state)
     if running:
@@ -979,13 +998,20 @@ def latest_attempt_log(state):
     return max(logs, key=lambda p: p.stat().st_mtime, default=None)
 
 
-def guard_check():
-    """Output of `usage-guard.sh --check`, or a one-line error; never raises."""
+def guard_check(state=None):
+    """Output of `usage-guard.sh --check`, or a one-line error; never raises.
+
+    A run on Copilot is read as one (its plan budget), whichever CLI this report
+    is asked from; any other run is read exactly as it always was.
+    """
     root, _ = pilot_config.running_copy()
     script = pathlib.Path(root) / "hooks" / "usage-guard.sh"
+    env = None
+    if (state or {}).get("engine") == "copilot":
+        env = {**os.environ, "ISSUE_PILOT_ENGINE": "copilot"}
     try:
         out = subprocess.run([str(script), "--check"], capture_output=True,
-                             text=True, timeout=GUARD_CHECK_TIMEOUT)
+                             text=True, timeout=GUARD_CHECK_TIMEOUT, env=env)
     except (OSError, subprocess.SubprocessError) as exc:
         return f"usage check failed: {exc}"
     text = (out.stdout + out.stderr).strip()
@@ -1001,7 +1027,7 @@ def print_full_report(state, args):
     cmd_status(args)
     print()
     print("--- usage ---")
-    print(guard_check())
+    print(guard_check(state))
     print()
     driver_log = log_dir(state) / "driver.log"
     print(f"--- driver.log ({driver_log}) ---")

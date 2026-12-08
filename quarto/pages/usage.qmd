@@ -170,6 +170,21 @@ per window, how much is used and when it resets. It is read-only. The guard itse
 is described in the
 [README](https://github.com/INGEOTEC/issue-pilot#the-usage-guard).
 
+### On Copilot CLI
+
+On the Copilot engine what is read is the plan's monthly AI-credit budget (the
+`plan` window, source `copilot_plan`), from an endpoint GitHub does not document,
+and it is a long window: past `USAGE_GUARD_LONG_THRESHOLD` (90%) the run is
+halted. The refusal reaches the model with its explanation. The driver can cap
+each session (`copilot_max_credits`, 30 or more, off by default), reports the
+credits each session spent (`/issue-pilot:status` totals them), and recognises a
+rate limit when a session hits one: the weekly one or an exhausted plan halts the
+run; any other waits and resumes the same conversation
+(`ISSUE_PILOT_RATE_LIMIT_WAIT`, `ISSUE_PILOT_RATE_LIMIT_RETRIES`), without using
+an attempt. Copilot's Session and Weekly limits cannot be read in advance, so
+they are only recognised once hit. Details are in the
+[README](https://github.com/INGEOTEC/issue-pilot#on-copilot-cli).
+
 ## fix
 
 ```

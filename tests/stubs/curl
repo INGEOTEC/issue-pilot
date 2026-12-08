@@ -11,6 +11,11 @@ writes $FAKE_OAUTH_BODY to the -o file and $FAKE_OAUTH_HEADERS to the -D file.
 Faking the answers is the only way to reach the interesting branches of the
 guard without waiting five hours for a real window to fill.
 
+GET .../copilot_internal/user (the Copilot plan budget) prints $FAKE_COPILOT_CODE
+(404 by default: no reading), writes $FAKE_COPILOT_BODY to the -o file and
+$FAKE_COPILOT_HEADERS to the -D file.  A token travels in a config on stdin
+(`-K -`), never in argv, which a test can assert on by reading the log.
+
 Every call's argv is appended to $FAKE_CURL_LOG, when set, so a test can say
 which endpoints were hit and in what order.
 """
@@ -21,6 +26,16 @@ argv = sys.argv[1:]
 if os.environ.get("FAKE_CURL_LOG"):
     with open(os.environ["FAKE_CURL_LOG"], "a") as log:
         log.write(" ".join(argv) + "\n")
+
+if any("/copilot_internal/user" in arg for arg in argv):
+    if "-D" in argv:
+        with open(argv[argv.index("-D") + 1], "w") as fh:
+            fh.write(os.environ.get("FAKE_COPILOT_HEADERS", ""))
+    if "-o" in argv and argv[argv.index("-o") + 1] != "/dev/null":
+        with open(argv[argv.index("-o") + 1], "w") as fh:
+            fh.write(os.environ.get("FAKE_COPILOT_BODY", ""))
+    sys.stdout.write(os.environ.get("FAKE_COPILOT_CODE", "404"))
+    sys.exit(0)
 
 oauth = any("/api/oauth/usage" in arg for arg in argv)
 if oauth:

@@ -80,8 +80,10 @@ refusals (an empty `/issue-pilot:plan`, say) as an instruction, because Copilot
 does not block a prompt the way Claude Code does. The autonomous run started
 from Copilot CLI is driven by `copilot` itself (see
 [Choosing the engine](usage.qmd#choosing-the-engine)), with its own model settings. What
-does not work yet: the usage guard reads Claude's usage windows, so a Copilot
-run is not guarded against its plan's limits.
+does not work yet: Copilot's Session and Weekly rate limits cannot be read in
+advance, so the usage guard protects a Copilot run's monthly AI-credit budget and
+recognises those limits only when they are hit (see
+[the usage guard on Copilot CLI](usage.qmd#on-copilot-cli)).
 
 ## Update
 

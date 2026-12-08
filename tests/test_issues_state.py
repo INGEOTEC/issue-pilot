@@ -162,6 +162,21 @@ class RunState(PilotTestCase):
                         "--effort", "high", "--engine", "claude")
         self.assertNotIn("engine", self.state())
 
+    def test_status_adds_up_the_credits_of_a_copilot_run_and_only_then(self):
+        self.init()
+        logs = self.home / "logs" / "issues-1-2-3"
+        logs.mkdir(parents=True)
+        (logs / "issue-1-attempt-1.usage.json").write_text(json.dumps({"totalNanoAiu": 2499750000}))
+        (logs / "issue-2-attempt-1.usage.json").write_text(json.dumps({"totalNanoAiu": 1000000000}))
+        (logs / "issue-3-attempt-1.usage.json").write_text("not json")
+        self.run_script("issues_state.py", "engine", "--model", "m", "--effort", "high")
+        self.assertNotIn("credits", self.run_script("issues_state.py", "status").stdout)
+        self.run_script("issues_state.py", "engine", "--model", "m", "--effort", "high",
+                        "--engine", "copilot")
+        out = self.run_script("issues_state.py", "status").stdout
+        self.assertIn("credits    : 3.50 AI credits spent so far\n", out)
+        self.assertLess(out.index("model      :"), out.index("credits    :"))
+
     def test_attempt_undo_takes_one_back_and_stops_at_zero(self):
         self.init()
         self.run_script("issues_state.py", "attempt", "1")

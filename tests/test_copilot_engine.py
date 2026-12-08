@@ -234,7 +234,8 @@ class CopilotCommandLine(CopilotCase):
         self.assertNotIn("--resume", found)
         self.assert_no_claude_flags(call)
         self.assertEqual(set(found), {"-p", "--model", "--reasoning-effort", "--allow-all",
-                                      "--no-ask-user", "--session-id"})
+                                      "--no-ask-user", "--session-id", "--usage-output-file"})
+        self.assertNotIn("--max-ai-credits", found)
 
     def test_a_dependent_issue_and_a_retry_resume_the_conversation(self):
         self.copilot_run("--no-interview", "1", "2",
@@ -465,6 +466,203 @@ class CopilotPrompts(CopilotCase):
         self.assertNotIn("--no-ask-user", call)
         self.assertIn("--allow-all", call)
         self.assert_no_claude_flags(call)
+
+
+class CopilotUsage(CopilotCase):
+    """The cap, what each session spent, and the limits that are recognised when hit."""
+
+    WEEKLY = "You've reached your weekly rate limit. Your limit resets on Monday."
+    SESSION = "You've hit your session rate limit. Try again in 4 hours."
+
+    def setUp(self):
+        super().setUp()
+        self.halt_file = self.home / "usage-guard.halt"
+
+    def attempts(self, number="1"):
+        return self.state()["attempts"].get(number, 0)
+
+    def say(self, *lines):
+        return {"FAKE_COPILOT_SAY": json.dumps(list(lines))}
+
+    # ---- the cap
+
+    def test_the_cap_goes_to_every_non_interactive_session(self):
+        self.configure({"copilot_max_credits": 200})
+        self.copilot_run("--pr", "--no-interview", "1", check=True)
+        calls = self.copilot_calls()
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            self.assertEqual(options(call)["--max-ai-credits"], "200")
+
+    def test_without_a_cap_there_is_no_flag(self):
+        self.copilot_run("--pr", "--no-interview", "1", check=True)
+        for call in self.copilot_calls():
+            self.assertNotIn("--max-ai-credits", call)
+
+    def test_a_cap_below_the_least_copilot_accepts_is_refused(self):
+        for value in (29, 0, "50", True, 12.5):
+            with self.subTest(value=value):
+                self.write_config({"test_command": "true", "copilot_max_credits": value})
+                out = self.run_script("pilot_config.py", "check", check=False)
+                self.assertNotEqual(out.returncode, 0)
+                self.assertIn("copilot_max_credits", out.stdout + out.stderr)
+        self.write_config({"test_command": "true", "copilot_max_credits": 30})
+        self.assertEqual(self.run_script("pilot_config.py", "check", check=False).returncode, 0)
+
+    def test_the_cap_has_no_effect_on_a_claude_run(self):
+        self.configure({"copilot_max_credits": 200})
+        self.run_driver("--no-interview", "1", check=True)
+        self.assertNotIn("--max-ai-credits", self.claude_calls()[0])
+        self.assertNotIn("--usage-output-file", self.claude_calls()[0])
+
+    # ---- what a session spent
+
+    def test_every_session_writes_its_usage_next_to_its_log(self):
+        self.copilot_run("--pr", "--no-interview", "1", env=self.plan("touch", "done"),
+                         check=True)
+        logs = self.home / "logs" / "issues-1"
+        calls = self.copilot_calls()
+        self.assertEqual(len(calls), 3)
+        files = [options(call)["--usage-output-file"] for call in calls]
+        self.assertEqual(files, [str(logs / "issue-1-attempt-1.usage.json"),
+                                 str(logs / "issue-1-attempt-2.usage.json"),
+                                 str(logs / "pull-request.usage.json")])
+
+    def test_the_credits_spent_are_in_the_log_the_output_and_status(self):
+        out = self.copilot_run("--no-interview", "1", check=True,
+                               env={"FAKE_COPILOT_NANO": json.dumps([2499750000])})
+        self.assertIn("2.50 AI credits", out.stdout)
+        log = (self.home / "logs" / "issues-1" / "issue-1-attempt-1.log").read_text()
+        self.assertIn("2.50 AI credits", log)
+        status = self.run_script("issues_state.py", "status").stdout
+        self.assertIn("credits    : 2.50 AI credits spent so far", status)
+
+    def test_status_adds_up_the_sessions_of_the_run(self):
+        self.copilot_run("--no-interview", "1", "3", check=True,
+                         env={"FAKE_COPILOT_NANO": json.dumps([2000000000, 1250000000])})
+        self.assertIn("3.25 AI credits", self.run_script("issues_state.py", "status").stdout)
+
+    def test_a_missing_usage_file_is_not_an_error_and_says_nothing(self):
+        out = self.copilot_run("--no-interview", "1", check=True,
+                               env={"FAKE_COPILOT_NO_USAGE": "1"})
+        self.assertNotIn("AI credits", out.stdout)
+        self.assertNotIn("credits", self.run_script("issues_state.py", "status").stdout)
+
+    def test_a_claude_run_reports_no_credits(self):
+        out = self.run_driver("--no-interview", "1", check=True)
+        self.assertNotIn("AI credits", out.stdout)
+        self.assertNotIn("credits", self.run_script("issues_state.py", "status").stdout)
+
+    # ---- limits
+
+    def test_a_weekly_limit_halts_the_run_without_blocking_or_counting_an_attempt(self):
+        out = self.copilot_run("--no-interview", "1", "3",
+                               env={**self.plan("nothing"), **self.say(self.WEEKLY)})
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertEqual(len(self.copilot_calls()), 1)
+        state = self.state()
+        self.assertEqual(state["status"]["1"], "pending")
+        self.assertIsNone(state.get("blocked"))
+        self.assertEqual(self.attempts(), 0)
+        self.assertIn("weekly rate limit", self.halt_file.read_text())
+        self.assertIn("halted this run", out.stderr)
+        self.assertIn("--resume", out.stderr)
+
+    def test_an_exhausted_plan_halts_too(self):
+        for line in ("Plan: 100% used, resets 2027-01-01", "Error: premium request quota exceeded",
+                     "Your monthly quota has been exhausted."):
+            with self.subTest(line=line):
+                self.start_over("issues-1")
+                self.halt_file.unlink(missing_ok=True)
+                self.copilot_log.unlink(missing_ok=True)
+                pathlib.Path(self.env["FAKE_CLAUDE_COUNTER"]).unlink(missing_ok=True)
+                out = self.copilot_run("--no-interview", "1",
+                                       env={**self.plan("nothing"), **self.say(line)})
+                self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+                self.assertTrue(self.halt_file.exists())
+                self.assertEqual(self.state()["status"]["1"], "pending")
+
+    def test_after_a_halt_resume_goes_on_once_it_is_cleared(self):
+        self.copilot_run("--no-interview", "1", env={**self.plan("nothing"), **self.say(self.WEEKLY)})
+        out = self.run_driver("--resume", env={"ISSUE_PILOT_ENGINE": "copilot"})
+        self.assertEqual(out.returncode, 1)          # still halted: nothing launched
+        self.assertEqual(len(self.copilot_calls()), 1)
+        self.halt_file.unlink()
+        self.run_driver("--resume", check=True)
+        self.assertEqual(self.state()["status"]["1"], "done")
+
+    def test_a_session_limit_waits_and_resumes_the_same_conversation(self):
+        out = self.copilot_run("--no-interview", "1", check=True,
+                               env={**self.plan("nothing", "done"), **self.say(self.SESSION),
+                                    "ISSUE_PILOT_RATE_LIMIT_WAIT": "0"})
+        first, second = self.copilot_calls()
+        self.assertEqual(options(second)["--resume"], options(first)["--session-id"])
+        self.assertTrue(self.prompt_of(first).startswith("issue-pilot item: 1\n"))
+        self.assertFalse(self.prompt_of(second).startswith("issue-pilot item:"))
+        self.assertEqual(self.state()["status"]["1"], "done")
+        self.assertEqual(self.attempts(), 1)             # the wait was not an attempt
+        self.assertIn("session rate limit", out.stdout)
+        self.assertIn("not an attempt", out.stdout)
+        self.assertTrue((self.home / "logs" / "issues-1" / "issue-1-attempt-1-wait1.log").exists())
+        self.assertFalse(self.halt_file.exists())
+
+    def test_the_wait_is_the_configured_number_of_seconds(self):
+        # Observable through the message, since nothing may sleep in a test.
+        out = self.copilot_run("--no-interview", "1", check=True,
+                               env={**self.plan("nothing", "done"), **self.say(self.SESSION),
+                                    "ISSUE_PILOT_RATE_LIMIT_WAIT": "0"})
+        self.assertIn("waiting 0s", out.stdout)
+
+    def test_a_wait_is_not_a_stale_attempt(self):
+        # Three sessions that changed nothing, each for a limit, are not "no progress".
+        self.copilot_run("--no-interview", "1", check=True,
+                         env={**self.plan("nothing", "nothing", "nothing", "done"),
+                              **self.say(*[self.SESSION] * 3),
+                              "ISSUE_PILOT_RATE_LIMIT_WAIT": "0"})
+        self.assertEqual(self.state()["status"]["1"], "done")
+        self.assertEqual(len(self.copilot_calls()), 4)
+
+    def test_after_the_allowed_waits_the_run_halts(self):
+        out = self.copilot_run("--no-interview", "1",
+                               env={**self.plan(*["nothing"] * 10), **self.say(*[self.SESSION] * 10),
+                                    "ISSUE_PILOT_RATE_LIMIT_WAIT": "0",
+                                    "ISSUE_PILOT_RATE_LIMIT_RETRIES": "2"})
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertEqual(len(self.copilot_calls()), 3)        # the first, and two waits
+        self.assertTrue(self.halt_file.exists())
+        self.assertEqual(self.state()["status"]["1"], "pending")
+        self.assertIsNone(self.state().get("blocked"))
+        self.assertEqual(self.attempts(), 0)
+
+    def test_a_limit_quoted_early_in_a_long_transcript_is_not_one(self):
+        filler = "\n".join("working %d" % i for i in range(300))
+        out = self.copilot_run("--no-interview", "1", check=True,
+                               env={**self.plan("touch", "done"),
+                                    **self.say(self.WEEKLY + "\n" + filler),
+                                    "ISSUE_PILOT_RATE_LIMIT_WAIT": "0"})
+        self.assertFalse(self.halt_file.exists())
+        self.assertEqual(len(self.copilot_calls()), 2)
+        self.assertNotIn("rate limit on", out.stdout)
+
+    def test_a_finished_issue_is_never_taken_for_a_limit(self):
+        self.copilot_run("--no-interview", "1", check=True,
+                         env={**self.plan("done"), **self.say(self.WEEKLY)})
+        self.assertFalse(self.halt_file.exists())
+        self.assertEqual(self.state()["status"]["1"], "done")
+
+    def test_none_of_it_happens_on_the_claude_engine(self):
+        # A `claude` that prints the very words: the driver does not look for them.
+        real = self.bindir / "claude"
+        real.rename(self.bindir / "claude-real")
+        real.write_text('#!/bin/sh\necho "%s"\nexec "%s/claude-real" "$@"\n'
+                        % (self.WEEKLY, self.bindir))
+        real.chmod(0o755)
+        out = self.run_driver("--no-interview", "1", env=self.plan("touch", "done"),
+                              check=True)
+        self.assertFalse(self.halt_file.exists())
+        self.assertEqual(len(self.claude_calls()), 2)
+        self.assertNotIn("rate limit on", out.stdout)
+        self.assertEqual(self.copilot_calls(), [])
 
 
 if __name__ == "__main__":

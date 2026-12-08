@@ -162,8 +162,10 @@ refusals (an empty `/issue-pilot:plan`, say) as an instruction, because Copilot
 does not block a prompt the way Claude Code does. The autonomous run started
 from Copilot CLI is driven by `copilot` itself (see
 [Choosing the engine](#choosing-the-engine)), with its own model settings. What
-does not work yet: the usage guard reads Claude's usage windows, so a Copilot
-run is not guarded against its plan's limits.
+does not work yet: Copilot's Session and Weekly rate limits cannot be read in
+advance, so the usage guard protects a Copilot run's monthly AI-credit budget and
+recognises those limits only when they are hit (see
+[the usage guard on Copilot CLI](#on-copilot-cli)).
 
 ## Update
 
@@ -588,11 +590,62 @@ prints `{"error": ...}` instead, and the guard lets every call through.
 | `USAGE_GUARD_THRESHOLD` | `70` | Percent of a short window at which to start waiting. |
 | `USAGE_GUARD_LONG_THRESHOLD` | `90` | Percent of a long (weekly) window at which to halt. |
 | `USAGE_GUARD_LONG_ACTION` | `halt` | `halt`, `warn` or `ignore`. |
-| `USAGE_GUARD_SOURCE` | `auto` | `auto`, `headers` or `oauth`: which reading to take (see above). |
+| `USAGE_GUARD_SOURCE` | `auto` | `auto`, `headers`, `oauth` or `copilot`: which reading to take (see above). |
+| `USAGE_GUARD_GITHUB_API` | `https://api.github.com` | Base URL of the Copilot plan reading (tests, GitHub Enterprise). |
+| `ISSUE_PILOT_RATE_LIMIT_WAIT` | `1800` | Seconds the driver waits after a Copilot rate limit that is not the weekly or plan one. |
+| `ISSUE_PILOT_RATE_LIMIT_RETRIES` | `4` | Such waits on one issue before the run halts. |
 | `USAGE_GUARD_OAUTH_RETRY` | `86400` | Seconds to leave `/api/oauth/usage` alone after a 401/403 (a 429 uses its own `retry-after`). Only in `auto`. |
 | `USAGE_GUARD_INTERVAL` | `300` | Seconds between real measurements. |
 | `USAGE_GUARD_MAX_WAIT` | `21600` | Longest single sleep, and the line between a short and a long window. |
 | `USAGE_GUARD_MODEL` | `claude-haiku-4-5-20251001` | Model used for the probe. |
+
+### On Copilot CLI
+
+A run on GitHub Copilot CLI (see [Choosing the engine](#choosing-the-engine))
+spends the plan's AI credits, not Claude's windows, so the guard reads those
+instead: with `ISSUE_PILOT_ENGINE=copilot` (the driver sets it), or with no engine
+set and Copilot as the host (`USAGE_GUARD_SOURCE=copilot` pins it), it takes the
+plan's monthly budget as one more long window, called `plan`, from
+`GET /copilot_internal/user` — what `gh api /copilot_internal/user` reaches. The
+token is the first of `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` that
+is set, else `gh`'s own login; it is never on a command line or in the log. The
+window resets on the plan's billing date, so it is a long one: the same
+`USAGE_GUARD_LONG_THRESHOLD` (90%) and `USAGE_GUARD_LONG_ACTION` apply, and past
+the threshold the run is halted. The Claude code is not reached on this path, and
+no Claude credential is looked for. `--check` reports the source
+`copilot_plan`.
+
+A refusal reaches the model with its explanation: under Copilot exit 2 blocks the
+call but the model sees only the exit code, so the guard exits 0 and prints the
+JSON a Copilot hook can deny a call with (`permissionDecision: deny` and the
+explanation as its reason). Under Claude Code the refusal is the same exit 2 and
+stderr as before. The Copilot part lives in `hooks/usage-guard-copilot.sh`, read
+only on this path.
+
+What the driver adds on the Copilot engine:
+
+- **A cap per session**, if you want one: `copilot_max_credits` (30 or more) gives
+  every non-interactive session `--max-ai-credits`. It is soft — the response that
+  crosses it finishes, the next model call is blocked — and off by default, since
+  a cap that is too low kills a legitimate long issue.
+- **What each session spent**: every session writes `--usage-output-file` next to
+  its log, the driver prints the credits after it, and `/issue-pilot:status`
+  shows the run's total.
+- **Limits recognised when hit.** A session that ends with its issue unfinished
+  and a weekly rate limit or an exhausted plan at the end of its output (the last
+  200 lines) halts the run — a halt on record, exit 1, the issue still pending and
+  no attempt used; `--resume` continues once it is cleared. Any other rate limit
+  (the session limit, the limit for a model) waits `ISSUE_PILOT_RATE_LIMIT_WAIT`
+  seconds (1800) and resumes the same conversation, at most
+  `ISSUE_PILOT_RATE_LIMIT_RETRIES` times (4) on one issue, and then halts; a wait
+  is not an attempt.
+
+What it cannot do: Copilot's Session and Weekly rate limits cannot be read in
+advance — the CLI keeps them to itself — so they are only recognised once hit,
+by the messages above. The budget reading relies on an endpoint GitHub does not
+document; if it changes the guard has no reading and blocks nothing (`--check`
+says why). With `continueOnAutoMode` on in Copilot's own settings, Copilot may
+switch models on a rate limit instead of failing.
 
 ## Configuration
 
@@ -629,6 +682,7 @@ Every setting can be overridden for a single run by an environment variable
 | `effort` | `high` | Effort level of those sessions when the engine is `claude`. |
 | `copilot_model` | `claude-sonnet-5.5` | Model of the autonomous sessions when the engine is `copilot` (a full id; `copilot help config` lists them). `model` is not read there. |
 | `copilot_effort` | `high` | Reasoning effort of those sessions when the engine is `copilot`; `off` sends none, for a model that has no effort setting. `effort` is not read there. |
+| `copilot_max_credits` | none | Cap, in AI credits (30 or more), on each non-interactive session when the engine is `copilot` (`--max-ai-credits`; soft). No cap by default. |
 | `max_attempts` | `3` | Attempts on one issue before the run stops. |
 | `pr_draft` | `false` | Open the final pull request as a draft. |
 | `issue_labels` | `[]` | Labels applied to issues opened by `/issue-pilot:plan`. |

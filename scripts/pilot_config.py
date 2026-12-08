@@ -60,6 +60,7 @@ DEFAULTS = {
     "effort": ("high", "Effort level of those sessions when the engine is claude."),
     "copilot_model": ("claude-sonnet-5.5", "Model of the autonomous sessions when the engine is copilot (a full id, see `copilot help config`); model is not read there."),
     "copilot_effort": ("high", "Reasoning effort of those sessions when the engine is copilot; `off` sends none (for a model that has no effort setting); effort is not read there."),
+    "copilot_max_credits": (None, "Cap, in AI credits (30 or more), on each non-interactive session when the engine is copilot (--max-ai-credits). Default: no cap."),
     "max_attempts": (3, "Attempts on one issue before the run stops."),
     "pr_draft": (False, "Open the final pull request as a draft."),
     "issue_labels": ([], "Labels applied to issues opened by /issue-pilot:plan."),
@@ -71,6 +72,7 @@ DEFAULTS = {
 }
 
 ENGINES = ("claude", "copilot")
+MIN_COPILOT_CREDITS = 30
 TRACKERS = ("github", "local")
 LANDINGS = ("pull_request", "merge", "push", "branch")
 
@@ -602,6 +604,12 @@ def validate_data(data, path):
     if "engine" in data and data["engine"] not in ENGINES:
         problems.append("%s: engine is %r; it must be one of %s"
                         % (path, data["engine"], ", ".join(ENGINES)))
+    if "copilot_max_credits" in data:
+        credits = data["copilot_max_credits"]
+        if not isinstance(credits, int) or isinstance(credits, bool) or credits < MIN_COPILOT_CREDITS:
+            problems.append("%s: copilot_max_credits is %r; it must be a whole number of AI credits, "
+                            "%d or more (the least Copilot CLI accepts), or be left out for no cap"
+                            % (path, credits, MIN_COPILOT_CREDITS))
     if "tracker" in data and data["tracker"] not in TRACKERS:
         problems.append("%s: tracker is %r; it must be one of %s"
                         % (path, data["tracker"], ", ".join(TRACKERS)))

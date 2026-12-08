@@ -40,6 +40,14 @@
 # print the same '<window> <percent> <seconds-until-reset>' lines, so the
 # decision below is shared whatever produced the reading.
 #
+# Under GitHub Copilot CLI (ISSUE_PILOT_ENGINE=copilot, or a Copilot host when
+# that is unset; USAGE_GUARD_SOURCE=copilot pins it) none of the above applies:
+# the session spends the plan's AI-credit budget, not Claude's windows, so the
+# reading is that budget as one more long window called `plan`
+# (hooks/usage-guard-copilot.sh, sourced only then), and a refusal reaches the
+# model as the JSON a Copilot hook can use to deny a call, because exit 2 there
+# loses the explanation.  Under Claude Code none of that code is reached.
+#
 # Modes:
 #   usage-guard.sh            hook mode: measure, then wait or halt
 #   usage-guard.sh --check    probe now regardless of the interval, print one JSON
@@ -58,7 +66,7 @@ LONG_THRESHOLD="${USAGE_GUARD_LONG_THRESHOLD:-90}" # percent of a long one
 LONG_ACTION="${USAGE_GUARD_LONG_ACTION:-halt}"    # halt | warn | ignore
 CHECK_INTERVAL="${USAGE_GUARD_INTERVAL:-300}"     # seconds between real checks
 MAX_WAIT="${USAGE_GUARD_MAX_WAIT:-21600}"         # longest single sleep (6 h)
-SOURCE_MODE="${USAGE_GUARD_SOURCE:-auto}"         # auto | headers | oauth
+SOURCE_MODE="${USAGE_GUARD_SOURCE:-auto}"         # auto | headers | oauth | copilot
 OAUTH_RETRY="${USAGE_GUARD_OAUTH_RETRY:-86400}"   # seconds to leave the usage endpoint alone after a 401/403
 case "$OAUTH_RETRY" in ''|*[!0-9]*) OAUTH_RETRY=86400 ;; esac
 PROBE_MODEL="${USAGE_GUARD_MODEL:-claude-haiku-4-5-20251001}"
@@ -72,6 +80,9 @@ OAUTH_SKIP="$PILOT_HOME/usage-guard.oauth-skip"    # the usage endpoint's refusa
 HALT="$PILOT_HOME/usage-guard.halt"
 LOG="$PILOT_HOME/usage-guard.log"
 mkdir -p "$PILOT_HOME" 2>/dev/null || true
+GUARD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HOST_SCRIPT="$GUARD_DIR/../scripts/pilot_host.py"
+COPILOT_PART="$GUARD_DIR/usage-guard-copilot.sh"
 
 MODE=hook
 case "${1:-}" in
@@ -85,20 +96,55 @@ log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >>"$LOG"; }
 
 now=$(date +%s)
 
-# A halt already on record is final for the sessions of an autonomous run: they
-# stop at the very next tool call, before spending another five minutes of a
-# window that is nearly gone.  An interactive session is left alone -- a person
-# can see the halt in /issue-pilot:status and decide for themselves.  The
-# run driver marks its sessions with ISSUE_PILOT_RUN.
-if [ "$MODE" = hook ] && [ -n "${ISSUE_PILOT_RUN:-}" ] && [ -r "$HALT" ]; then
-  cat >&2 <<MSG
+# ------------------------------------------------------------- the refusals
+# What the model is told when a call is blocked.  Under Claude Code it is
+# printed on stderr with exit 2, which is how that host delivers it.  Under
+# Copilot exit 2 blocks the call but the text is lost, so there the same text
+# goes out as the JSON a Copilot hook can deny a call with (copilot_refuse, in
+# the Copilot part); the wording is shared.
+recorded_halt_text() {
+  cat <<MSG
 issue-pilot usage guard: this run is halted -- $(cat "$HALT")
 
 Stop working on this issue now. Do not retry, do not try other tools: every
 call will be refused until the window resets and the halt is cleared with
 $0 --clear
 MSG
+}
+
+new_halt_text() {
+  cat <<MSG
+issue-pilot usage guard: $halt_reason
+
+This window cannot be waited out, so the guard stopped here instead of
+exhausting it.  Stop the current run, report this, and do not retry.
+Clear it with: $0 --clear
+MSG
+}
+
+# Whether Copilot launched this hook.  Only a positive answer counts: a missing
+# pilot_host.py, an error, or anything else is the Claude path.
+hook_host_is_copilot() {
+  [ -r "$HOST_SCRIPT" ] && [ "$(python3 "$HOST_SCRIPT" hook 2>/dev/null)" = copilot ]
+}
+
+refuse() {  # refuse <function that prints the text>
+  if hook_host_is_copilot && [ -r "$COPILOT_PART" ]; then
+    # shellcheck source=hooks/usage-guard-copilot.sh
+    . "$COPILOT_PART" && copilot_refuse "$("$1")"
+  fi
+  # Exit 2 is how a PreToolUse hook blocks a call and tells the model why.
+  "$1" >&2
   exit 2
+}
+
+# A halt already on record is final for the sessions of an autonomous run: they
+# stop at the very next tool call, before spending another five minutes of a
+# window that is nearly gone.  An interactive session is left alone -- a person
+# can see the halt in /issue-pilot:status and decide for themselves.  The
+# run driver marks its sessions with ISSUE_PILOT_RUN.
+if [ "$MODE" = hook ] && [ -n "${ISSUE_PILOT_RUN:-}" ] && [ -r "$HALT" ]; then
+  refuse recorded_halt_text
 fi
 
 if [ "$MODE" = hook ]; then
@@ -106,6 +152,41 @@ if [ "$MODE" = hook ]; then
   case "$last" in ''|*[!0-9]*) last=0 ;; esac
   (( now - last < CHECK_INTERVAL )) && exit 0
   echo "$now" >"$STATE"
+fi
+
+# ------------------------------------------------------- which reading to take
+# Decided after the interval gate, so the common case (a call inside the
+# interval) costs a Claude session nothing new.  The Claude reading is the
+# default and the answer to every doubt: Copilot is entered only on a positive
+# answer -- USAGE_GUARD_SOURCE=copilot, ISSUE_PILOT_ENGINE=copilot, or, with no
+# engine set, a Copilot host (pilot_host.py: `hook` in hook mode, `shell` in
+# --check).  ISSUE_PILOT_ENGINE=claude, and a source pinned to the Claude
+# readings, always mean Claude.
+USE_COPILOT=0
+case "$SOURCE_MODE" in
+  copilot) USE_COPILOT=1 ;;
+  auto)
+    case "${ISSUE_PILOT_ENGINE:-}" in
+      copilot) USE_COPILOT=1 ;;
+      "")
+        if [ -r "$HOST_SCRIPT" ]; then
+          [ "$MODE" = hook ] && question=hook || question=shell
+          [ "$(python3 "$HOST_SCRIPT" "$question" 2>/dev/null)" = copilot ] && USE_COPILOT=1
+        fi
+        ;;
+    esac
+    ;;
+esac
+if [ "$USE_COPILOT" = 1 ]; then
+  if [ -r "$COPILOT_PART" ]; then
+    # shellcheck source=hooks/usage-guard-copilot.sh
+    . "$COPILOT_PART"
+  else
+    # No Copilot reading without its part: let the call through, as for any
+    # other way of not being able to read.
+    [ "$MODE" = check ] && echo '{"error":"the Copilot part of the guard (usage-guard-copilot.sh) is missing"}'
+    exit 0
+  fi
 fi
 
 # ------------------------------------------------------------------ the token
@@ -118,6 +199,10 @@ fi
 # keeps its credentials in the Keychain instead (there is no credentials file),
 # so that is the last resort, tried only when nothing above produced a token.
 token="${CLAUDE_CODE_OAUTH_TOKEN:-}"
+# The Copilot reading has its own credentials (probe_copilot): with it, no
+# Claude credential is looked for.  A placeholder is all the discovery below
+# needs to be skipped, and it is never sent anywhere.
+[ "$USE_COPILOT" = 1 ] && token=copilot
 
 if [ -z "$token" ]; then
   for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
@@ -423,6 +508,7 @@ for name, (pct, left) in found.items():
 measure() {
   local rc skip
   : >"$SRC_FILE"; : >"$REASON_FILE"
+  if [ "$USE_COPILOT" = 1 ]; then probe_copilot; return 0; fi
   case "$SOURCE_MODE" in
     headers) probe ;;
     oauth)   probe_oauth ;;
@@ -527,6 +613,7 @@ for _ in 1 2 3; do
   [ -n "$readings" ] || exit 0
   case "$(cat "$SRC_FILE" 2>/dev/null)" in
     oauth_usage) log "reading via oauth usage" ;;
+    copilot_plan) log "reading via copilot plan" ;;
     *)           log "reading via headers" ;;
   esac
 
@@ -551,15 +638,7 @@ for _ in 1 2 3; do
   if [ -n "$halt_reason" ]; then
     printf '%s\n' "$halt_reason" >"$HALT"
     log "halting: $halt_reason"
-    # Exit 2 is how a PreToolUse hook blocks a call and tells the model why.
-    cat >&2 <<MSG
-issue-pilot usage guard: $halt_reason
-
-This window cannot be waited out, so the guard stopped here instead of
-exhausting it.  Stop the current run, report this, and do not retry.
-Clear it with: $0 --clear
-MSG
-    exit 2
+    refuse new_halt_text
   fi
 
   (( ok == 1 )) && exit 0
