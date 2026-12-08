@@ -21,6 +21,9 @@ ROOT = HERE.parent
 SCRIPTS = ROOT / "scripts"
 STUBS = HERE / "stubs"
 
+# What a host leaves in the environment of whatever it launches.
+HOST_MARKERS = ("COPILOT_CLI", "CLAUDECODE")
+
 
 class PilotTestCase(unittest.TestCase):
     """A temporary repository, a private ISSUE_PILOT_HOME, and fake tools."""
@@ -85,6 +88,14 @@ class PilotTestCase(unittest.TestCase):
         for key in list(self.env):
             if key.startswith("ISSUE_PILOT_") and key != "ISSUE_PILOT_HOME":
                 del self.env[key]
+        # The suite may be started from inside a Claude Code or a Copilot CLI
+        # session, which leaves its host markers (and the engine choice) in the
+        # environment.  None of that may reach the scripts under test: a test
+        # that wants a marker sets it explicitly.
+        for key in list(self.env):
+            if key in HOST_MARKERS or key.startswith("COPILOT_"):
+                del self.env[key]
+        self.env.pop("ISSUE_PILOT_ENGINE", None)
 
     def path_without_gh(self):
         """A PATH with the stubs, git, python3, bash and coreutils, and no `gh`."""

@@ -6,8 +6,23 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/pilot_host.py`, the single place that decides which host code is
+  running under (Claude Code or GitHub Copilot CLI), with Claude as the default
+  for any doubt, and `tests/test_claude_contract.py`, which pins what Claude Code
+  users get from the plugin (driver command lines and prompts, hooks, commands,
+  installer). Nothing calls the host detection yet; this is groundwork and
+  changes no behaviour.
+
 ### Changed
 
+- The Claude-specific half of the driver (the `claude` prerequisite and
+  credentials checks, the autonomy rules, the retry prompt and the three
+  `claude` calls) moved, unchanged, to `scripts/engines/claude.sh`, behind
+  functions the driver calls. A "Hosts and engines" section in `CONTRIBUTING.md`
+  states the rules. The tests no longer inherit `COPILOT_CLI`, `CLAUDECODE` or
+  `COPILOT_*` from the environment they are started from.
 - The home page and the README's introduction are rewritten to make the case for
   the plugin. They now state that the plan and the run use different models (the
   interactive session's for `/issue-pilot:plan`, the `model` of

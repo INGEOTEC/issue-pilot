@@ -115,10 +115,25 @@ if [[ $FIX -eq 1 && ( ${#ARGS[@]} -gt 0 || $RESUME -eq 1 || $PLAN_ONLY -eq 1 ) ]
   exit 2
 fi
 
+# --------------------------------------------------------------- the engine
+# Everything specific to the tool that runs the sessions (`claude`) lives in
+# scripts/engines/<engine>.sh, behind functions the driver calls whichever the
+# engine is.  Look for the file before anything is created or touched, so a
+# broken install fails here and not on the first issue.
+ENGINE=claude
+ENGINE_FILE="$SCRIPTS/engines/$ENGINE.sh"
+if [[ ! -f "$ENGINE_FILE" ]]; then
+  echo "error: the engine file $ENGINE_FILE is missing; reinstall issue-pilot." >&2
+  exit 78
+fi
+# shellcheck source=/dev/null
+source "$ENGINE_FILE"
+
 # --------------------------------------------------------------- prerequisites
-for tool in git claude python3; do
+for tool in git python3; do
   command -v "$tool" >/dev/null 2>&1 || { echo "error: \`$tool\` is not installed or not on PATH." >&2; exit 78; }
 done
+engine_prerequisites
 
 # The project's configuration is not optional.  A run has nobody to ask what
 # green means, so it is decided once, in writing, before anything starts.
@@ -147,46 +162,9 @@ if [[ $PLAN_ONLY -eq 0 && ! -f "$ITEM_PROMPT" ]]; then
 fi
 
 # --------------------------------------------------------------- authentication
-# Every issue runs in a `claude` subprocess, which needs credentials of its own.
-# Two ways those go missing even though you are logged in: CLAUDE_CODE_OAUTH_TOKEN
-# lives in ~/.bashrc, which a non-interactive shell never reads; and Claude Code
-# strips that variable from the environment it gives its own Bash tool, so a
-# driver launched from inside a session inherits nothing.  Recover just that one
-# export instead of sourcing the whole rc file.
-if [[ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]]; then
-  for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
-    [[ -r "$rc" ]] || continue
-    token_line="$(grep -hE '^[[:space:]]*export[[:space:]]+CLAUDE_CODE_OAUTH_TOKEN=' "$rc" | tail -1 || true)"
-    [[ -n "$token_line" ]] && { eval "$token_line"; break; }
-  done
-fi
-
-# On macOS `claude login` keeps the login in the Keychain, not in a file, so
-# there is no ~/.claude/.credentials.json to find.  Probe for the item without
-# -w: whether it exists is all that matters, and its secret is never read.
-keychain_has_credentials() {
-  [[ "$(uname -s 2>/dev/null)" == "Darwin" ]] || return 1
-  command -v security >/dev/null 2>&1 || return 1
-  security find-generic-password -s "Claude Code-credentials" >/dev/null 2>&1
-}
-
-if [[ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" && -z "${ANTHROPIC_API_KEY:-}" \
-      && ! -f "$HOME/.claude/.credentials.json" ]] && ! keychain_has_credentials; then
-  cat >&2 <<'MSG'
-error: no credentials for the `claude` subprocesses this driver launches.
-
-  Found no CLAUDE_CODE_OAUTH_TOKEN, no ANTHROPIC_API_KEY, no
-  ~/.claude/.credentials.json and, on macOS, no `Claude Code-credentials` item
-  in the Keychain.  Being logged in inside a Claude Code session is not enough:
-  that token is not exported to subprocesses.
-
-  Fix it with one of:
-    claude login
-    claude setup-token
-    export CLAUDE_CODE_OAUTH_TOKEN=...      (or put it in ~/.bashrc)
-MSG
-  exit 78
-fi
+# Every issue runs in a subprocess of the engine's tool, which needs credentials
+# of its own; the engine says what it looks for and what to do when it finds none.
+engine_credentials
 
 # Every `claude` this driver launches, and every hook inside it, can see this.
 # The usage guard uses it to tell an autonomous session from an interactive one
@@ -194,40 +172,11 @@ fi
 export ISSUE_PILOT_RUN=1
 
 # ------------------------------------------------- the rule that keeps a run alive
-# Both observed failures of this driver were the same one: the model started a
-# long job with run_in_background and then ENDED ITS TURN to wait for the
-# completion notification.  Under `claude -p` a finished turn is a finished
-# process, so the session exited, the harness killed the background job
-# ("N background shell command tasks didn't finish before the previous session
-# ended"), and hours of finished-but-uncommitted work were left on the floor.
-# Interactively that pattern is right; here it is fatal, and no command file
-# says so.  Say it in the system prompt, where every autonomous session sees it
-# regardless of which command it is running.
-AUTONOMY_RULES=$(cat <<'RULES'
-You are in an autonomous, non-interactive run (`claude -p`). Nobody is watching,
-nobody will answer a question, and nobody will restart this if it dies.
-
-HARD RULE: if you end your turn, the process ends. The session dies and EVERY
-process you started in the background is killed at that instant. So NEVER end
-your turn in order to "wait" for something. In particular, do not finish a turn
-saying "I'll wait for the notification", "waiting for it to finish" or "I'll
-pick this up when it completes": that is not a pause, it is the end of the run.
-
-To wait for a long command, in order of preference:
-  1. Run it in the foreground with the Bash tool's `timeout` (up to 600000 ms).
-  2. If you already started it with run_in_background, wait on it with
-     TaskOutput(task_id, block=true, timeout=600000), calling it again as many
-     times as it takes until the command finishes.
-  3. If it runs longer than that, make it resumable (write to a log and a
-     sentinel file with `nohup`) and keep making tool calls while you check the
-     sentinel; do not stop making tool calls.
-Foreground `sleep` is blocked by the harness: do not try to work around it, use
-the options above.
-
-Commit as soon as the tests for the issue are green, BEFORE any optional
-polish, so that an unexpected death does not take finished work with it.
-RULES
-)
+# Every autonomous session is told, in its system prompt, never to end its turn
+# to wait for a background process: under a non-interactive run a finished turn
+# is a finished process, and the work in flight dies with it.  The wording
+# belongs to the engine (engine_autonomy_rules).
+AUTONOMY_RULES="$(engine_autonomy_rules)"
 
 # The run commits as it goes, so anything already in the tree -- modified or
 # untracked -- would end up inside its commits, attributed to an issue it has
@@ -508,11 +457,9 @@ if [[ $RESUME -eq 0 && $FIX -eq 0 ]]; then
     notes_file="$(python3 "$CONFIG" notes-file --fresh "${ARGS[@]}")"
 
     echo "=== phase 1: reading every issue and asking what it needs (interactive) ==="
-    # Interactive on purpose, and the only interactive step of the run: the
-    # prompt goes as a positional argument rather than -p's payload, which is
-    # what lets this session talk to you.  It writes its conclusions to
-    # $notes_file and implements nothing.
-    claude "${CLAUDE_ARGS[@]}" --permission-mode acceptEdits "$(cat <<EOF
+    # Interactive on purpose, and the only interactive step of the run.  It
+    # writes its conclusions to $notes_file and implements nothing.
+    engine_session_interactive "$(cat <<EOF
 Phase 1 of an autonomous issue-pilot run over these issues: ${ARGS[*]}
 
 This is the ONLY chance to ask me anything in the whole run: after this session
@@ -637,28 +584,9 @@ while next_json=$(python3 "$STATE" next); do
       prompt="${prompt//\{\{ROOT\}\}/$ROOT}"
     else
       # A session that exits with the issue still pending has almost always
-      # ended its turn while work was in flight, not hit a real blocker: the
-      # code is usually written, green and uncommitted.  Resuming the same
-      # conversation picks it up with all of that context intact.
-      prompt=$(cat <<EOF
-The previous session on $(label "$issue") ended WITHOUT marking it done and without
-declaring it blocked, so it died mid-task. The usual cause is ending the turn to
-wait for a background process: under \`claude -p\` that ends the session and
-kills that process.
-
-Pick $(label "$issue") up where it was left. Before anything else find out what is
-already done (\`git status\`, \`git log --oneline\`, the artifacts the issue
-produces) instead of redoing it. If a long process died half-way, start it again
-and WAIT for it without ending your turn (foreground Bash with a timeout, or
-TaskOutput with block=true).
-
-Finish the work: tests green, commit, comment on the issue, and
-\`python3 "$STATE" done $issue --commit "\$(git rev-parse HEAD)"\`.
-If there really is a blocker you cannot resolve, mark it with
-\`python3 "$STATE" block $issue --reason '...'\`
-instead of just ending your turn.
-EOF
-)
+      # ended its turn while work was in flight, not hit a real blocker.
+      # Resuming the same conversation picks it up with its context intact.
+      prompt="$(engine_retry_prompt "$(label "$issue")" "$issue" "$STATE")"
     fi
 
     # A fresh conversation gets a new id; anything else goes back to the one
@@ -678,10 +606,8 @@ EOF
     # No `|| true`: keep the exit code, and keep a log, so a dead run can be
     # read afterwards instead of guessed at.
     rc=0
-    claude -p "$prompt" "${CLAUDE_ARGS[@]}" --permission-mode acceptEdits \
-      --allowedTools "Bash Read Edit Write Glob Grep" "${session_args[@]}" \
-      --append-system-prompt "$AUTONOMY_RULES" 2>&1 | tee "$log" || rc=$?
-    echo "--- claude exited with status $rc (session ${session_args[1]})" | tee -a "$log"
+    engine_session_print "$prompt" "$log" "${session_args[@]}" || rc=$?
+    echo "--- $ENGINE_NAME exited with status $rc (session ${session_args[1]})" | tee -a "$log"
 
     status="$(status_of "$issue")"
     [[ "$status" == "done" ]] && break
@@ -774,9 +700,7 @@ if [[ $PUBLISHED -ne 0 ]]; then
 elif [[ $OPEN_PR -eq 1 ]]; then
   echo "=== opening the pull request ==="
   # The pull request needs the state and the git log, not anybody's context.
-  claude -p "/issue-pilot:pr" "${CLAUDE_ARGS[@]}" --permission-mode acceptEdits \
-    --session-id "$(new_session)" \
-    --append-system-prompt "$AUTONOMY_RULES" 2>&1 | tee "$LOGDIR/pull-request.log"
+  engine_session_pr "$LOGDIR/pull-request.log" "$(new_session)"
 else
   if [[ "$(cfg landing)" == pull_request || -z "$(cfg landing)" ]]; then
     echo "$DONE_WHAT; open the pull request with: /issue-pilot:pr"
