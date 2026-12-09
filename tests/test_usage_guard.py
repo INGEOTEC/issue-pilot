@@ -7,6 +7,7 @@ interesting branches without waiting five hours for a real window to fill.
 """
 import json
 import pathlib
+import shutil
 import subprocess
 import unittest
 
@@ -660,6 +661,302 @@ class UsageGuard(PilotTestCase):
         self.assertIn("source", text)
         self.assertIn("oauth_usage", text)
         self.assertIn("headers", text)
+
+
+class CopilotGuard(PilotTestCase):
+    """The guard under GitHub Copilot CLI: the plan's AI-credit budget as one
+    long window, and a refusal that reaches the model with its explanation.
+
+    Under Claude Code none of this is reached (tests/test_claude_contract.py and
+    the cases above pin that); these are new cases beside them, never edits.
+    """
+
+    TOKEN = "ghp_not-a-real-token-0123456789"
+
+    def setUp(self):
+        super().setUp()
+        self.install_stub("curl")
+        self.curl_log = self.home / "curl.log"
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.env.update({"USAGE_GUARD_INTERVAL": "0", "FAKE_CURL_LOG": str(self.curl_log),
+                         "ISSUE_PILOT_ENGINE": "copilot", "GH_TOKEN": self.TOKEN})
+        for name in ("COPILOT_GITHUB_TOKEN", "GITHUB_TOKEN"):
+            self.env.pop(name, None)
+
+    @property
+    def halt_file(self):
+        return self.home / "usage-guard.halt"
+
+    @staticmethod
+    def body(remaining=58.0, reset_in=20 * 86400, unlimited=False):
+        import datetime
+        when = (datetime.datetime.now(datetime.timezone.utc)
+                + datetime.timedelta(seconds=reset_in))
+        return json.dumps({
+            "quota_reset_date_utc": when.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+            "quota_snapshots": {
+                "chat": {"unlimited": True},
+                "completions": {"unlimited": True},
+                "premium_interactions": {
+                    "percent_remaining": remaining, "entitlement": 1500,
+                    "remaining": int(15 * remaining), "unlimited": unlimited,
+                    "overage_permitted": False}}})
+
+    def guard(self, *args, body=None, code="200", env=None, guard=GUARD, **extra):
+        served = {"FAKE_COPILOT_BODY": body if body is not None else self.body(),
+                  "FAKE_COPILOT_CODE": code}
+        return subprocess.run(
+            ["bash", str(guard), *args], capture_output=True, text=True,
+            stdin=subprocess.DEVNULL, env={**self.env, **served, **(env or {}), **extra})
+
+    def check(self, **kwargs):
+        out = self.guard("--check", **kwargs)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def curl_calls(self):
+        return self.curl_log.read_text().splitlines() if self.curl_log.exists() else []
+
+    def deny(self, out):
+        """The JSON a Copilot hook denies a call with, parsed."""
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stderr, "")
+        found = json.loads(out.stdout)["hookSpecificOutput"]
+        self.assertEqual(found["hookEventName"], "PreToolUse")
+        self.assertEqual(found["permissionDecision"], "deny")
+        return found["permissionDecisionReason"]
+
+    # ---- the reading
+
+    def test_check_reads_the_plan_budget_as_one_long_window(self):
+        report = self.check(body=self.body(58.0))
+        self.assertEqual(report["source"], "copilot_plan")
+        (window,) = report["windows"]
+        self.assertEqual((window["window"], window["percent"], window["scope"],
+                          window["verdict"]), ("plan", 42, "long", "ok"))
+        self.assertAlmostEqual(window["seconds_until_reset"], 20 * 86400, delta=120)
+        self.assertIsNone(report["reason"])
+
+    def test_the_token_is_on_no_command_line(self):
+        self.check()
+        calls = self.curl_calls()
+        self.assertEqual(len(calls), 1)
+        self.assertIn("/copilot_internal/user", calls[0])
+        self.assertNotIn(self.TOKEN, calls[0])
+        self.assertNotIn(self.TOKEN, (self.home / "usage-guard.log").read_text()
+                         if (self.home / "usage-guard.log").exists() else "")
+
+    def test_the_tokens_are_taken_in_copilots_order(self):
+        # Whichever is first wins; the stub cannot see stdin, so assert on the
+        # fact that one request was made with each being the only one set.
+        for name in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+            with self.subTest(name=name):
+                for other in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+                    self.env.pop(other, None)
+                self.env[name] = "x"
+                self.curl_log.unlink(missing_ok=True)
+                self.assertEqual(self.check()["source"], "copilot_plan")
+                self.assertEqual(len(self.curl_calls()), 1)
+
+    def test_a_base_url_can_be_given(self):
+        self.check(USAGE_GUARD_GITHUB_API="https://ghe.example.invalid/api/v3")
+        self.assertIn("https://ghe.example.invalid/api/v3/copilot_internal/user",
+                      self.curl_calls()[0])
+
+    def test_without_a_token_gh_is_asked(self):
+        self.install_stub("gh")
+        del self.env["GH_TOKEN"]
+        report = self.check(FAKE_GH_COPILOT_USER=self.body(70.0))
+        self.assertEqual(report["windows"][0]["percent"], 30)
+        self.assertEqual(report["source"], "copilot_plan")
+        self.assertEqual(self.curl_calls(), [])
+
+    def paste_dir(self):
+        """`paste` and `tail`, which path_without_gh() leaves out and --check uses."""
+        tools = pathlib.Path(self.tmp.name) / "tools-extra"
+        tools.mkdir(exist_ok=True)
+        for name in ("paste", "tail", "sleep"):
+            if not (tools / name).exists():
+                (tools / name).symlink_to(shutil.which(name))
+        return str(tools)
+
+    def test_no_token_and_no_gh_is_no_reading_with_a_reason(self):
+        del self.env["GH_TOKEN"]
+        self.env["PATH"] = self.path_without_gh() + ":" + self.paste_dir()
+        report = self.check()
+        self.assertEqual(report["windows"], [])
+        self.assertIsNone(report["source"])
+        self.assertIn("gh", report["reason"])
+        self.assertEqual(self.guard(ISSUE_PILOT_RUN="1").stdout, "")
+
+    def test_what_cannot_be_read_lets_the_call_through(self):
+        cases = {
+            "unlimited": dict(body=self.body(unlimited=True)),
+            "not 200": dict(code="500"),
+            "forbidden": dict(code="403"),
+            "not json": dict(body="<html>"),
+            "no snapshot": dict(body=json.dumps({"quota_snapshots": {}})),
+        }
+        for name, served in cases.items():
+            with self.subTest(case=name):
+                report = self.check(**served)
+                self.assertEqual(report["windows"], [])
+                self.assertTrue(report["reason"])
+                out = self.guard(**served)
+                self.assertEqual((out.returncode, out.stdout), (0, ""))
+                self.assertFalse(self.halt_file.exists())
+
+    def test_a_429_parks_the_probe_for_its_retry_after(self):
+        out = self.guard(code="429", FAKE_COPILOT_HEADERS="HTTP/1.1 429\r\nretry-after: 600\r\n\r\n")
+        self.assertEqual(out.returncode, 0)
+        until = int((self.home / "usage-guard.backoff").read_text())
+        import time
+        self.assertAlmostEqual(until, time.time() + 600, delta=30)
+        # Parked: the next call makes no request at all.
+        before = len(self.curl_calls())
+        self.assertEqual(self.guard().returncode, 0)
+        self.assertEqual(len(self.curl_calls()), before)
+
+    def test_no_claude_credential_is_looked_for_and_nothing_goes_to_anthropic(self):
+        empty = self.home / "empty-home"
+        empty.mkdir()
+        self.env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+        self.env["HOME"] = str(empty)
+        self.install_stub("security")
+        self.assertEqual(self.check()["source"], "copilot_plan")
+        self.assertTrue(all("anthropic.com" not in c for c in self.curl_calls()))
+        self.assertTrue(all("/copilot_internal/user" in c for c in self.curl_calls()))
+
+    # ---- choosing the reading
+
+    def test_the_engine_setting_beats_the_host(self):
+        headers = UsageGuard.headers(**{"5h": (0.1, 3600)})
+        out = self.guard("--check", env={"ISSUE_PILOT_ENGINE": "claude", "COPILOT_HOOK_DEPTH": "1",
+                                         "COPILOT_CLI": "1"}, FAKE_HEADERS=headers)
+        report = json.loads(out.stdout)
+        self.assertEqual(report["source"], "headers")
+        self.assertTrue(any("v1/messages" in c for c in self.curl_calls()))
+
+    def test_with_no_engine_a_copilot_hook_host_selects_copilot(self):
+        del self.env["ISSUE_PILOT_ENGINE"]
+        out = self.guard(env={"COPILOT_HOOK_DEPTH": "1", "COPILOT_CLI": "1"})
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual(len(self.curl_calls()), 1)
+        self.assertIn("/copilot_internal/user", self.curl_calls()[0])
+
+    def test_with_no_engine_a_copilot_shell_selects_copilot_in_check_mode(self):
+        del self.env["ISSUE_PILOT_ENGINE"]
+        report = self.check(env={"COPILOT_CLI": "1"})
+        self.assertEqual(report["source"], "copilot_plan")
+
+    def test_a_claude_session_started_from_a_copilot_shell_keeps_the_claude_reading(self):
+        del self.env["ISSUE_PILOT_ENGINE"]
+        headers = UsageGuard.headers(**{"5h": (0.1, 3600)})
+        for args, extra in (((), {"COPILOT_CLI": "1"}),                    # no COPILOT_HOOK_DEPTH
+                            (("--check",), {"COPILOT_CLI": "1", "CLAUDECODE": "1"})):
+            with self.subTest(args=args):
+                self.curl_log.unlink(missing_ok=True)
+                out = self.guard(*args, env=extra, FAKE_HEADERS=headers)
+                self.assertEqual(out.returncode, 0)
+                self.assertTrue(any("v1/messages" in c or "oauth/usage" in c
+                                    for c in self.curl_calls()))
+                self.assertFalse(any("copilot_internal" in c for c in self.curl_calls()))
+
+    def test_the_source_can_be_pinned_to_copilot(self):
+        del self.env["ISSUE_PILOT_ENGINE"]
+        self.assertEqual(self.check(USAGE_GUARD_SOURCE="copilot")["source"], "copilot_plan")
+
+    # ---- the verdicts and the refusals
+
+    def test_a_nearly_exhausted_budget_halts_and_the_denial_carries_the_explanation(self):
+        out = self.guard(body=self.body(8.0), env={"COPILOT_HOOK_DEPTH": "1"})
+        reason = self.deny(out)
+        self.assertIn("plan window at 92%", reason)
+        self.assertIn("cannot be waited out", reason)
+        self.assertIn("do not retry", reason)
+        self.assertIn("plan window", self.halt_file.read_text())
+
+    def test_check_reports_that_halt_without_writing_one(self):
+        window = self.check(body=self.body(8.0))["windows"][0]
+        self.assertEqual((window["percent"], window["scope"], window["verdict"]),
+                         (92, "long", "halt"))
+        self.assertFalse(self.halt_file.exists())
+
+    def test_the_long_action_applies_to_the_plan_too(self):
+        for action in ("warn", "ignore"):
+            with self.subTest(action=action):
+                out = self.guard(body=self.body(8.0), env={"COPILOT_HOOK_DEPTH": "1"},
+                                 USAGE_GUARD_LONG_ACTION=action)
+                self.assertEqual((out.returncode, out.stdout), (0, ""))
+                self.assertFalse(self.halt_file.exists())
+
+    def test_the_long_threshold_is_the_one_that_applies(self):
+        # 30% remaining is 70% used.
+        window = self.check(body=self.body(30.0), USAGE_GUARD_LONG_THRESHOLD="80")["windows"][0]
+        self.assertEqual(window["verdict"], "ok")
+        window = self.check(body=self.body(30.0), USAGE_GUARD_LONG_THRESHOLD="70")["windows"][0]
+        self.assertEqual(window["verdict"], "halt")
+
+    def test_a_halt_on_record_denies_at_once_through_the_json_under_a_copilot_hook(self):
+        self.halt_file.write_text("plan window at 92%\n")
+        out = self.guard(code="500", env={"COPILOT_HOOK_DEPTH": "1", "ISSUE_PILOT_RUN": "1"})
+        reason = self.deny(out)
+        self.assertIn("this run is halted -- plan window at 92%", reason)
+        self.assertIn("--clear", reason)
+        self.assertEqual(self.curl_calls(), [])
+
+    def test_the_same_halt_is_exit_2_and_stderr_when_the_hook_is_not_copilots(self):
+        self.halt_file.write_text("plan window at 92%\n")
+        out = self.guard(code="500", env={"ISSUE_PILOT_RUN": "1"})
+        self.assertEqual(out.returncode, 2)
+        self.assertEqual(out.stdout, "")
+        self.assertIn("issue-pilot usage guard: this run is halted", out.stderr)
+
+    def test_a_new_halt_is_exit_2_when_the_hook_is_not_copilots(self):
+        out = self.guard(body=self.body(5.0))
+        self.assertEqual(out.returncode, 2)
+        self.assertEqual(out.stdout, "")
+        self.assertIn("plan window", out.stderr)
+
+    def test_an_interactive_session_is_left_alone_by_a_recorded_halt(self):
+        self.halt_file.write_text("plan window at 92%\n")
+        out = self.guard(env={"COPILOT_HOOK_DEPTH": "1"})
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+
+    # ---- the Claude guard does not depend on the Copilot files
+
+    def copy_without(self, *names):
+        plugin = pathlib.Path(self.tmp.name) / "plugin"
+        shutil.copytree(GUARD.parent.parent / "hooks", plugin / "hooks")
+        shutil.copytree(GUARD.parent.parent / "scripts", plugin / "scripts",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        for name in names:
+            (plugin / name).unlink()
+        return plugin / "hooks" / "usage-guard.sh"
+
+    def test_without_its_copilot_part_the_claude_guard_works_as_ever(self):
+        guard = self.copy_without("hooks/usage-guard-copilot.sh")
+        del self.env["ISSUE_PILOT_ENGINE"]
+        headers = UsageGuard.headers(**{"7d": (0.95, 300000)})
+        out = self.guard(guard=guard, FAKE_HEADERS=headers)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("7d", out.stderr)
+        # ...and a Copilot run, with nothing to read it with, is let through.
+        out = self.guard(guard=guard, env={"ISSUE_PILOT_ENGINE": "copilot"})
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+        report = json.loads(self.guard("--check", guard=guard,
+                                       env={"ISSUE_PILOT_ENGINE": "copilot"}).stdout)
+        self.assertIn("error", report)
+
+    def test_without_pilot_host_the_guard_is_the_claude_guard(self):
+        guard = self.copy_without("scripts/pilot_host.py")
+        del self.env["ISSUE_PILOT_ENGINE"]
+        headers = UsageGuard.headers(**{"7d": (0.95, 300000)})
+        out = self.guard(guard=guard, env={"COPILOT_HOOK_DEPTH": "1", "COPILOT_CLI": "1"},
+                         FAKE_HEADERS=headers)
+        self.assertEqual(out.returncode, 2)       # exit 2 and stderr, not the JSON
+        self.assertEqual(out.stdout, "")
+        self.assertTrue(any("v1/messages" in c or "oauth/usage" in c for c in self.curl_calls()))
 
 
 if __name__ == "__main__":

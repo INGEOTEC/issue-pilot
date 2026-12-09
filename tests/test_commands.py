@@ -1,0 +1,201 @@
+"""The frontmatter of every command file must be valid for a strict YAML parser.
+
+Claude Code reads the frontmatter of `commands/*.md` leniently; GitHub Copilot
+CLI reads it as strict YAML and refuses to load a command whose `description` or
+`argument-hint` is not a string (`argument-hint: [--force]` is a list) or is not
+valid YAML at all (an unquoted `description` with a second `: `).  The toolkit
+runs on the standard library only, so this is a rule narrower than YAML that
+catches both observed failures and the usual ways of repeating them.
+"""
+import pathlib
+import unittest
+
+from support import ROOT
+
+COMMANDS = sorted((ROOT / "commands").glob("*.md"))
+STRING_KEYS = ("description", "argument-hint")
+BAD_START = tuple("[]{},*&!|>%@`\"'")
+
+
+def frontmatter_lines(text):
+    """The lines between the leading `---` and the closing one."""
+    lines = text.split("\n")
+    if not lines or lines[0].rstrip() != "---":
+        raise AssertionError("the file does not start with a '---' block")
+    for i, line in enumerate(lines[1:], 1):
+        if line.rstrip() == "---":
+            return lines[1:i]
+    raise AssertionError("the frontmatter is never closed")
+
+
+def scalar_problem(value):
+    """Why a strict YAML parser would not read `value` as a string, or None."""
+    if not value:
+        return "is empty"
+    if value[0] in "\"'":
+        quote = value[0]
+        if len(value) < 2 or value[-1] != quote:
+            return "starts with a quote it does not close"
+        inner = value[1:-1]
+        if quote == "'":
+            inner = inner.replace("''", "")
+            if "'" in inner:
+                return "contains a single quote that is not doubled"
+        else:
+            if '"' in inner.replace('\\"', ""):
+                return "contains a double quote that is not escaped"
+        return None
+    if value[0] in BAD_START:
+        return "starts with %r, which YAML reads as syntax; quote it" % value[0]
+    if value.startswith(("- ", "? ")):
+        return "starts with an indicator (%r); quote it" % value[:2]
+    if ": " in value:
+        return "contains ': '; quote it"
+    if " #" in value:
+        return "contains ' #', which starts a comment; quote it"
+    if value.endswith(":"):
+        return "ends in ':'; quote it"
+    return None
+
+
+def problems(text):
+    """Every reason the frontmatter of `text` would be rejected."""
+    found = []
+    for line in frontmatter_lines(text):
+        if not line.strip():
+            continue
+        key, sep, value = line.partition(": ")
+        if not sep and line.endswith(":"):
+            key, value = line[:-1], ""
+        elif not sep:
+            found.append("line is not 'key: value': %r" % line)
+            continue
+        if key in STRING_KEYS:
+            why = scalar_problem(value.strip())
+            if why:
+                found.append("%s %s" % (key, why))
+    return found
+
+
+def doc(*lines):
+    return "\n".join(("---",) + lines + ("---", "body", ""))
+
+
+class CommandFrontmatterTests(unittest.TestCase):
+    def test_there_are_commands_to_check(self):
+        self.assertGreaterEqual(len(COMMANDS), 8)
+
+    def test_every_command_file_has_strict_yaml_frontmatter(self):
+        for path in COMMANDS:
+            with self.subTest(command=path.name):
+                found = problems(path.read_text(encoding="utf-8"))
+                self.assertEqual(found, [], "%s: %s" % (path.name, found))
+
+    def test_every_command_file_has_a_description(self):
+        for path in COMMANDS:
+            with self.subTest(command=path.name):
+                lines = frontmatter_lines(path.read_text(encoding="utf-8"))
+                self.assertTrue(any(l.startswith("description: ") for l in lines))
+
+
+class RunCommandEngineOption(unittest.TestCase):
+    """`/issue-pilot:run --engine <name>`: documented, and the file still loads."""
+
+    def setUp(self):
+        self.text = (ROOT / "commands" / "run.md").read_text(encoding="utf-8")
+
+    def test_the_frontmatter_still_loads_and_the_hint_names_the_option(self):
+        self.assertEqual(problems(self.text), [])
+        hint = [l for l in frontmatter_lines(self.text) if l.startswith("argument-hint: ")][0]
+        self.assertIn("--engine claude|copilot", hint)
+        self.assertEqual(hint.split(": ", 1)[1][0], '"')       # quoted: `[` is not a plain scalar
+
+    def test_the_body_documents_the_option_and_what_it_is_for(self):
+        flat = " ".join(self.text.split())
+        self.assertIn("--engine", flat)
+        self.assertIn("only for the driver", flat)
+        self.assertIn("stays on that engine", flat)
+
+    def test_the_report_names_the_engine_and_the_model(self):
+        report = self.text.split("## 6. Report", 1)[1].split("## What the driver does", 1)[0]
+        flat = " ".join(report.split())
+        self.assertIn("the engine and the model", flat)
+        self.assertIn("issues_state.py status", flat)
+
+    def test_the_arguments_are_still_passed_whole_to_every_command(self):
+        for command in ('issue_base.py" drift $ARGUMENTS', "notes-file --fresh $ARGUMENTS",
+                        '--notes-file "$NOTES" $ARGUMENTS', "--plan-only $ARGUMENTS"):
+            with self.subTest(command=command):
+                self.assertIn(command, self.text)
+
+
+class PlanCommandForceOption(unittest.TestCase):
+    """`/issue-pilot:plan --force` (review fix-2): documented, and the file still loads."""
+
+    def setUp(self):
+        self.text = (ROOT / "commands" / "plan.md").read_text(encoding="utf-8")
+
+    def test_the_frontmatter_still_loads_and_the_hint_names_the_option(self):
+        self.assertEqual(problems(self.text), [])
+        hint = [l for l in frontmatter_lines(self.text) if l.startswith("argument-hint: ")][0]
+        self.assertIn("--force", hint)
+        self.assertEqual(hint.split(": ", 1)[1][0], '"')
+
+    def test_the_body_says_what_force_is_and_that_a_plan_is_refused_with_a_run(self):
+        flat = " ".join(self.text.split())
+        self.assertIn("A plan is refused while a run is open", flat)
+        self.assertIn("/issue-pilot:fix", flat)
+        self.assertIn("--force", flat)
+        self.assertIn("is not part of the request", flat)
+        self.assertIn("`--force` alone is still an empty request", flat)
+
+
+class CheckerTests(unittest.TestCase):
+    """The rule itself must catch what it exists to catch."""
+
+    def test_an_unquoted_flow_sequence_hint_is_caught(self):
+        # close.md's old hint: YAML reads it as a list, not a string.
+        found = problems(doc("description: Close it", "argument-hint: [--force]"))
+        self.assertEqual(len(found), 1)
+        self.assertIn("argument-hint", found[0])
+
+    def test_an_unquoted_description_with_a_second_colon_is_caught(self):
+        # pr.md's old description.
+        found = problems(doc(
+            "description: Finish an issue-pilot run: open its pull request, "
+            "or land it the way the project is configured"))
+        self.assertEqual(len(found), 1)
+        self.assertIn("description", found[0])
+
+    def test_the_quoted_forms_of_those_two_lines_pass(self):
+        self.assertEqual(problems(doc(
+            'description: "Finish an issue-pilot run: open its pull request"',
+            'argument-hint: "[--force]"')), [])
+
+    def test_other_ways_of_breaking_a_scalar_are_caught(self):
+        for value in ("a # comment", "ends with:", "* anchor", "- item", "? key",
+                      "& anchor", "! tag", "| block", "> fold", "@at", "%dir",
+                      "{a: b}", '"unclosed', "'it's'", '"say "hi""', ""):
+            with self.subTest(value=value):
+                self.assertTrue(problems(doc("description: " + value)), value)
+
+    def test_plain_scalars_the_commands_use_pass(self):
+        for value in ("<what you want built> | --update <issue number>",
+                      "<issue numbers, e.g. 165 166 170>",
+                      "Record a finding (or a pull request), or, with no text, notes",
+                      "'quoted ''twice'''", '"escaped \\" quote"'):
+            with self.subTest(value=value):
+                self.assertEqual(problems(doc("description: " + value)), [], value)
+
+    def test_a_line_that_is_not_key_value_is_caught(self):
+        self.assertTrue(problems(doc("description: ok", "stray text")))
+
+    def test_a_file_without_a_frontmatter_block_is_caught(self):
+        with self.assertRaises(AssertionError):
+            problems("no frontmatter\n")
+        with self.assertRaises(AssertionError):
+            problems("---\ndescription: never closed\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

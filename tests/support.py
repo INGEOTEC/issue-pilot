@@ -21,6 +21,9 @@ ROOT = HERE.parent
 SCRIPTS = ROOT / "scripts"
 STUBS = HERE / "stubs"
 
+# What a host leaves in the environment of whatever it launches.
+HOST_MARKERS = ("COPILOT_CLI", "CLAUDECODE")
+
 
 class PilotTestCase(unittest.TestCase):
     """A temporary repository, a private ISSUE_PILOT_HOME, and fake tools."""
@@ -64,6 +67,7 @@ class PilotTestCase(unittest.TestCase):
 
         self.home = root / "pilot-home"
         self.claude_log = root / "claude-invocations.jsonl"
+        self.copilot_log = root / "copilot-invocations.jsonl"
         self.env = dict(os.environ)
         self.env.update({
             "PATH": f"{self.bindir}{os.pathsep}{os.environ['PATH']}",
@@ -74,6 +78,7 @@ class PilotTestCase(unittest.TestCase):
             "FAKE_GH_ISSUE_LOG": str(root / "gh-issues.jsonl"),
             "FAKE_GH_RELEASE_LOG": str(root / "gh-releases.jsonl"),
             "FAKE_CLAUDE_LOG": str(self.claude_log),
+            "FAKE_COPILOT_LOG": str(self.copilot_log),
             "FAKE_CLAUDE_COUNTER": str(root / "claude-counter"),
             "FAKE_NOTIFY_LOG": str(root / "notify-send.log"),
             "FAKE_CLAUDE_STATE": str(SCRIPTS / "issues_state.py"),
@@ -85,6 +90,14 @@ class PilotTestCase(unittest.TestCase):
         for key in list(self.env):
             if key.startswith("ISSUE_PILOT_") and key != "ISSUE_PILOT_HOME":
                 del self.env[key]
+        # The suite may be started from inside a Claude Code or a Copilot CLI
+        # session, which leaves its host markers (and the engine choice) in the
+        # environment.  None of that may reach the scripts under test: a test
+        # that wants a marker sets it explicitly.
+        for key in list(self.env):
+            if key in HOST_MARKERS or key.startswith("COPILOT_"):
+                del self.env[key]
+        self.env.pop("ISSUE_PILOT_ENGINE", None)
 
     def path_without_gh(self):
         """A PATH with the stubs, git, python3, bash and coreutils, and no `gh`."""
@@ -154,6 +167,13 @@ class PilotTestCase(unittest.TestCase):
         """The branch each `claude` invocation found checked out, in order."""
         log = self.claude_log.with_name(self.claude_log.name + ".branch")
         return log.read_text().split() if log.exists() else []
+
+    def copilot_calls(self):
+        """Every `copilot` command line the driver ran, in order."""
+        if not self.copilot_log.exists():
+            return []
+        return [json.loads(line) for line in
+                self.copilot_log.read_text().splitlines() if line.strip()]
 
     def claude_calls(self):
         """Every `claude` command line the driver ran, in order."""

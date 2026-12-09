@@ -137,6 +137,36 @@ inside a running session is not enough, since the driver does not inherit that
 session's token. The driver checks this before starting and stops with a message
 naming these options if it finds none.
 
+### GitHub Copilot CLI
+
+issue-pilot's interactive commands also load in
+[GitHub Copilot CLI](https://docs.github.com/copilot/concepts/agents/about-copilot-cli).
+To try it from a clone, without installing anything:
+
+```bash
+git clone https://github.com/INGEOTEC/issue-pilot
+copilot --plugin-dir ./issue-pilot
+```
+
+To install it:
+
+```bash
+copilot plugin marketplace add INGEOTEC/issue-pilot
+copilot plugin install issue-pilot@ingeotec
+```
+
+What works there: the interactive commands (`/issue-pilot:plan`, `init`,
+`status`, `usage`, `fix`, `close`, `pr`, and the interactive half of `run`). The
+plugin's prompt hook tells Copilot where the plugin lives and repeats the
+refusals (an empty `/issue-pilot:plan`, say) as an instruction, because Copilot
+does not block a prompt the way Claude Code does. The autonomous run started
+from Copilot CLI is driven by `copilot` itself (see
+[Choosing the engine](#choosing-the-engine)), with its own model settings. What
+does not work yet: Copilot's Session and Weekly rate limits cannot be read in
+advance, so the usage guard protects a Copilot run's monthly AI-credit budget and
+recognises those limits only when they are hit (see
+[the usage guard on Copilot CLI](#on-copilot-cli)).
+
 ## Update
 
 Plugin install: refresh the marketplace before updating, since
@@ -374,7 +404,9 @@ one session that still has somebody to ask.
 
 **The model.** Every autonomous session runs on the model and effort level in
 `.issue-pilot.json` (`sonnet` and `high` by default), never on whatever the
-session that started the run happens to be using.
+session that started the run happens to be using. With the Copilot engine the
+settings are `copilot_model` and `copilot_effort`; see
+[Choosing the engine](#choosing-the-engine).
 
 **Retries.** A session that ends without marking its issue done has almost never
 hit a blocker — it died mid-task. The driver resumes that same conversation, so
@@ -405,6 +437,20 @@ deterministic rule `issues_plan.py` uses for issues. It lands with the run
 (in the same pull request, in its own section, with no `Closes`, when the run
 ends in one; there is no issue to close). A finished run's state refuses to be started over with the same issue
 list precisely so this is the way back in, not a rerun.
+
+**No planning while a run is open.** `/issue-pilot:plan` checks out the base
+branch and writes the plan against code that does not have the work of a run
+waiting on its own branch (or, with a driver still running, checks out another
+branch under it). So while a run has a state and has not landed — no pull
+request, merge, push or branch recorded — a hook refuses the plan, with text or
+`--update <n>`, names the run's branch and points at `/issue-pilot:fix` (to add
+to a finished run), `/issue-pilot:pr` (to land it, and plan afterwards) or
+`/issue-pilot:status` (while it is under way). `/issue-pilot:plan --force <text>`
+goes past it, for planning something unrelated on purpose or when the run was
+abandoned; `--force` alone is still an empty request. The hook reads one file,
+uses no network, and on any doubt lets the plan through; a run with an open
+pull request does not block planning, because `/issue-pilot:pr` already put the
+repository back on the base branch. Only `plan` is gated.
 
 **Fixing a pull request whose CI fails.** `/issue-pilot:fix` is also accepted
 after the pull request is open, but only when GitHub reports it open, at the
@@ -558,11 +604,62 @@ prints `{"error": ...}` instead, and the guard lets every call through.
 | `USAGE_GUARD_THRESHOLD` | `70` | Percent of a short window at which to start waiting. |
 | `USAGE_GUARD_LONG_THRESHOLD` | `90` | Percent of a long (weekly) window at which to halt. |
 | `USAGE_GUARD_LONG_ACTION` | `halt` | `halt`, `warn` or `ignore`. |
-| `USAGE_GUARD_SOURCE` | `auto` | `auto`, `headers` or `oauth`: which reading to take (see above). |
+| `USAGE_GUARD_SOURCE` | `auto` | `auto`, `headers`, `oauth` or `copilot`: which reading to take (see above). |
+| `USAGE_GUARD_GITHUB_API` | `https://api.github.com` | Base URL of the Copilot plan reading (tests, GitHub Enterprise). |
+| `ISSUE_PILOT_RATE_LIMIT_WAIT` | `1800` | Seconds the driver waits after a Copilot rate limit that is not the weekly or plan one. |
+| `ISSUE_PILOT_RATE_LIMIT_RETRIES` | `4` | Such waits on one issue before the run halts. |
 | `USAGE_GUARD_OAUTH_RETRY` | `86400` | Seconds to leave `/api/oauth/usage` alone after a 401/403 (a 429 uses its own `retry-after`). Only in `auto`. |
 | `USAGE_GUARD_INTERVAL` | `300` | Seconds between real measurements. |
 | `USAGE_GUARD_MAX_WAIT` | `21600` | Longest single sleep, and the line between a short and a long window. |
 | `USAGE_GUARD_MODEL` | `claude-haiku-4-5-20251001` | Model used for the probe. |
+
+### On Copilot CLI
+
+A run on GitHub Copilot CLI (see [Choosing the engine](#choosing-the-engine))
+spends the plan's AI credits, not Claude's windows, so the guard reads those
+instead: with `ISSUE_PILOT_ENGINE=copilot` (the driver sets it), or with no engine
+set and Copilot as the host (`USAGE_GUARD_SOURCE=copilot` pins it), it takes the
+plan's monthly budget as one more long window, called `plan`, from
+`GET /copilot_internal/user` — what `gh api /copilot_internal/user` reaches. The
+token is the first of `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` that
+is set, else `gh`'s own login; it is never on a command line or in the log. The
+window resets on the plan's billing date, so it is a long one: the same
+`USAGE_GUARD_LONG_THRESHOLD` (90%) and `USAGE_GUARD_LONG_ACTION` apply, and past
+the threshold the run is halted. The Claude code is not reached on this path, and
+no Claude credential is looked for. `--check` reports the source
+`copilot_plan`.
+
+A refusal reaches the model with its explanation: under Copilot exit 2 blocks the
+call but the model sees only the exit code, so the guard exits 0 and prints the
+JSON a Copilot hook can deny a call with (`permissionDecision: deny` and the
+explanation as its reason). Under Claude Code the refusal is the same exit 2 and
+stderr as before. The Copilot part lives in `hooks/usage-guard-copilot.sh`, read
+only on this path.
+
+What the driver adds on the Copilot engine:
+
+- **A cap per session**, if you want one: `copilot_max_credits` (30 or more) gives
+  every non-interactive session `--max-ai-credits`. It is soft — the response that
+  crosses it finishes, the next model call is blocked — and off by default, since
+  a cap that is too low kills a legitimate long issue.
+- **What each session spent**: every session writes `--usage-output-file` next to
+  its log, the driver prints the credits after it, and `/issue-pilot:status`
+  shows the run's total.
+- **Limits recognised when hit.** A session that ends with its issue unfinished
+  and a weekly rate limit or an exhausted plan at the end of its output (the last
+  200 lines) halts the run — a halt on record, exit 1, the issue still pending and
+  no attempt used; `--resume` continues once it is cleared. Any other rate limit
+  (the session limit, the limit for a model) waits `ISSUE_PILOT_RATE_LIMIT_WAIT`
+  seconds (1800) and resumes the same conversation, at most
+  `ISSUE_PILOT_RATE_LIMIT_RETRIES` times (4) on one issue, and then halts; a wait
+  is not an attempt.
+
+What it cannot do: Copilot's Session and Weekly rate limits cannot be read in
+advance — the CLI keeps them to itself — so they are only recognised once hit,
+by the messages above. The budget reading relies on an endpoint GitHub does not
+document; if it changes the guard has no reading and blocks nothing (`--check`
+says why). With `continueOnAutoMode` on in Copilot's own settings, Copilot may
+switch models on a rate limit instead of failing.
 
 ## Configuration
 
@@ -594,8 +691,12 @@ Every setting can be overridden for a single run by an environment variable
 | `base_branch` | the repository's default branch on GitHub, when it is on GitHub | Branch a run starts from and its pull request or landing targets. Required without GitHub. |
 | `branch_prefix` | `issues` | The issue numbers are appended: `issues-165-166`. |
 | `test_command` | inferred from the project | The suite that has to be green before a commit. |
-| `model` | `sonnet` | Model every autonomous session runs on, whatever your interactive default is. |
-| `effort` | `high` | Effort level of those sessions. |
+| `engine` | the CLI the run is started from | CLI that runs the autonomous sessions: `claude` or `copilot`. A plain terminal means `claude`; see [Choosing the engine](#choosing-the-engine). |
+| `model` | `sonnet` | Model every autonomous session runs on when the engine is `claude`, whatever your interactive default is. |
+| `effort` | `high` | Effort level of those sessions when the engine is `claude`. |
+| `copilot_model` | `claude-sonnet-5.5` | Model of the autonomous sessions when the engine is `copilot` (a full id; `copilot help config` lists them). `model` is not read there. |
+| `copilot_effort` | `high` | Reasoning effort of those sessions when the engine is `copilot`; `off` sends none, for a model that has no effort setting. `effort` is not read there. |
+| `copilot_max_credits` | none | Cap, in AI credits (30 or more), on each non-interactive session when the engine is `copilot` (`--max-ai-credits`; soft). No cap by default. |
 | `max_attempts` | `3` | Attempts on one issue before the run stops. |
 | `pr_draft` | `false` | Open the final pull request as a draft. |
 | `issue_labels` | `[]` | Labels applied to issues opened by `/issue-pilot:plan`. |
@@ -606,6 +707,83 @@ Every setting can be overridden for a single run by an environment variable
 | `watch` | `true` | After `/issue-pilot:run` and `/issue-pilot:fix` detach the driver, wait in the background and tell the conversation when it stops. `false` turns it off. |
 
 `ISSUE_PILOT_HOME` (default `~/.claude/issue-pilot`) is where state and logs live.
+
+### Choosing the engine
+
+The autonomous sessions are run by Claude Code (`claude`) or by GitHub Copilot
+CLI (`copilot`). The `engine` setting (`claude` or `copilot`, in
+`.issue-pilot.json` or as `ISSUE_PILOT_ENGINE` for one run) says which. When it
+is not set, the driver uses the CLI it was started from: `/issue-pilot:run` typed
+in Copilot CLI runs on Copilot, typed in Claude Code runs on Claude, and a plain
+terminal means Claude. If both CLIs' markers are in the environment (one running
+inside the other) the driver does not guess either: in doubt it uses Claude, says
+so on stderr, and `engine` selects Copilot there. `--resume` and `--fix` stay on the engine the run was started with, and
+`/issue-pilot:status` names it for a Copilot run.
+
+#### Choosing it for one run: `--engine`
+
+`/issue-pilot:run --engine <claude|copilot> <issues>` (or `issues_run.sh
+--engine <name> <issues>`) chooses the engine of that one run, whichever CLI you
+typed it in. The conversation that reads the issues and asks its questions runs
+in the CLI you are in; only the unattended sessions change engine. The option is
+for the driver: the issue numbers are the rest of the arguments. It decides in
+this order, strongest first:
+
+1. `--engine <name>`, on the command line;
+2. on `--resume` and `--fix`, the engine a run started with `--engine`
+   remembers (it stays on it, whatever the settings say, and says so on stderr
+   when a setting names the other one; `--engine` again changes it);
+3. `ISSUE_PILOT_ENGINE`;
+4. the `engine` key of `.issue-pilot.json`;
+5. on `--resume` and `--fix`, the engine recorded in the run;
+6. the CLI the driver was started from (a plain terminal, or any doubt, means `claude`).
+
+A run started without the option follows 3 to 6 exactly as before. A value other
+than `claude` or `copilot`, or none, stops with exit 2 before anything is created.
+`--engine copilot` uses `copilot_model` and `copilot_effort`, never `model` and
+`effort`, and the other way round.
+
+Typed in Claude Code, to have Copilot execute the run:
+
+```
+/issue-pilot:run --engine copilot 12 13
+```
+
+Typed in Copilot CLI, to have Claude Code execute it:
+
+```
+/issue-pilot:run --engine claude 12 13
+```
+
+`/issue-pilot:status` names the engine and the model, and a later
+`issues_run.sh --resume --detach` needs no option: the run remembers.
+
+Each engine has its own model settings, and neither reads the other's, so one
+`.issue-pilot.json` serves both CLIs without being edited:
+
+| Engine | Model | Effort | Environment overrides |
+|---|---|---|---|
+| `claude` | `model` (default `sonnet`) | `effort` (default `high`) | `ISSUE_PILOT_MODEL`, `ISSUE_PILOT_EFFORT` |
+| `copilot` | `copilot_model` (default `claude-sonnet-5.5`) | `copilot_effort` (default `high`; `off` sends none) | `ISSUE_PILOT_COPILOT_MODEL`, `ISSUE_PILOT_COPILOT_EFFORT` |
+
+Copilot wants a full model id, not an alias such as `sonnet`; `copilot help
+config` lists them under `model` (`claude-sonnet-5.5`, `claude-opus-5.5`,
+`claude-haiku-4.5`, `gpt-6.2-sol`, `auto`, ...). issue-pilot does not check the
+name: Copilot does, and when it refuses the model, or an effort the model has no
+setting for, the run stops at once with a message naming the setting to change.
+That costs no attempt, and `--resume` continues once it is fixed. A model with no
+effort setting (`claude-haiku-4.5`, for one) needs `"copilot_effort": "off"`.
+
+The mixed workflow needs nothing more: run `/issue-pilot:init` and
+`/issue-pilot:plan` in Claude Code, which writes `model` and `effort` and plans
+the issues, then open Copilot CLI in the same repository and type
+`/issue-pilot:run 12 13`. The driver reads the same file, finds Copilot as its
+host, and runs `copilot` on `claude-sonnet-5.5` and `high`; a project that wants
+another Copilot model adds one key, `"copilot_model": "gpt-6.2-sol"`.
+
+If you have turned on `continueOnAutoMode` in Copilot's own settings, Copilot may
+switch models when it meets a rate limit, so the model that finishes a run is not
+always `copilot_model`.
 
 ## Commands
 

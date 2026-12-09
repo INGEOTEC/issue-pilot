@@ -62,9 +62,18 @@ Subcommands
   next  Prints the next pending item (an issue number or `fix-<k>`) and
         whether the conversation must be cleared before starting it.  Exits 3
         when the run is finished.
-  engine --model M --effort E   Records the model and effort level the run's
-        sessions are being launched on.
-  attempt <id>                 Records another attempt on an issue or fix.
+  engine --model M --effort E [--engine NAME] [--pinned]   Records the model and
+        effort level the run's sessions are being launched on, and the engine
+        (the CLI that runs them); claude is stored as no engine at all.  With
+        --pinned (the run was started with `issues_run.sh --engine`) the engine
+        is stored even when it is claude, with `engine_pinned: true`, so that
+        --resume and --fix stay on it whatever the settings say; the key is
+        stored only then.  `status` names the engine when it is not claude, or
+        when it is pinned; a state with none recorded means claude.
+  attempt <id> [--undo]        Records another attempt on an issue or fix.
+        --undo takes one back (never below zero): the driver uses it when a
+        session was refused before it could do anything (a model the CLI does
+        not offer), which is not an attempt.
   session <uuid>              Records the conversation the run is currently in.
   done <id> [--commit SHA]     Marks an issue or fix implemented.
   block <id> [--reason TEXT]   Marks an issue or fix blocked; the run stops there.
@@ -719,6 +728,18 @@ def cmd_engine(args):
     state = load()
     state["model"] = args.model
     state["effort"] = args.effort
+    # Absent means claude, so a Claude run's state is what it always was and
+    # a run moved back to claude does not keep a stale copilot.
+    # A run started with --engine is pinned: it has to say claude out loud, since
+    # "no engine" is what lets a setting move a run to the other CLI on --resume.
+    if args.engine and (args.engine != "claude" or args.pinned):
+        state["engine"] = args.engine
+    elif args.engine:
+        state.pop("engine", None)
+    if args.pinned and args.engine:
+        state["engine_pinned"] = True
+    else:
+        state.pop("engine_pinned", None)
     save(state)
     print(f"engine recorded: model={args.model} effort={args.effort}")
 
@@ -733,7 +754,8 @@ def cmd_session(args):
 def cmd_attempt(args):
     state = load()
     key = str(args.issue)
-    state.setdefault("attempts", {})[key] = state.get("attempts", {}).get(key, 0) + 1
+    step = -1 if args.undo else 1
+    state.setdefault("attempts", {})[key] = max(0, state.get("attempts", {}).get(key, 0) + step)
     save(state)
     print(f"issue {args.issue}: attempt {state['attempts'][key]}")
 
@@ -817,6 +839,22 @@ def landing_of(state):
         return "pull_request"
 
 
+def credits_spent(state):
+    """AI credits the sessions of a Copilot run have spent, from the usage file each
+    one wrote (`--usage-output-file`, next to its log); None for any other run,
+    and when there is nothing readable to add up."""
+    if state.get("engine") != "copilot":
+        return None
+    nano, found = 0, False
+    for path in branch_log_dir(state.get("branch")).glob("*.usage.json"):
+        try:
+            nano += int(json.loads(path.read_text())["totalNanoAiu"])
+            found = True
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return nano / 1e9 if found else None
+
+
 def cmd_status(args):
     """The state file, read out loud.  `show` is for scripts; this is for people."""
     state = load()
@@ -833,7 +871,15 @@ def cmd_status(args):
     model = state.get("model")
     if model:
         effort = state.get("effort")
-        print(f"model      : {model}, effort {effort}" if effort else f"model      : {model}")
+        line = f"model      : {model}, effort {effort}" if effort else f"model      : {model}"
+        # Only a run that is not on Claude says so: that output is read by
+        # scripts and by habit, and a state recorded before engines has none.
+        if state.get("engine") and (state["engine"] != "claude" or state.get("engine_pinned")):
+            line += f" ({state['engine']})"
+        print(line)
+        credits = credits_spent(state)
+        if credits is not None:
+            print(f"credits    : {credits:.2f} AI credits spent so far")
     print(f"started    : {state.get('created_at', '?')}")
     running = driver(state)
     if running:
@@ -962,13 +1008,20 @@ def latest_attempt_log(state):
     return max(logs, key=lambda p: p.stat().st_mtime, default=None)
 
 
-def guard_check():
-    """Output of `usage-guard.sh --check`, or a one-line error; never raises."""
+def guard_check(state=None):
+    """Output of `usage-guard.sh --check`, or a one-line error; never raises.
+
+    A run on Copilot is read as one (its plan budget), whichever CLI this report
+    is asked from; any other run is read exactly as it always was.
+    """
     root, _ = pilot_config.running_copy()
     script = pathlib.Path(root) / "hooks" / "usage-guard.sh"
+    env = None
+    if (state or {}).get("engine") == "copilot":
+        env = {**os.environ, "ISSUE_PILOT_ENGINE": "copilot"}
     try:
         out = subprocess.run([str(script), "--check"], capture_output=True,
-                             text=True, timeout=GUARD_CHECK_TIMEOUT)
+                             text=True, timeout=GUARD_CHECK_TIMEOUT, env=env)
     except (OSError, subprocess.SubprocessError) as exc:
         return f"usage check failed: {exc}"
     text = (out.stdout + out.stderr).strip()
@@ -984,7 +1037,7 @@ def print_full_report(state, args):
     cmd_status(args)
     print()
     print("--- usage ---")
-    print(guard_check())
+    print(guard_check(state))
     print()
     driver_log = log_dir(state) / "driver.log"
     print(f"--- driver.log ({driver_log}) ---")
@@ -1124,12 +1177,16 @@ def main():
     p = sub.add_parser("engine")
     p.add_argument("--model", required=True)
     p.add_argument("--effort", required=True)
+    p.add_argument("--engine")
+    p.add_argument("--pinned", action="store_true",
+                   help="the engine was chosen with issues_run.sh --engine: the run stays on it")
     p.set_defaults(func=cmd_engine)
 
     p = sub.add_parser("session"); p.add_argument("uuid")
     p.set_defaults(func=cmd_session)
 
     p = sub.add_parser("attempt"); p.add_argument("issue", type=item_key)
+    p.add_argument("--undo", action="store_true")
     p.set_defaults(func=cmd_attempt)
 
     p = sub.add_parser("done"); p.add_argument("issue", type=item_key)

@@ -48,6 +48,60 @@ class Configuration(PilotTestCase):
         self.assertEqual(self.get("issue_labels",
                                   env={"ISSUE_PILOT_ISSUE_LABELS": "a, b"}), "a,b")
 
+    # The two engines, and the model settings each of them reads (issue 57).
+    def test_the_engine_has_no_default_and_prints_nothing(self):
+        self.assertEqual(self.get("engine"), "")
+
+    def test_each_engine_has_defaults_of_its_own(self):
+        self.assertEqual((self.get("model"), self.get("effort")), ("sonnet", "high"))
+        self.assertEqual((self.get("copilot_model"), self.get("copilot_effort")),
+                         ("claude-sonnet-5.5", "high"))
+
+    def test_a_setting_of_one_engine_never_leaks_into_the_other(self):
+        self.write_config({"model": "opus", "effort": "low"})
+        self.assertEqual((self.get("copilot_model"), self.get("copilot_effort")),
+                         ("claude-sonnet-5.5", "high"))
+        self.write_config({"model": "opus", "effort": "low",
+                           "copilot_model": "gpt-6.2-sol", "copilot_effort": "off"})
+        self.assertEqual((self.get("model"), self.get("effort")), ("opus", "low"))
+
+    def test_the_new_settings_have_their_environment_overrides(self):
+        self.assertEqual(self.get("engine", env={"ISSUE_PILOT_ENGINE": "copilot"}), "copilot")
+        self.assertEqual(self.get("copilot_model", env={"ISSUE_PILOT_COPILOT_MODEL": "x"}), "x")
+        self.assertEqual(self.get("copilot_effort", env={"ISSUE_PILOT_COPILOT_EFFORT": "off"}), "off")
+        # ...and ISSUE_PILOT_MODEL is the Claude engine's alone.
+        self.assertEqual(self.get("copilot_model", env={"ISSUE_PILOT_MODEL": "haiku"}),
+                         "claude-sonnet-5.5")
+
+    def test_the_engine_is_validated_and_the_others_are_not(self):
+        self.write_config({"test_command": "true", "engine": "gemini"})
+        out = self.run_script("pilot_config.py", "check", check=False)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("engine", out.stderr + out.stdout)
+        self.write_config({"test_command": "true", "engine": "copilot",
+                           "copilot_model": "anything-at-all", "copilot_effort": "off"})
+        self.assertEqual(self.run_script("pilot_config.py", "check", check=False).returncode, 0)
+
+    def test_copilot_max_credits_has_no_default_and_an_environment_override(self):
+        self.assertEqual(self.get("copilot_max_credits"), "")
+        self.write_config({"copilot_max_credits": 200})
+        self.assertEqual(self.get("copilot_max_credits"), "200")
+        self.assertEqual(self.get("copilot_max_credits",
+                                  env={"ISSUE_PILOT_COPILOT_MAX_CREDITS": "50"}), "50")
+
+    def test_copilot_max_credits_is_validated(self):
+        for value, ok in ((30, True), (200, True), (29, False), (0, False), (-5, False),
+                          ("100", False), (True, False), (31.5, False)):
+            with self.subTest(value=value):
+                self.write_config({"test_command": "true", "copilot_max_credits": value})
+                code = self.run_script("pilot_config.py", "check", check=False).returncode
+                self.assertEqual(code == 0, ok)
+
+    def test_the_new_settings_are_described(self):
+        out = self.run_script("pilot_config.py", "show", "--describe").stdout
+        for key in ("engine", "copilot_model", "copilot_effort", "copilot_max_credits"):
+            self.assertRegex(out, r"(?m)^%s\n" % key)
+
     def test_watch_is_on_by_default(self):
         self.assertEqual(self.get("watch"), "True")
 
@@ -558,6 +612,12 @@ class ExistingConfiguration(PilotTestCase):
         self.assertIn('added model: "sonnet"', out.stdout)
         self.assertEqual(self.pc("check").returncode, 0)
 
+    def test_write_does_not_add_the_engine_settings_by_itself(self):
+        self.write(self.BASE)
+        data = json.loads(self.file_text())
+        for key in ("engine", "copilot_model", "copilot_effort", "copilot_max_credits"):
+            self.assertNotIn(key, data)
+
     def test_write_formats_the_file_and_keeps_non_ascii(self):
         self.write(dict(self.BASE, test_command="echo ñ"))
         text = self.file_text()
@@ -869,6 +929,26 @@ class NotesFile(PilotTestCase):
     def test_two_repositories_get_two_paths(self):
         other = self.other_repo()
         self.assertNotEqual(self.notes("56"), self.notes("56", cwd=other))
+
+    def test_the_engine_option_is_ignored_wherever_it_stands(self):
+        plain = self.notes("12", "13")
+        for args in (("--engine", "copilot", "12", "13"), ("12", "13", "--engine", "copilot"),
+                     ("12", "--engine", "claude", "13"), ("--engine=copilot", "12", "13")):
+            with self.subTest(args=args):
+                self.assertEqual(self.notes(*args), plain)
+        for args in (("--fresh", "--engine", "copilot", "12", "13"),
+                     ("--engine", "copilot", "--fresh", "12", "13"),
+                     ("--fresh", "12", "13", "--engine", "copilot")):
+            with self.subTest(args=args):
+                self.assertEqual(self.notes(*args), plain)
+
+    def test_the_engine_option_does_not_change_the_branch_name(self):
+        def branch(*args):
+            return subprocess.run(
+                [sys.executable, str(SCRIPTS / "pilot_config.py"), "branch-name", *args],
+                cwd=self.repo, capture_output=True, text=True, env=self.env, check=True).stdout
+        self.assertEqual(branch("--engine", "copilot", "12", "13"), branch("12", "13"))
+        self.assertEqual(branch("12", "13", "--engine", "claude"), "issues-12-13\n")
 
     def test_plain_notes_file_deletes_nothing(self):
         path = self.notes("56")

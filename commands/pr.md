@@ -1,5 +1,5 @@
 ---
-description: Finish an issue-pilot run: open its pull request, or land it the way the project is configured
+description: "Finish an issue-pilot run: open its pull request, or land it the way the project is configured"
 allowed-tools: Bash, Read, Glob, Grep
 ---
 

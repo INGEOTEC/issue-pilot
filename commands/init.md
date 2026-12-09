@@ -80,7 +80,8 @@ path.
 
 ## 4. Confirm with the user
 
-`AskUserQuestion` takes at most four questions per call, and there are more than
+`AskUserQuestion` takes at most four questions per call (your host's question tool
+may be `ask_user` in Copilot CLI; the limit is stated for `AskUserQuestion`), and there are more than
 that, so this is **two calls, in this order**, and nothing else is asked.
 
 **First call — where things live.** Offer the detected value first, marked as
@@ -127,7 +128,9 @@ alternative:
   is no default to fall back on, so this one is always written down.
 - **`model`** and **`effort`** — what the autonomous sessions run on, regardless
   of what you are running on now (one question for both). `sonnet`/`high` unless
-  the work is unusually hard.
+  the work is unusually hard. They are the Claude engine's settings: a run driven
+  by GitHub Copilot CLI reads `copilot_model` and `copilot_effort` instead, which
+  have defaults of their own and are neither asked about nor written here.
 - Only when the configuration is to be versioned **and** the landing is
   `pull_request`: **merge the configuration pull request right away?** Step 6
   opens a pull request for the configuration, and merging it is the moment the

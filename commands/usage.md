@@ -3,8 +3,10 @@ description: Show how much of the Claude usage windows is left and what the usag
 allowed-tools: Bash
 ---
 
-Show how much of the usage windows is left, and what the usage guard would do
-about it right now.
+Show how much of the usage is left, and what the usage guard would do about it
+right now. What is measured depends on the CLI the sessions run on: the Claude
+usage windows on Claude Code, and the plan's monthly AI-credit budget on GitHub
+Copilot CLI (the `copilot_plan` source, one window called `plan`).
 
 1. Take a live reading:
 
@@ -22,15 +24,18 @@ about it right now.
    are a live reading, not a cached one: `oauth_usage` is a free read of the
    account's usage, the same figures `/usage` shows; `headers` is one 1-token
    Haiku request, used when the token cannot read that (a `claude setup-token`
-   one). A `source` of `null` means nothing was read.
+   one); `copilot_plan` is a free read of the Copilot plan's budget, used when
+   the sessions run on Copilot CLI (the `engine` setting, or the CLI this was
+   typed in). A `source` of `null` means nothing was read.
 
 2. The output is one JSON object:
 
    - `windows` — one entry per window the API named (`5h`, `7d`, `overage`,
-     whatever comes back; do not assume a fixed list) with `percent`,
+     whatever comes back; do not assume a fixed list; on Copilot just `plan`,
+     the month's AI credits used, which resets on the plan's billing date) with `percent`,
      `seconds_until_reset`, `scope` (`short` is waited out, `long` cannot be),
      `verdict` and `wait_seconds`.
-   - `source` — `oauth_usage`, `headers`, or `null`.
+   - `source` — `oauth_usage`, `headers`, `copilot_plan`, or `null`.
    - `thresholds` — the limits the verdicts were reached under.
    - `halt` — the text of a halt already on record, or `null`.
    - `reason` — `null` when there is a reading; otherwise one sentence naming
@@ -64,6 +69,11 @@ about it right now.
    not blocked. When `windows` is empty with no error, report the `reason` the
    guard gave, as it is (it names the endpoint and the status), instead of a
    generic sentence, and say the guard likewise lets calls through.
+
+On Copilot say plainly what the guard cannot see: Copilot's Session and Weekly
+rate limits are not readable in advance, so they are only recognised, by the
+driver, when a session hits them; and the budget reading comes from an
+undocumented endpoint, so when it gives nothing the guard lets calls through.
 
 This command is read-only. Do not modify anything, do not run the hook (no
 argument), do not clear a halt, and do not start, resume or stop a run.

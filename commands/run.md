@@ -1,10 +1,17 @@
 ---
 description: Implement a list of issues autonomously, on one branch, ready for a single pull request or landing
-argument-hint: <issue numbers, e.g. 165 166 170>
+argument-hint: "[--engine claude|copilot] <issue numbers, e.g. 165 166 170>"
 allowed-tools: Bash, Read, Write, Glob, Grep, AskUserQuestion
 ---
 
 Autonomously implement these issues: $ARGUMENTS
+
+An optional `--engine <claude|copilot>` among the arguments chooses the CLI
+that runs the autonomous sessions, whichever CLI this conversation is in (a run
+prepared here can be executed by the other one). It is only for the driver: the
+issue numbers are the rest of the arguments, and the other commands below that
+take `$ARGUMENTS` ignore the option, so pass the arguments to each of them whole.
+Do not rewrite them.
 
 The work is done by the driver, `${CLAUDE_PLUGIN_ROOT}/scripts/issues_run.sh`,
 in sessions of its own. You do two things here and nothing else: gather the
@@ -83,7 +90,7 @@ the third and the fifth is exactly the kind of thing that has to surface now.
 
 ## 3. Ask everything, once
 
-Put **all** your questions into a single `AskUserQuestion` batch. What counts as
+Put **all** your questions into a single `AskUserQuestion` batch (or your host's question tool, `ask_user` in Copilot CLI). What counts as
 a question: where two readings of an issue lead to materially different work,
 where a design decision is not settled, where two issues contradict each other,
 where an issue depends on one that is not in the list, where the code has moved
@@ -167,8 +174,10 @@ to follow the run is `/issue-pilot:status`.
 
 ## 6. Report
 
-Tell the user, briefly: the branch, the driver's log path, the questions you
-decided yourself and with what defaults, and that the run is now in the
+Tell the user, briefly: the branch, the driver's log path, the engine and the
+model the sessions run on (`issues_state.py status` prints both once the run is
+initialised; with `--engine copilot` say so, and that it holds on `--resume`),
+the questions you decided yourself and with what defaults, and that the run is now in the
 background. Point them at `/issue-pilot:status` to follow it. When the wait was
 started, say that this conversation will be told when the run stops, and that
 `"watch": false` in `.issue-pilot.json` (or `ISSUE_PILOT_WATCH=0`) turns that
@@ -188,8 +197,9 @@ yourself. If it says there is no detached driver, say so and stop.
 
 ## What the driver does, so you can read its log
 
-- **Prerequisites and credentials.** It checks `git`, `claude` and
-  `python3`; `gh` too, and that it is authenticated, but only when the
+- **Prerequisites and credentials.** It checks `git`, the CLI that runs the
+  sessions (`claude`, or `copilot` when the engine is copilot, see **The model**)
+  and `python3`; `gh` too, and that it is authenticated, but only when the
   project uses GitHub (`pilot_config.py uses-github`: the tracker is `github`
   or the landing is `pull_request`). It resolves a
   token for the `claude` subprocesses it launches: `CLAUDE_CODE_OAUTH_TOKEN`, else that same export in
@@ -223,7 +233,17 @@ yourself. If it says there is no detached driver, say so and stop.
 
 - **The model.** Every autonomous session runs on the model and effort level in
   `.issue-pilot.json` (`sonnet`/`high` by default), never on whatever this
-  conversation happens to be using.
+  conversation happens to be using. The sessions can be run by Claude Code or by
+  GitHub Copilot CLI: the `engine` setting says which, and without it the driver
+  uses the CLI it was started from. Each engine has its own model settings and
+  neither reads the other's: `model` and `effort` for the Claude engine,
+  `copilot_model` and `copilot_effort` for the Copilot one. `--engine <name>`
+  (to the driver, or typed after `/issue-pilot:run`) beats the setting, the
+  environment and the CLI the driver was started from, for this run only; a run
+  started with it stays on that engine on `--resume` and `--fix`, whatever the
+  settings say, and `--engine` again changes it. Without the option the order
+  is the `engine` setting (`ISSUE_PILOT_ENGINE`, then `.issue-pilot.json`), the
+  engine the run was started with, and the CLI the driver was started from.
 
 - **Retries.** A session that ends without marking the issue has almost never hit
   a real blocker: it died mid-task, typically by ending its turn to wait for a

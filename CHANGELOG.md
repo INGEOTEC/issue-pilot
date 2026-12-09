@@ -6,8 +6,94 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `/issue-pilot:plan` is refused while the repository has a run that has not
+  landed (a run state that records no pull request, merge, push or branch):
+  planning checks out the base branch and writes the plan against code without
+  the run's work. The refusal (`hooks/require_request.py`, also under Copilot CLI
+  as the stop instruction) names the run's branch and points at
+  `/issue-pilot:fix`, `/issue-pilot:pr` or `/issue-pilot:status` depending on
+  whether the run is finished. `/issue-pilot:plan --force <text>` (or `--force
+  --update <n>`) goes past it; `--force` alone is an empty request. Only `plan`
+  is gated; the hook reads one file and lets the request through on any doubt.
+
+- `--engine <claude|copilot>` on `issues_run.sh` and `/issue-pilot:run`: the
+  engine of one run, chosen when it starts, whichever CLI it is typed in (a run
+  prepared in Claude Code can be executed by Copilot and the reverse). It beats
+  `ISSUE_PILOT_ENGINE`, the `engine` setting and the CLI the driver was started
+  from, and a run started with it stays on that engine on `--resume` and `--fix`
+  (the run state keeps `engine_pinned`, only for such runs). A value other than
+  the two, or none, exits 2 before anything is created. `issue_base.py drift` and
+  `pilot_config.py notes-file`/`branch-name` ignore the option wherever it
+  stands, so the command passes its arguments whole. Runs started without it, and
+  their state, are unchanged.
+- GitHub Copilot CLI can load the plugin and run its interactive commands
+  (`copilot --plugin-dir <clone>`, or `copilot plugin marketplace add
+  INGEOTEC/issue-pilot` and `copilot plugin install issue-pilot@ingeotec`).
+  `hooks/require_request.py` recognises Copilot by `COPILOT_HOOK_DEPTH` (through
+  `scripts/pilot_host.py`) and there prints `{"additionalContext": ...}` and
+  exits 0: the plugin root, which Copilot does not expand in the commands, for
+  an issue-pilot command, or, where the hook exits 2 under Claude Code, an
+  instruction to refuse with the same message (Copilot ignores exit 2). The
+  Claude Code path is unchanged. The commands name Copilot's `ask_user` beside
+  `AskUserQuestion`, and the install instructions have a Copilot section. The
+  autonomous run and the usage guard remain Claude-only.
+- `scripts/pilot_host.py`, the single place that decides which host code is
+  running under (Claude Code or GitHub Copilot CLI), with Claude as the default
+  for any doubt, and `tests/test_claude_contract.py`, which pins what Claude Code
+  users get from the plugin (driver command lines and prompts, hooks, commands,
+  installer). Nothing calls the host detection yet; this is groundwork and
+  changes no behaviour.
+
+- The driver can run its sessions on GitHub Copilot CLI instead of Claude Code.
+  The new `engine` setting (`claude` or `copilot`; also `ISSUE_PILOT_ENGINE`)
+  chooses; without it the driver uses the CLI it was started from, a plain
+  terminal means `claude`, and so do both CLIs' markers at once (one inside
+  the other; a note on stderr says so, and `engine` selects the other). `--resume` and `--fix` stay on the engine the run was
+  started with, which `issues_state.py status` shows for a Copilot run. Each
+  engine has settings of its own and neither reads the other's: `model` and
+  `effort` for `claude`; the new `copilot_model` (default `claude-sonnet-5.5`)
+  and `copilot_effort` (default `high`, `off` sends none) for `copilot`, so one
+  `.issue-pilot.json` works from both hosts. A model or effort Copilot refuses
+  stops the run at once, naming the setting, without costing an attempt. The
+  engine lives in `scripts/engines/copilot.sh`; its prompts are derived from the
+  Claude ones (`scripts/prompts/one-copilot-rules.md`, the body of
+  `commands/pr.md`), which are untouched, and a run on `claude` is unchanged.
+  `issues_state.py attempt --undo` takes an attempt back.
+
+- The usage guard protects a run on GitHub Copilot CLI. With
+  `ISSUE_PILOT_ENGINE=copilot`, or a Copilot host when that is unset
+  (`USAGE_GUARD_SOURCE=copilot` pins it), it reads the plan's monthly AI-credit
+  budget (`GET /copilot_internal/user`, an undocumented endpoint; a token from
+  `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`, else `gh api`) as one
+  long window, `plan`, with the verdicts and `USAGE_GUARD_LONG_*` settings the
+  Claude weekly window has; and under Copilot a refusal reaches the model as the
+  JSON a Copilot hook can deny a call with, because exit 2 loses the explanation.
+  The code is in `hooks/usage-guard-copilot.sh`, read only on that path.
+  Under Claude Code nothing changes. The driver, on the Copilot engine: an
+  optional `copilot_max_credits` cap per session (`--max-ai-credits`, 30 or
+  more), the credits each session spent (`--usage-output-file`, in the log
+  directory, shown by `status`), and a recognised limit in a session's output
+  handled as such: a weekly limit or exhausted plan halts the run, any other rate
+  limit waits `ISSUE_PILOT_RATE_LIMIT_WAIT` seconds (1800) and resumes the same
+  conversation, at most `ISSUE_PILOT_RATE_LIMIT_RETRIES` (4) times; neither costs
+  an attempt. Copilot's Session and Weekly limits cannot be read in advance.
+
 ### Changed
 
+- `commands/close.md` and `commands/pr.md` have their `argument-hint` and
+  `description` quoted. GitHub Copilot CLI reads the frontmatter as strict YAML
+  and refused to load both (`[--force]` is a YAML list; the description had a
+  second `: `); the text Claude Code shows is unchanged. The new
+  `tests/test_commands.py` fails if any command file's frontmatter would be
+  rejected by a strict YAML parser.
+- The Claude-specific half of the driver (the `claude` prerequisite and
+  credentials checks, the autonomy rules, the retry prompt and the three
+  `claude` calls) moved, unchanged, to `scripts/engines/claude.sh`, behind
+  functions the driver calls. A "Hosts and engines" section in `CONTRIBUTING.md`
+  states the rules. The tests no longer inherit `COPILOT_CLI`, `CLAUDECODE` or
+  `COPILOT_*` from the environment they are started from.
 - The home page and the README's introduction are rewritten to make the case for
   the plugin. They now state that the plan and the run use different models (the
   interactive session's for `/issue-pilot:plan`, the `model` of

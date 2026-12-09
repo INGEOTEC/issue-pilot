@@ -140,6 +140,99 @@ class RunState(PilotTestCase):
         self.assertIn("needs a decision", out)
         self.assertIn("do not touch the parser", out)
 
+    def test_engine_records_the_cli_only_when_it_is_not_claude(self):
+        self.init()
+        before = self.run_script("issues_state.py", "status").stdout
+        self.run_script("issues_state.py", "engine", "--model", "sonnet", "--effort", "high")
+        self.assertNotIn("engine", self.state())
+        self.run_script("issues_state.py", "engine", "--model", "sonnet",
+                        "--effort", "high", "--engine", "claude")
+        self.assertNotIn("engine", self.state())
+        self.assertIn("model      : sonnet, effort high\n",
+                      self.run_script("issues_state.py", "status").stdout)
+        self.assertNotIn("(claude)", self.run_script("issues_state.py", "status").stdout)
+        self.assertNotEqual(before, "")
+        self.run_script("issues_state.py", "engine", "--model", "claude-sonnet-5.5",
+                        "--effort", "high", "--engine", "copilot")
+        self.assertEqual(self.state()["engine"], "copilot")
+        out = self.run_script("issues_state.py", "status").stdout
+        self.assertIn("model      : claude-sonnet-5.5, effort high (copilot)\n", out)
+        # Going back to claude forgets it.
+        self.run_script("issues_state.py", "engine", "--model", "sonnet",
+                        "--effort", "high", "--engine", "claude")
+        self.assertNotIn("engine", self.state())
+
+    def test_a_pinned_engine_is_stored_only_when_it_was_pinned(self):
+        self.init()
+        self.run_script("issues_state.py", "engine", "--model", "sonnet", "--effort", "high",
+                        "--engine", "claude")
+        self.assertNotIn("engine_pinned", self.state())
+        self.run_script("issues_state.py", "engine", "--model", "sonnet", "--effort", "high",
+                        "--engine", "claude", "--pinned")
+        # Pinned, claude is said out loud: no engine at all is what a setting may move.
+        self.assertEqual(self.state()["engine"], "claude")
+        self.assertIs(self.state()["engine_pinned"], True)
+        self.assertIn("model      : sonnet, effort high (claude)\n",
+                      self.run_script("issues_state.py", "status").stdout)
+        self.run_script("issues_state.py", "engine", "--model", "claude-sonnet-5.5",
+                        "--effort", "high", "--engine", "copilot", "--pinned")
+        self.assertEqual(self.state()["engine"], "copilot")
+        self.assertIs(self.state()["engine_pinned"], True)
+        # Recorded again without the flag, the run is no longer pinned.
+        self.run_script("issues_state.py", "engine", "--model", "claude-sonnet-5.5",
+                        "--effort", "high", "--engine", "copilot")
+        self.assertEqual(self.state()["engine"], "copilot")
+        self.assertNotIn("engine_pinned", self.state())
+        self.run_script("issues_state.py", "engine", "--model", "sonnet", "--effort", "high",
+                        "--engine", "claude")
+        self.assertNotIn("engine", self.state())
+
+    def test_the_pin_survives_the_commands_that_rewrite_the_state(self):
+        self.init()
+        self.run_script("issues_state.py", "engine", "--model", "sonnet", "--effort", "high",
+                        "--engine", "copilot", "--pinned")
+        self.run_script("issues_state.py", "session", "abc")
+        self.run_script("issues_state.py", "attempt", "1")
+        self.run_script("issues_state.py", "block", "1", "--reason", "stuck")
+        self.run_script("issues_state.py", "unblock")
+        self.run_script("issues_state.py", "done", "1", "--commit", "abc1234")
+        state = self.state()
+        self.assertEqual(state["engine"], "copilot")
+        self.assertIs(state["engine_pinned"], True)
+
+    def test_a_state_written_before_the_pin_reads_as_not_pinned(self):
+        self.init()
+        state = self.state()
+        self.assertNotIn("engine_pinned", state)
+        self.assertNotIn("engine", state)
+        out = self.run_script("issues_state.py", "status").stdout
+        self.assertNotIn("(claude)", out)
+
+    def test_status_adds_up_the_credits_of_a_copilot_run_and_only_then(self):
+        self.init()
+        logs = self.home / "logs" / "issues-1-2-3"
+        logs.mkdir(parents=True)
+        (logs / "issue-1-attempt-1.usage.json").write_text(json.dumps({"totalNanoAiu": 2499750000}))
+        (logs / "issue-2-attempt-1.usage.json").write_text(json.dumps({"totalNanoAiu": 1000000000}))
+        (logs / "issue-3-attempt-1.usage.json").write_text("not json")
+        self.run_script("issues_state.py", "engine", "--model", "m", "--effort", "high")
+        self.assertNotIn("credits", self.run_script("issues_state.py", "status").stdout)
+        self.run_script("issues_state.py", "engine", "--model", "m", "--effort", "high",
+                        "--engine", "copilot")
+        out = self.run_script("issues_state.py", "status").stdout
+        self.assertIn("credits    : 3.50 AI credits spent so far\n", out)
+        self.assertLess(out.index("model      :"), out.index("credits    :"))
+
+    def test_attempt_undo_takes_one_back_and_stops_at_zero(self):
+        self.init()
+        self.run_script("issues_state.py", "attempt", "1")
+        self.run_script("issues_state.py", "attempt", "1")
+        self.run_script("issues_state.py", "attempt", "1", "--undo")
+        self.assertEqual(self.state()["attempts"]["1"], 1)
+        self.run_script("issues_state.py", "attempt", "1", "--undo")
+        self.run_script("issues_state.py", "attempt", "1", "--undo")
+        self.assertEqual(self.state()["attempts"]["1"], 0)
+
     def test_a_pull_request_into_the_default_branch_needs_no_follow_up(self):
         self.init(1)
         self.run_script("issues_state.py", "done", "1")

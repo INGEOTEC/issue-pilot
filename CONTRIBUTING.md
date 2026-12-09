@@ -36,6 +36,35 @@ Add a test for any change to:
 - configuration precedence (`tests/test_pilot_config.py`),
 - what the guard does with a reading (`tests/test_usage_guard.py`).
 
+## Hosts and engines
+
+The plugin is written for Claude Code and is being made to work from GitHub
+Copilot CLI as well.  Claude Code is the installed base, so the rules are:
+
+- **Host detection goes through `scripts/pilot_host.py`, and only through it.**
+  Python imports `hook_host` / `shell_host`; shell scripts run
+  `pilot_host.py hook` / `pilot_host.py shell`.  Nothing else reads
+  `COPILOT_CLI`, `CLAUDECODE` or `COPILOT_HOOK_DEPTH` to decide anything.
+- **Claude is the default.**  Copilot behaviour is entered only on a positive
+  Copilot answer; "none", "ambiguous" and any doubt mean Claude.  A hook
+  recognises Copilot by `COPILOT_HOOK_DEPTH`, never by `COPILOT_CLI` alone,
+  because a Claude session started from a Copilot shell inherits `COPILOT_CLI`.
+- **Engine-specific driver code lives in `scripts/engines/<engine>.sh`.**  The
+  driver sources one file and calls the same functions whichever engine it is
+  (`engine_prerequisites`, `engine_credentials`, `engine_autonomy_rules`,
+  `engine_retry_prompt`, `engine_session_print`, `engine_session_pr`,
+  `engine_session_interactive`), plus optional hooks the driver calls only when
+  the file defines them (`engine_settings`, `engine_check_item_prompt`,
+  `engine_item_prompt`, `engine_after_session`; `copilot.sh` has them,
+  `claude.sh` none).  A new engine is a new file, not new branches inside the
+  Claude one.  Each engine reads only its own model settings.
+- **`tests/test_claude_contract.py` is the list of what Claude Code users get.**
+  It is changed only for a deliberate change to Claude Code's behaviour, never to
+  make room for another host.  The same goes for the golden prompts it holds.
+- The tests never inherit a host marker: `tests/support.py` removes
+  `COPILOT_CLI`, `CLAUDECODE`, every `COPILOT_*` and `ISSUE_PILOT_ENGINE` from
+  the environment it hands to the scripts, and a test that wants one sets it.
+
 ## The website
 
 The site at https://ingeotec.github.io/issue-pilot/ lives in `quarto/` (pages in

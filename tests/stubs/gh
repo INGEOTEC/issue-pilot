@@ -25,6 +25,9 @@ lines with the arguments and the body) -- a file of its own, since `pr merge`
 reads $FAKE_GH_PR_LOG as a list of pull requests -- and fails when
 $FAKE_GH_PR_COMMENT_FAIL is set.
 
+`gh api /copilot_internal/user` prints $FAKE_GH_COPILOT_USER (a JSON body), and
+fails when it is unset, like a `gh` that is not logged in.
+
 Anything not faked is an error, loudly, so a test that
 reaches for an unexpected call fails instead of silently passing.
 """
@@ -59,6 +62,13 @@ if argv[:2] == ["run", "view"]:
         sys.stderr.write("no failed log for job %s\n" % job)
         sys.exit(1)
     sys.stdout.write(logs[job])
+    sys.exit(0)
+
+if argv[:2] == ["api", "/copilot_internal/user"]:
+    if "FAKE_GH_COPILOT_USER" not in os.environ:
+        sys.stderr.write("gh: not logged in\n")
+        sys.exit(1)
+    sys.stdout.write(os.environ["FAKE_GH_COPILOT_USER"])
     sys.exit(0)
 
 if argv[:2] == ["repo", "view"]:
