@@ -129,6 +129,27 @@ class RunCommandEngineOption(unittest.TestCase):
                 self.assertIn(command, self.text)
 
 
+class PlanCommandForceOption(unittest.TestCase):
+    """`/issue-pilot:plan --force` (review fix-2): documented, and the file still loads."""
+
+    def setUp(self):
+        self.text = (ROOT / "commands" / "plan.md").read_text(encoding="utf-8")
+
+    def test_the_frontmatter_still_loads_and_the_hint_names_the_option(self):
+        self.assertEqual(problems(self.text), [])
+        hint = [l for l in frontmatter_lines(self.text) if l.startswith("argument-hint: ")][0]
+        self.assertIn("--force", hint)
+        self.assertEqual(hint.split(": ", 1)[1][0], '"')
+
+    def test_the_body_says_what_force_is_and_that_a_plan_is_refused_with_a_run(self):
+        flat = " ".join(self.text.split())
+        self.assertIn("A plan is refused while a run is open", flat)
+        self.assertIn("/issue-pilot:fix", flat)
+        self.assertIn("--force", flat)
+        self.assertIn("is not part of the request", flat)
+        self.assertIn("`--force` alone is still an empty request", flat)
+
+
 class CheckerTests(unittest.TestCase):
     """The rule itself must catch what it exists to catch."""
 

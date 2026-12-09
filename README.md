@@ -438,6 +438,20 @@ deterministic rule `issues_plan.py` uses for issues. It lands with the run
 ends in one; there is no issue to close). A finished run's state refuses to be started over with the same issue
 list precisely so this is the way back in, not a rerun.
 
+**No planning while a run is open.** `/issue-pilot:plan` checks out the base
+branch and writes the plan against code that does not have the work of a run
+waiting on its own branch (or, with a driver still running, checks out another
+branch under it). So while a run has a state and has not landed — no pull
+request, merge, push or branch recorded — a hook refuses the plan, with text or
+`--update <n>`, names the run's branch and points at `/issue-pilot:fix` (to add
+to a finished run), `/issue-pilot:pr` (to land it, and plan afterwards) or
+`/issue-pilot:status` (while it is under way). `/issue-pilot:plan --force <text>`
+goes past it, for planning something unrelated on purpose or when the run was
+abandoned; `--force` alone is still an empty request. The hook reads one file,
+uses no network, and on any doubt lets the plan through; a run with an open
+pull request does not block planning, because `/issue-pilot:pr` already put the
+repository back on the base branch. Only `plan` is gated.
+
 **Fixing a pull request whose CI fails.** `/issue-pilot:fix` is also accepted
 after the pull request is open, but only when GitHub reports it open, at the
 commit the run branch is at, with at least one failing check — not because a

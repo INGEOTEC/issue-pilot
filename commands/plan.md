@@ -1,10 +1,21 @@
 ---
 description: Turn an idea into a well-formed implementation issue that an autonomous run can execute
-argument-hint: <what you want built> | --update <issue number>
+argument-hint: "[--force] <what you want built> | --update <issue number>"
 allowed-tools: Bash, Read, Write, Glob, Grep, WebFetch
 ---
 
 Write the implementation issue for: $ARGUMENTS
+
+**A plan is refused while a run is open.** A run that has not landed — still
+under way, or finished with no pull request yet — lives on its own branch, and
+planning checks out the base branch and writes the plan against code that does
+not have that run's work. A hook refuses the request and names the way forward:
+`/issue-pilot:fix <what you found>` to add to the finished run,
+`/issue-pilot:pr` to land it and plan afterwards, `/issue-pilot:status` while it
+is under way. `--force` goes past that, for planning something unrelated on
+purpose or when the run was abandoned: `/issue-pilot:plan --force <text>` (or
+`--force --update <n>`). `--force` is not part of the request: ignore it when
+reading `$ARGUMENTS`; `--force` alone is still an empty request.
 
 ## Before anything: there has to be a request
 

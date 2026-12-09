@@ -8,6 +8,16 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `/issue-pilot:plan` is refused while the repository has a run that has not
+  landed (a run state that records no pull request, merge, push or branch):
+  planning checks out the base branch and writes the plan against code without
+  the run's work. The refusal (`hooks/require_request.py`, also under Copilot CLI
+  as the stop instruction) names the run's branch and points at
+  `/issue-pilot:fix`, `/issue-pilot:pr` or `/issue-pilot:status` depending on
+  whether the run is finished. `/issue-pilot:plan --force <text>` (or `--force
+  --update <n>`) goes past it; `--force` alone is an empty request. Only `plan`
+  is gated; the hook reads one file and lets the request through on any doubt.
+
 - `--engine <claude|copilot>` on `issues_run.sh` and `/issue-pilot:run`: the
   engine of one run, chosen when it starts, whichever CLI it is typed in (a run
   prepared in Claude Code can be executed by Copilot and the reverse). It beats

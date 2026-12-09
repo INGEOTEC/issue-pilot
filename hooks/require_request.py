@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Refuse /issue-pilot:plan or /issue-pilot:fix with nothing said, and
-/issue-pilot:fix with text when there is no run to fix.
+"""Refuse /issue-pilot:plan or /issue-pilot:fix with nothing said,
+/issue-pilot:fix with text when there is no run to fix, and /issue-pilot:plan
+while the repository has a run that has not landed.
 
 A UserPromptSubmit hook.  The command's own instructions say the same thing,
 but an instruction can be argued with and a hook cannot: the prompt never
@@ -20,6 +21,18 @@ case through: that decision belongs to `issues_state.py fix-gate`, which the
 command runs first, not to a hook with a 10 second budget that must never get in
 the way.  Any doubt about the repository or its state lets a fix with text
 through.
+
+/issue-pilot:plan checks out the base branch and writes the plan against code
+that does not have the work of a run still waiting on its branch -- or, while a
+driver is running, checks out another branch under it.  So a plan (with text or
+`--update <n>`) is refused when a run state exists for the repository and
+records no landing at all (no `pull_request` entry of any kind: a pull request,
+merge, push or branch all mean `/issue-pilot:pr` already put the repository back
+on the base branch).  The refusal says to use /issue-pilot:fix, /issue-pilot:pr
+or /issue-pilot:status as the state calls for.  `/issue-pilot:plan --force ...`
+goes through whatever the state: the way past it for planning something
+unrelated on purpose, or when the state belongs to abandoned work.  The check
+reads one file: no network, nothing created, and any doubt lets the plan pass.
 
 Without text, the one thing that counts as saying it without typing it is a note
 left in the files, recognised through the project's `notes_marker`
@@ -92,6 +105,27 @@ FIX_LANDED_LINE = """
   on it goes in by hand, not through this command.
 """
 
+# Review fix-2 of this run: a plan typed while a run is open was accepted.
+PLAN_OPEN_RUN_MESSAGE = """issue-pilot: /issue-pilot:plan is refused while a run is open here.
+
+  {situation}
+  Planning checks out the base branch and writes the plan against code that does
+  not have this run's work, and that is not what you want.
+{way}
+  To plan something unrelated on purpose, or if that run was abandoned, say so:
+
+    /issue-pilot:plan --force {text}
+"""
+
+PLAN_FINISHED_RUN_WAY = """
+    /issue-pilot:fix <what you found>   add a finding to this run
+    /issue-pilot:pr                     land it; plan afterwards
+"""
+
+PLAN_UNDER_WAY_WAY = """
+    /issue-pilot:status                 see where the run stands
+"""
+
 SCRIPTS = pathlib.Path(__file__).resolve().parent.parent / "scripts"
 # Well inside the hook's 10 second budget.
 CONFIG_TIMEOUT = 4
@@ -99,6 +133,8 @@ CONFIG_TIMEOUT = 4
 # Installed as a plugin the commands are /issue-pilot:plan and /issue-pilot:fix;
 # installed by hand they have the same names, so one pattern covers both.
 COMMAND = re.compile(r"^/issue-pilot:(plan|fix)\b(.*)$", re.DOTALL)
+# `--force` is for the hook and the command, not part of the request text.
+FORCE = re.compile(r"^--force(?=\s|$)\s*")
 # `--update <n>` is a complete request on its own: the issue supplies the text.
 # Only /issue-pilot:plan has an --update form; a fix has no issue to reread.
 UPDATE = re.compile(r"^--update\s+#?\d+\b")
@@ -151,6 +187,32 @@ def fix_without_run(cwd, text):
     return None
 
 
+def plan_with_open_run(cwd, text):
+    """The refusal for a plan while a run has not landed, or None to let it pass."""
+    try:
+        path = state_file(cwd)
+        if path is None or not path.exists():
+            return None
+        state = json.loads(path.read_text())
+        if not isinstance(state, dict) or state.get("pull_request"):
+            return None
+        branch = state.get("branch") or "the run branch"
+        status = state.get("status")
+        finished = (isinstance(status, dict) and status
+                    and all(v == "done" for v in status.values())
+                    and not state.get("blocked"))
+        if finished:
+            situation = (f"The run on branch {branch} is finished and waiting: "
+                         "every item is done and nothing has landed yet.")
+            way = PLAN_FINISHED_RUN_WAY
+        else:
+            situation = f"A run is under way on branch {branch}."
+            way = PLAN_UNDER_WAY_WAY
+        return PLAN_OPEN_RUN_MESSAGE.format(situation=situation, way=way, text=text)
+    except Exception:
+        return None
+
+
 def notes_marker_is_set(cwd):
     """Whether the project at `cwd` sets `notes_marker`; False on any doubt."""
     if not cwd or not os.path.isdir(cwd):
@@ -179,9 +241,16 @@ def verdict(prompt, cwd=None):
         # pull request's checks, say) is `issues_state.py fix-gate`'s decision.
         message = fix_without_run(cwd, rest)
         return (2, message) if message else (0, None)
-    if UPDATE.match(rest) or (rest and rest != "--update"):
-        return 0, None
-    return 2, PLAN_MESSAGE
+    force = FORCE.match(rest)
+    if force:
+        rest = rest[force.end():].strip()
+    if not (UPDATE.match(rest) or (rest and rest != "--update")):
+        return 2, PLAN_MESSAGE
+    if not force:
+        message = plan_with_open_run(cwd, rest)
+        if message:
+            return 2, message
+    return 0, None
 
 
 def is_copilot_hook():

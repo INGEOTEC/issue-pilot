@@ -436,5 +436,175 @@ class CopilotHook(unittest.TestCase):
                 self.assertEqual(out.stdout, "")
 
 
+class PlanWhileARunIsOpen(RequireRequest):
+    """Review fix-2: a plan is refused while a run has not landed.
+
+    Reuses RequireRequest's throwaway ISSUE_PILOT_HOME and git repository; the
+    inherited tests are not repeated here (unittest would run them again, so
+    they are cleared below).
+    """
+
+    def write_run(self, status, pull_request=None, blocked=None):
+        state = {"branch": "issues-7-8", "status": status, "blocked": blocked}
+        if pull_request is not None:
+            state["pull_request"] = pull_request
+        path = self.state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state))
+
+    PROMPTS = ("/issue-pilot:plan add a flag", "/issue-pilot:plan --update 5")
+
+    def test_a_finished_unlanded_run_refuses_a_plan(self):
+        self.write_run({"7": "done", "8": "done"})
+        for prompt in self.PROMPTS:
+            with self.subTest(prompt=prompt):
+                out = self.hook({"prompt": prompt})
+                self.assertEqual(out.returncode, 2)
+                self.assertIn("issues-7-8", out.stderr)
+                self.assertIn("finished", out.stderr)
+                self.assertIn("/issue-pilot:fix", out.stderr)
+                self.assertIn("/issue-pilot:pr", out.stderr)
+                self.assertIn("checks out the base branch", out.stderr)
+                self.assertIn("/issue-pilot:plan --force " + prompt.split(":plan ", 1)[1],
+                              out.stderr)
+
+    def test_a_run_with_something_pending_or_blocked_refuses_a_plan(self):
+        for status, blocked in (({"7": "done", "8": "pending"}, None),
+                                ({"7": "done", "8": "blocked"}, {"issue": 8})):
+            self.write_run(status, blocked=blocked)
+            for prompt in self.PROMPTS:
+                with self.subTest(status=status, prompt=prompt):
+                    out = self.hook({"prompt": prompt})
+                    self.assertEqual(out.returncode, 2)
+                    self.assertIn("issues-7-8", out.stderr)
+                    self.assertIn("under way", out.stderr)
+                    self.assertIn("/issue-pilot:status", out.stderr)
+                    self.assertNotIn("/issue-pilot:pr ", out.stderr)
+
+    def test_the_text_is_repeated_untouched(self):
+        self.write_run({"7": "done"})
+        out = self.hook({"prompt": "/issue-pilot:plan keep {braces} here"})
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("--force keep {braces} here", out.stderr)
+
+    def test_no_open_run_lets_a_plan_through(self):
+        cases = {
+            "no state file": lambda: None,
+            "a pull request": lambda: self.write_run({"7": "done"}, {"number": 9}),
+            "a merge landing": lambda: self.write_run(
+                {"7": "done"}, {"number": 9, "kind": "merge"}),
+            "a push landing": lambda: self.write_run(
+                {"7": "done"}, {"kind": "push"}),
+            "a branch landing": lambda: self.write_run(
+                {"7": "pending"}, {"kind": "branch"}),
+            "a malformed state": lambda: self.write_state(raw="{not json"),
+            "a state that is not an object": lambda: self.write_state(raw="[1]"),
+        }
+        for name, setup in cases.items():
+            if self.state_path().exists():
+                self.state_path().unlink()
+            setup()
+            for prompt in self.PROMPTS:
+                with self.subTest(case=name, prompt=prompt):
+                    out = self.hook({"prompt": prompt})
+                    self.assertEqual((out.returncode, out.stderr), (0, ""))
+
+    def test_outside_a_git_repository_a_plan_goes_through(self):
+        self.write_run({"7": "done"})
+        plain = self.home.parent / "plain"
+        plain.mkdir()
+        for cwd in (str(plain), str(plain / "missing")):
+            out = self.hook({"prompt": "/issue-pilot:plan add a flag", "cwd": cwd})
+            self.assertEqual((out.returncode, out.stderr), (0, ""))
+
+    def test_force_goes_through_whatever_the_state(self):
+        prompts = ("/issue-pilot:plan --force add a flag",
+                   "/issue-pilot:plan --force --update 5",
+                   "/issue-pilot:plan --force\nadd a flag")
+        states = {
+            "finished": lambda: self.write_run({"7": "done"}),
+            "pending": lambda: self.write_run({"7": "pending"}),
+            "landed": lambda: self.write_run({"7": "done"}, {"number": 9}),
+            "malformed": lambda: self.write_state(raw="{not json"),
+            "none": lambda: None,
+        }
+        for name, setup in states.items():
+            if self.state_path().exists():
+                self.state_path().unlink()
+            setup()
+            for prompt in prompts:
+                with self.subTest(state=name, prompt=prompt):
+                    out = self.hook({"prompt": prompt})
+                    self.assertEqual((out.returncode, out.stderr), (0, ""))
+
+    def test_force_alone_is_still_an_empty_request(self):
+        for setup in (lambda: None, lambda: self.write_run({"7": "done"})):
+            setup()
+            for prompt in ("/issue-pilot:plan --force", "/issue-pilot:plan  --force  ",
+                           "/issue-pilot:plan --force --update"):
+                with self.subTest(prompt=prompt):
+                    out = self.hook({"prompt": prompt})
+                    self.assertEqual(out.returncode, 2)
+                    self.assertIn("needs to be told what to plan", out.stderr)
+
+    def test_force_is_only_the_exact_leading_word(self):
+        self.write_run({"7": "done"})
+        for prompt in ("/issue-pilot:plan add a --force flag",
+                       "/issue-pilot:plan --forceful change"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.hook({"prompt": prompt}).returncode, 2)
+
+    def test_only_plan_is_gated(self):
+        self.write_run({"7": "done"})
+        for prompt in ("/issue-pilot:fix the flag is ignored", "/issue-pilot:run 1",
+                       "/issue-pilot:pr", "/issue-pilot:status", "/issue-pilot:close",
+                       "/issue-pilot:usage", "/issue-pilot:init"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.hook({"prompt": prompt}).returncode, 0)
+
+    def test_the_check_creates_nothing(self):
+        self.write_run({"7": "done"})
+        before = sorted(p.relative_to(self.home) for p in self.home.rglob("*"))
+        self.hook({"prompt": "/issue-pilot:plan add a flag"})
+        self.assertEqual(sorted(p.relative_to(self.home) for p in self.home.rglob("*")),
+                         before)
+
+
+# The subclass only adds tests: do not run the parent's a second time.
+for _name in [n for n in dir(RequireRequest) if n.startswith("test_")]:
+    setattr(PlanWhileARunIsOpen, _name, None)
+
+
+class CopilotPlanWhileARunIsOpen(CopilotHook):
+    def write_run(self, status, pull_request=None):
+        slug = str(self.repo).strip("/").replace("/", "-")
+        path = self.tmp / "pilot-home" / "state" / f"issues-run-{slug}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        state = {"branch": "issues-7-8", "status": status}
+        if pull_request:
+            state["pull_request"] = pull_request
+        path.write_text(json.dumps(state))
+
+    def test_the_refusal_is_the_stop_instruction_and_the_same_message(self):
+        self.write_run({"7": "done"})
+        claude = self.run_hook("/issue-pilot:plan add a flag")
+        self.assertEqual(claude.returncode, 2)
+        text = self.context(self.copilot("/issue-pilot:plan add a flag"))
+        self.assertIn("must not be carried out", text)
+        self.assertIn("then stop", text)
+        self.assertIn(claude.stderr.rstrip("\n"), text)
+        self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", text)
+
+    def test_force_and_a_landed_run_get_the_plugin_root_as_ever(self):
+        self.write_run({"7": "done"})
+        for prompt in ("/issue-pilot:plan --force add a flag",):
+            text = self.context(self.copilot(prompt))
+            self.assertIn("${CLAUDE_PLUGIN_ROOT}", text)
+            self.assertNotIn("STOP", text)
+        self.write_run({"7": "done"}, {"number": 3})
+        text = self.context(self.copilot("/issue-pilot:plan add a flag"))
+        self.assertNotIn("STOP", text)
+
+
 if __name__ == "__main__":
     unittest.main()

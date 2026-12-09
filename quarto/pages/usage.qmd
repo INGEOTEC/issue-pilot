@@ -235,6 +235,13 @@ on the same branch, and it lands with the run. Run it as many times as review
 turns anything up. It is also accepted once the pull request is open, when its
 checks fail.
 
+While a run has not landed, `/issue-pilot:plan` is refused: planning checks out
+the base branch and writes the plan against code without that run's work. The
+refusal names the run's branch and says whether to use `/issue-pilot:fix` (the
+run is finished), `/issue-pilot:pr` (to land it) or `/issue-pilot:status` (it is
+under way). `/issue-pilot:plan --force <text>` goes past it, to plan something
+unrelated on purpose or when the run was abandoned.
+
 With a `notes_marker` set, `/issue-pilot:fix` with no text attends the notes left
 in the files; see [Without GitHub](without-github.qmd#notes-in-the-files).
 
