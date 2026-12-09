@@ -6,6 +6,8 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-09
+
 ### Added
 
 - `/issue-pilot:plan` is refused while the repository has a run that has not
@@ -80,6 +82,17 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   conversation, at most `ISSUE_PILOT_RATE_LIMIT_RETRIES` (4) times; neither costs
   an attempt. Copilot's Session and Weekly limits cannot be read in advance.
 
+- A logo, in `quarto/logo/` (full, negative, one-colour and symbol-only SVG,
+  with the name as outlines in Inter Bold). The website shows the symbol in the
+  navbar and as favicon and takes its accent colour from the logo's violet; the
+  README opens with the logo.
+- A website, built with Quarto from `quarto/` and published on GitHub Pages at
+  https://ingeotec.github.io/issue-pilot/ by the new `Publish website` workflow
+  (built on every pull request that touches it, deployed from `main`). Five
+  pages in English: Home, Install, Usage, Without GitHub and Use cases. The
+  README stays the complete reference. Enabling Pages is a one-time step for a
+  maintainer; see CONTRIBUTING.md.
+
 ### Changed
 
 - `commands/close.md` and `commands/pr.md` have their `argument-hint` and
@@ -120,19 +133,6 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   has reviewed it). Changed in the website's subtitle and opening paragraph, the
   README, and the descriptions in `.claude-plugin/plugin.json` and
   `marketplace.json`.
-
-### Added
-
-- A logo, in `quarto/logo/` (full, negative, one-colour and symbol-only SVG,
-  with the name as outlines in Inter Bold). The website shows the symbol in the
-  navbar and as favicon and takes its accent colour from the logo's violet; the
-  README opens with the logo.
-- A website, built with Quarto from `quarto/` and published on GitHub Pages at
-  https://ingeotec.github.io/issue-pilot/ by the new `Publish website` workflow
-  (built on every pull request that touches it, deployed from `main`). Five
-  pages in English: Home, Install, Usage, Without GitHub and Use cases. The
-  README stays the complete reference. Enabling Pages is a one-time step for a
-  maintainer; see CONTRIBUTING.md.
 
 ## [0.9.0] - 2026-11-29
 
