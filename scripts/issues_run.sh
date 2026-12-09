@@ -105,6 +105,7 @@ MAX_ATTEMPTS="$(cfg max_attempts)"; MAX_ATTEMPTS="${MAX_ATTEMPTS:-3}"
 MODEL="$(cfg model)";   MODEL="${MODEL:-sonnet}"
 EFFORT="$(cfg effort)"; EFFORT="${EFFORT:-high}"
 
+# shellcheck disable=SC2034  # read by scripts/engines/claude.sh, which the driver sources
 CLAUDE_ARGS=(--model "$MODEL" --effort "$EFFORT")
 ARGS=()
 while [[ $# -gt 0 ]]; do
@@ -261,6 +262,7 @@ export ISSUE_PILOT_ENGINE="$ENGINE"
 # to wait for a background process: under a non-interactive run a finished turn
 # is a finished process, and the work in flight dies with it.  The wording
 # belongs to the engine (engine_autonomy_rules).
+# shellcheck disable=SC2034  # read by the engine files, which the driver sources
 AUTONOMY_RULES="$(engine_autonomy_rules)"
 
 # The run commits as it goes, so anything already in the tree -- modified or

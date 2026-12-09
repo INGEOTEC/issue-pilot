@@ -131,6 +131,7 @@ except Exception:
   if [ "$code" = "429" ]; then
     retry=$(grep -i '^retry-after:' "$hdr" 2>/dev/null | tail -1 | tr -d '\r' | awk '{print $2}')
     case "${retry:-}" in ''|*[!0-9]*) retry=1800 ;; esac
+    # shellcheck disable=SC2154  # now is assigned by hooks/usage-guard.sh, which sources this file
     echo "$(( now + retry ))" >"$BACKOFF"
     log "copilot plan endpoint rate limited (429); not probing again for ${retry}s"
     why "copilot plan endpoint rate limited (HTTP 429), retry in ${retry}s"
