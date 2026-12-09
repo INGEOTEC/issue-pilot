@@ -11,7 +11,9 @@ import json
 import pathlib
 import re
 import shutil
+import os
 import subprocess
+import time
 import unittest
 
 from support import ROOT, SCRIPTS, PilotTestCase, issue
@@ -662,6 +664,209 @@ class CopilotUsage(CopilotCase):
         self.assertFalse(self.halt_file.exists())
         self.assertEqual(len(self.claude_calls()), 2)
         self.assertNotIn("rate limit on", out.stdout)
+        self.assertEqual(self.copilot_calls(), [])
+
+
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def same_shape(call):
+    """A command line with the conversation ids, which differ per run, blanked."""
+    return [UUID.sub("<id>", part) for part in call]
+
+
+class EngineOption(CopilotCase):
+    """`--engine <name>`: the engine of one run, from whichever CLI it is typed in.
+
+    It beats the environment, the file and the CLI the driver was started from;
+    a run started with it stays on it on --resume and --fix.
+    """
+
+    def fix_of(self, text="fix the thing\n"):
+        description = pathlib.Path(self.tmp.name) / "fix.txt"
+        description.write_text(text)
+        self.run_script("issues_state.py", "fix-add", "--description-file",
+                        str(description), "--issues", "1")
+
+    def nothing_was_created(self):
+        self.assertFalse((self.home / "state").exists())
+        self.assertFalse((self.home / "logs").exists())
+        self.assertEqual(self.git("branch", "--list", "issues-1"), "")
+
+    def test_the_option_beats_the_file_and_the_cli_it_was_started_from(self):
+        self.configure({"engine": "claude"})
+        out = self.run_driver("--engine", "copilot", "--no-interview", "1", "3",
+                              env={"CLAUDECODE": "1"}, check=True)
+        self.assertEqual(self.claude_calls(), [])
+        self.assertEqual(len(self.copilot_calls()), 2)
+        status = self.run_script("issues_state.py", "status").stdout
+        self.assertIn("(copilot)", status)
+        self.assertEqual(self.state()["engine"], "copilot")
+        self.assertNotIn("this run stays", out.stderr)
+
+    def test_the_option_beats_the_environment_variable_the_other_way_round(self):
+        self.run_driver("--engine", "claude", "--no-interview", "1", "3",
+                        env={"COPILOT_CLI": "1", "ISSUE_PILOT_ENGINE": "copilot"}, check=True)
+        self.assertEqual(self.copilot_calls(), [])
+        self.assertEqual(len(self.claude_calls()), 2)
+        self.assertIn("(claude)", self.run_script("issues_state.py", "status").stdout)
+
+    def test_the_option_beats_the_cli_alone_in_both_directions(self):
+        for engine, env, expected in (
+                ("copilot", {"CLAUDECODE": "1"}, self.copilot_calls),
+                ("claude", {"COPILOT_CLI": "1"}, self.claude_calls),
+                ("copilot", {}, self.copilot_calls),
+                ("claude", {"COPILOT_CLI": "1", "CLAUDECODE": "1"}, self.claude_calls)):
+            with self.subTest(engine=engine, env=env):
+                self.start_over("issues-1")
+                for log in (self.claude_log, self.copilot_log):
+                    log.unlink(missing_ok=True)
+                self.run_driver("--engine", engine, "--no-interview", "1", env=env, check=True)
+                self.assertEqual(len(expected()), 1)
+                other = self.claude_calls if engine == "copilot" else self.copilot_calls
+                self.assertEqual(other(), [])
+
+    def test_the_option_is_accepted_after_the_issue_numbers(self):
+        self.run_driver("--no-interview", "1", "--engine", "copilot", check=True)
+        self.assertEqual(self.claude_calls(), [])
+        self.assertEqual(len(self.copilot_calls()), 1)
+
+    def test_a_session_started_from_inside_the_other_cli_is_the_same_command(self):
+        # --engine copilot typed in Claude Code (CLAUDECODE=1, no COPILOT_CLI) is the
+        # command line of a Copilot run from a plain Copilot terminal...
+        self.run_driver("--engine", "copilot", "--no-interview", "1",
+                        env={"CLAUDECODE": "1"}, check=True)
+        crossed = same_shape(self.copilot_calls()[0])
+        self.start_over("issues-1")
+        self.copilot_log.unlink()
+        self.copilot_run("--no-interview", "1", check=True)
+        self.assertEqual(crossed, same_shape(self.copilot_calls()[0]))
+        self.assert_no_claude_flags(crossed)
+        # ...and --engine claude typed in Copilot is the one a plain terminal gets.
+        self.start_over("issues-1")
+        self.run_driver("--engine", "claude", "--no-interview", "1",
+                        env={"COPILOT_CLI": "1"}, check=True)
+        crossed = same_shape(self.claude_calls()[0])
+        self.start_over("issues-1")
+        self.claude_log.unlink()
+        self.run_driver("--no-interview", "1", check=True)
+        self.assertEqual(crossed, same_shape(self.claude_calls()[0]))
+        self.assertEqual(self.claude_calls()[0][2:6], ["--model", "sonnet", "--effort", "high"])
+
+    def test_the_sessions_of_either_engine_are_told_which_one_they_are_on(self):
+        self.run_driver("--engine", "copilot", "--no-interview", "1",
+                        env={"CLAUDECODE": "1"}, check=True)
+        seen = pathlib.Path(str(self.copilot_log) + ".engine").read_text().split()
+        self.assertEqual(seen, ["copilot"])
+
+    def test_an_invalid_value_is_refused_before_anything_is_created(self):
+        for args in (("--engine", "nope", "1"), ("--engine",), ("--engine", "--no-interview", "1"),
+                     ("1", "--engine"), ("--engine", "1")):
+            with self.subTest(args=args):
+                out = self.run_driver(*args)
+                self.assertEqual(out.returncode, 2, out.stderr)
+                self.assertIn("claude or copilot", out.stderr)
+                self.nothing_was_created()
+        self.assertEqual(self.claude_calls() + self.copilot_calls(), [])
+
+    def test_a_detached_run_runs_on_the_engine_of_the_option(self):
+        out = self.run_driver("--detach", "--engine", "copilot", "--no-interview", "1",
+                              env={"CLAUDECODE": "1"}, check=True)
+        self.assertIn("background", out.stdout)
+        logdir = self.home / "logs" / "issues-1"
+        pid = int((logdir / "driver.pid").read_text().strip())
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                break
+            time.sleep(0.5)
+        else:
+            self.fail("the detached run never finished:\n" + (logdir / "driver.log").read_text())
+        self.assertEqual(self.claude_calls(), [])
+        self.assertEqual(len(self.copilot_calls()), 1)
+        self.assertEqual(self.state()["engine"], "copilot")
+
+    def test_plan_only_accepts_the_option_and_touches_nothing(self):
+        out = self.run_driver("--plan-only", "--engine", "copilot", "1", "2", check=True)
+        self.assertIn("branch: issues-1-2", out.stdout)
+        self.assertIn("#2", out.stdout)
+        self.assertEqual(self.claude_calls() + self.copilot_calls(), [])
+        self.assertFalse((self.home / "state").exists())
+        self.assertEqual(self.git("branch", "--list", "issues-1-2"), "")
+
+    def test_a_pinned_copilot_run_stays_on_copilot_on_resume_and_fix(self):
+        self.configure({"engine": "claude"})
+        self.run_driver("--engine", "copilot", "--no-interview", "1", env=self.plan("block"))
+        self.assertTrue(self.state()["engine_pinned"])
+        out = self.run_driver("--resume", env={"ISSUE_PILOT_ENGINE": "claude"}, check=True)
+        self.assertEqual(self.claude_calls(), [])
+        self.assertEqual(len(self.copilot_calls()), 2)
+        lines = [l for l in out.stderr.splitlines() if "stays on copilot" in l]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("--engine", lines[0])
+        self.assertEqual(self.state()["engine"], "copilot")
+        self.fix_of()
+        out = self.run_driver("--fix", check=True)
+        self.assertEqual(self.claude_calls(), [])
+        self.assertEqual(len(self.copilot_calls()), 3)
+        self.assertEqual(len([l for l in out.stderr.splitlines() if "stays on copilot" in l]), 1)
+
+    def test_a_pinned_claude_run_stays_on_claude_on_resume_and_fix(self):
+        self.configure({"engine": "copilot"})
+        self.run_driver("--engine", "claude", "--no-interview", "1", env=self.plan("block"))
+        # Claude is recorded out loud when it was pinned: no engine at all would let
+        # the setting move the run to the other CLI.
+        self.assertEqual(self.state()["engine"], "claude")
+        out = self.run_driver("--resume", env={"COPILOT_CLI": "1"}, check=True)
+        self.assertEqual(self.copilot_calls(), [])
+        self.assertEqual(len(self.claude_calls()), 2)
+        self.assertIn("stays on claude", out.stderr)
+        self.fix_of()
+        self.run_driver("--fix", check=True)
+        self.assertEqual(self.copilot_calls(), [])
+        self.assertEqual(len(self.claude_calls()), 3)
+
+    def test_a_pinned_run_says_nothing_when_no_setting_disagrees(self):
+        self.run_driver("--engine", "copilot", "--no-interview", "1", env=self.plan("block"))
+        out = self.run_driver("--resume", check=True)
+        self.assertNotIn("stays on", out.stderr)
+        self.assertEqual(len(self.copilot_calls()), 2)
+
+    def test_the_option_on_resume_wins_and_becomes_the_pinned_engine(self):
+        self.run_driver("--engine", "copilot", "--no-interview", "1", env=self.plan("block"))
+        self.run_driver("--engine", "claude", "--resume", check=True)
+        self.assertEqual(len(self.claude_calls()), 1)
+        self.assertEqual(self.state()["engine"], "claude")
+        self.assertTrue(self.state()["engine_pinned"])
+
+    def test_a_run_started_without_the_option_is_not_pinned(self):
+        self.run_driver("--no-interview", "1", check=True)
+        state = self.state()
+        self.assertNotIn("engine", state)
+        self.assertNotIn("engine_pinned", state)
+        self.start_over("issues-1")
+        self.copilot_run("--no-interview", "1", env=self.plan("block"))
+        self.assertEqual(self.state()["engine"], "copilot")
+        self.assertNotIn("engine_pinned", self.state())
+
+    def test_an_unpinned_run_keeps_the_old_rule_on_resume(self):
+        self.copilot_run("--no-interview", "1", env=self.plan("block"))
+        out = self.run_driver("--resume", env={"ISSUE_PILOT_ENGINE": "claude"}, check=True)
+        self.assertEqual(len(self.claude_calls()), 1)
+        self.assertNotIn("stays on", out.stderr)
+        self.assertNotIn("engine", self.state())
+        self.assertNotIn("engine_pinned", self.state())
+
+    def test_the_option_never_makes_a_run_call_the_other_cli(self):
+        self.run_driver("--engine", "copilot", "--no-interview", "1", "2", "3",
+                        env={"CLAUDECODE": "1"}, check=True)
+        self.assertEqual(self.claude_calls(), [])
+        self.start_over("issues-1-2-3")
+        self.copilot_log.unlink()
+        self.run_driver("--engine", "claude", "--pr", "--no-interview", "1", "2", "3",
+                        env={"COPILOT_CLI": "1"}, check=True)
         self.assertEqual(self.copilot_calls(), [])
 
 

@@ -98,6 +98,37 @@ class CommandFrontmatterTests(unittest.TestCase):
                 self.assertTrue(any(l.startswith("description: ") for l in lines))
 
 
+class RunCommandEngineOption(unittest.TestCase):
+    """`/issue-pilot:run --engine <name>`: documented, and the file still loads."""
+
+    def setUp(self):
+        self.text = (ROOT / "commands" / "run.md").read_text(encoding="utf-8")
+
+    def test_the_frontmatter_still_loads_and_the_hint_names_the_option(self):
+        self.assertEqual(problems(self.text), [])
+        hint = [l for l in frontmatter_lines(self.text) if l.startswith("argument-hint: ")][0]
+        self.assertIn("--engine claude|copilot", hint)
+        self.assertEqual(hint.split(": ", 1)[1][0], '"')       # quoted: `[` is not a plain scalar
+
+    def test_the_body_documents_the_option_and_what_it_is_for(self):
+        flat = " ".join(self.text.split())
+        self.assertIn("--engine", flat)
+        self.assertIn("only for the driver", flat)
+        self.assertIn("stays on that engine", flat)
+
+    def test_the_report_names_the_engine_and_the_model(self):
+        report = self.text.split("## 6. Report", 1)[1].split("## What the driver does", 1)[0]
+        flat = " ".join(report.split())
+        self.assertIn("the engine and the model", flat)
+        self.assertIn("issues_state.py status", flat)
+
+    def test_the_arguments_are_still_passed_whole_to_every_command(self):
+        for command in ('issue_base.py" drift $ARGUMENTS', "notes-file --fresh $ARGUMENTS",
+                        '--notes-file "$NOTES" $ARGUMENTS', "--plan-only $ARGUMENTS"):
+            with self.subTest(command=command):
+                self.assertIn(command, self.text)
+
+
 class CheckerTests(unittest.TestCase):
     """The rule itself must catch what it exists to catch."""
 

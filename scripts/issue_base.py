@@ -154,7 +154,9 @@ def main():
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_drift)
 
-    args = ap.parse_args()
+    # `/issue-pilot:run` passes its arguments whole, `--engine <name>` included;
+    # only issues_run.sh uses it, so it is dropped here, wherever it stands.
+    args = ap.parse_args(pilot_config.without_engine_option(sys.argv[1:]))
     args.func(args)
 
 

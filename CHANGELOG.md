@@ -8,6 +8,16 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `--engine <claude|copilot>` on `issues_run.sh` and `/issue-pilot:run`: the
+  engine of one run, chosen when it starts, whichever CLI it is typed in (a run
+  prepared in Claude Code can be executed by Copilot and the reverse). It beats
+  `ISSUE_PILOT_ENGINE`, the `engine` setting and the CLI the driver was started
+  from, and a run started with it stays on that engine on `--resume` and `--fix`
+  (the run state keeps `engine_pinned`, only for such runs). A value other than
+  the two, or none, exits 2 before anything is created. `issue_base.py drift` and
+  `pilot_config.py notes-file`/`branch-name` ignore the option wherever it
+  stands, so the command passes its arguments whole. Runs started without it, and
+  their state, are unchanged.
 - GitHub Copilot CLI can load the plugin and run its interactive commands
   (`copilot --plugin-dir <clone>`, or `copilot plugin marketplace add
   INGEOTEC/issue-pilot` and `copilot plugin install issue-pilot@ingeotec`).

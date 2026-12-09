@@ -137,6 +137,26 @@ def repo_slug(root=None) -> str:
     return root.strip("/").replace("/", "-")
 
 
+def without_engine_option(argv):
+    """`argv` without `--engine <name>` (or `--engine=<name>`), wherever it is.
+
+    `/issue-pilot:run` hands its arguments whole to every command that takes
+    the issue numbers, and `--engine` is among them when the user chose where
+    the run executes; only issues_run.sh has any use for it.  Stripped here, by
+    a parser, rather than left to whoever reads the command file to rewrite
+    four command lines correctly.  The value is dropped with its flag.
+    """
+    kept, skip = [], False
+    for arg in argv:
+        if skip:
+            skip = False
+        elif arg == "--engine":
+            skip = True
+        elif not arg.startswith("--engine="):
+            kept.append(arg)
+    return kept
+
+
 def notes_file(issues, cfg=None) -> pathlib.Path:
     """Where the answers gathered before a run are kept.
 
@@ -763,7 +783,10 @@ def main():
                         "notes (state/issues-notes-*.txt), so the caller writes a new one")
     p.add_argument("issues", nargs="+", type=int)
 
-    args = ap.parse_args()
+    argv = sys.argv[1:]
+    if argv[:1] in (["branch-name"], ["notes-file"]):
+        argv = without_engine_option(argv)
+    args = ap.parse_args(argv)
 
     if args.cmd == "get":
         if args.key not in DEFAULTS:

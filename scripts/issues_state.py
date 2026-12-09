@@ -62,10 +62,14 @@ Subcommands
   next  Prints the next pending item (an issue number or `fix-<k>`) and
         whether the conversation must be cleared before starting it.  Exits 3
         when the run is finished.
-  engine --model M --effort E [--engine NAME]   Records the model and effort
-        level the run's sessions are being launched on, and the engine (the CLI
-        that runs them); claude is stored as no engine at all.  `status` names the engine only
-        when it is not claude; a state with none recorded means claude.
+  engine --model M --effort E [--engine NAME] [--pinned]   Records the model and
+        effort level the run's sessions are being launched on, and the engine
+        (the CLI that runs them); claude is stored as no engine at all.  With
+        --pinned (the run was started with `issues_run.sh --engine`) the engine
+        is stored even when it is claude, with `engine_pinned: true`, so that
+        --resume and --fix stay on it whatever the settings say; the key is
+        stored only then.  `status` names the engine when it is not claude, or
+        when it is pinned; a state with none recorded means claude.
   attempt <id> [--undo]        Records another attempt on an issue or fix.
         --undo takes one back (never below zero): the driver uses it when a
         session was refused before it could do anything (a model the CLI does
@@ -726,10 +730,16 @@ def cmd_engine(args):
     state["effort"] = args.effort
     # Absent means claude, so a Claude run's state is what it always was and
     # a run moved back to claude does not keep a stale copilot.
-    if args.engine and args.engine != "claude":
+    # A run started with --engine is pinned: it has to say claude out loud, since
+    # "no engine" is what lets a setting move a run to the other CLI on --resume.
+    if args.engine and (args.engine != "claude" or args.pinned):
         state["engine"] = args.engine
     elif args.engine:
         state.pop("engine", None)
+    if args.pinned and args.engine:
+        state["engine_pinned"] = True
+    else:
+        state.pop("engine_pinned", None)
     save(state)
     print(f"engine recorded: model={args.model} effort={args.effort}")
 
@@ -864,7 +874,7 @@ def cmd_status(args):
         line = f"model      : {model}, effort {effort}" if effort else f"model      : {model}"
         # Only a run that is not on Claude says so: that output is read by
         # scripts and by habit, and a state recorded before engines has none.
-        if state.get("engine") and state["engine"] != "claude":
+        if state.get("engine") and (state["engine"] != "claude" or state.get("engine_pinned")):
             line += f" ({state['engine']})"
         print(line)
         credits = credits_spent(state)
@@ -1168,6 +1178,8 @@ def main():
     p.add_argument("--model", required=True)
     p.add_argument("--effort", required=True)
     p.add_argument("--engine")
+    p.add_argument("--pinned", action="store_true",
+                   help="the engine was chosen with issues_run.sh --engine: the run stays on it")
     p.set_defaults(func=cmd_engine)
 
     p = sub.add_parser("session"); p.add_argument("uuid")

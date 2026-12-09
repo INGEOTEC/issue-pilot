@@ -38,6 +38,19 @@ class IssueBase(PilotTestCase):
     def drift(self, *issues, check=True):
         return self.run_script("issue_base.py", "drift", *[str(n) for n in issues], check=check)
 
+    def test_the_engine_option_is_ignored_wherever_it_stands(self):
+        self.sync()
+        tip = self.git("rev-parse", "origin/main")
+        self.write_issues({
+            1: issue(1, "one", body="_Planned against `main` at `%s`._" % tip),
+            2: issue(2, "two", body="no stamp")})
+        plain = self.drift(1, 2).stdout
+        for args in (("--engine", "copilot", "1", "2"), ("1", "2", "--engine", "copilot"),
+                     ("1", "--engine", "claude", "2"), ("--engine=copilot", "1", "2")):
+            with self.subTest(args=args):
+                out = self.run_script("issue_base.py", "drift", *args, check=True)
+                self.assertEqual(out.stdout, plain)
+
     def test_the_stamp_names_the_base_branch_and_origins_tip(self):
         self.sync()
         line = self.stamp().stdout.strip()

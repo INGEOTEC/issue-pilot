@@ -930,6 +930,26 @@ class NotesFile(PilotTestCase):
         other = self.other_repo()
         self.assertNotEqual(self.notes("56"), self.notes("56", cwd=other))
 
+    def test_the_engine_option_is_ignored_wherever_it_stands(self):
+        plain = self.notes("12", "13")
+        for args in (("--engine", "copilot", "12", "13"), ("12", "13", "--engine", "copilot"),
+                     ("12", "--engine", "claude", "13"), ("--engine=copilot", "12", "13")):
+            with self.subTest(args=args):
+                self.assertEqual(self.notes(*args), plain)
+        for args in (("--fresh", "--engine", "copilot", "12", "13"),
+                     ("--engine", "copilot", "--fresh", "12", "13"),
+                     ("--fresh", "12", "13", "--engine", "copilot")):
+            with self.subTest(args=args):
+                self.assertEqual(self.notes(*args), plain)
+
+    def test_the_engine_option_does_not_change_the_branch_name(self):
+        def branch(*args):
+            return subprocess.run(
+                [sys.executable, str(SCRIPTS / "pilot_config.py"), "branch-name", *args],
+                cwd=self.repo, capture_output=True, text=True, env=self.env, check=True).stdout
+        self.assertEqual(branch("--engine", "copilot", "12", "13"), branch("12", "13"))
+        self.assertEqual(branch("12", "13", "--engine", "claude"), "issues-12-13\n")
+
     def test_plain_notes_file_deletes_nothing(self):
         path = self.notes("56")
         path.parent.mkdir(parents=True, exist_ok=True)

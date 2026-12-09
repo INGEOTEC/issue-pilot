@@ -50,8 +50,17 @@
 # (default high, `off` sends none) for copilot.  A model or effort the CLI refuses
 # stops the run with exit 78, naming the setting, and costs no attempt.
 #
+# --engine <claude|copilot> chooses the engine of this one run, whatever the
+# settings say and whichever CLI the driver was started from (a run prepared in
+# Claude Code can be executed by Copilot, and the reverse).  Strongest first:
+# --engine, then, on --resume and --fix, the engine a run started with --engine
+# remembers (it stays on it; a run started without the option behaves as it
+# always did), then ISSUE_PILOT_ENGINE, the `engine` key of .issue-pilot.json,
+# the engine recorded in the run, and the CLI the driver was started from.
+#
 #   issues_run.sh 165 166 170           # base branch synced with origin, run branch cut from it
 #   issues_run.sh --from-head 165 166   # cut it from HEAD instead (offline, or on purpose)
+#   issues_run.sh --engine copilot 165 166     # the sessions run on Copilot CLI, from any CLI
 #   issues_run.sh --notes "answers agreed elsewhere" 165 166  # skips phase 1
 #   issues_run.sh --notes-file notes.txt 165 166              # the same, from a file
 #   issues_run.sh --no-interview 165 166                      # no phase 1 at all
@@ -85,6 +94,7 @@ cfg() { python3 "$CONFIG" get "$1" 2>/dev/null || true; }
 SELF="$SCRIPTS/$(basename "${BASH_SOURCE[0]}")"
 ORIG_ARGS=("$@")
 
+ENGINE_OPT=""; ENGINE_PINNED=0
 NOTES=""; NOTES_FILE=""; REPO=""; RESUME=0; INTERVIEW=1; FROM_HEAD=0; OPEN_PR=0; DETACH=0; PLAN_ONLY=0; FIX=0
 MAX_ATTEMPTS="$(cfg max_attempts)"; MAX_ATTEMPTS="${MAX_ATTEMPTS:-3}"
 
@@ -106,6 +116,12 @@ while [[ $# -gt 0 ]]; do
     --resume) RESUME=1; INTERVIEW=0; shift;;  # continue a run, retrying if blocked; nothing to ask
     --fix)    FIX=1; INTERVIEW=0; shift;;  # apply a pending review fix to a finished run
     --no-interview) INTERVIEW=0; shift;;
+    --engine)
+      # Checked here, before anything is created or touched.
+      case "${2:-}" in
+        claude|copilot) ENGINE_OPT="$2"; shift 2;;
+        *) echo "error: --engine needs a value, claude or copilot${2:+ (got '$2')}." >&2; exit 2;;
+      esac;;
     --from-head) FROM_HEAD=1; shift;;   # cut the run branch from HEAD, not origin
     --sync)   shift;;                    # accepted for old habits: it is now the default
     --pr)     OPEN_PR=1;   shift;;
@@ -136,8 +152,28 @@ fi
 # answer selects Copilot: a plain terminal, and any failure to tell, mean claude.
 # Look for the file before anything is created or touched, so a broken install
 # fails here and not on the first issue.
+#
+# --engine comes before all of it, and a run started with it is "pinned": the
+# state keeps `engine_pinned`, and --resume and --fix then stay on that engine
+# whatever the settings say.  A run started without the option is not pinned
+# and follows the rule above, as it always did.
+recorded_engine() {  # recorded_engine <field>: a field of the run state, empty when there is none
+  python3 "$STATE" show 2>/dev/null \
+    | python3 -c 'import json,sys; v=json.load(sys.stdin).get(sys.argv[1]); print(v if isinstance(v, str) else ("yes" if v else ""))' "$1" 2>/dev/null || true
+}
 ENGINE="$(cfg engine)"
-if [[ -z "$ENGINE" ]]; then
+if [[ -n "$ENGINE_OPT" ]]; then
+  # The option beats the environment, the file, the recorded engine and the CLI.
+  ENGINE="$ENGINE_OPT"; ENGINE_PINNED=1
+elif [[ $RESUME -eq 1 || $FIX -eq 1 ]] && [[ "$(recorded_engine engine_pinned)" == yes ]] \
+     && [[ -n "$(recorded_engine engine)" ]]; then
+  # A run started with --engine stays on it: its conversation ids belong to that CLI.
+  pinned_engine="$(recorded_engine engine)"
+  if [[ -n "$ENGINE" && "$ENGINE" != "$pinned_engine" ]]; then
+    echo "note: this run stays on $pinned_engine, the engine it was started with; --engine changes it." >&2
+  fi
+  ENGINE="$pinned_engine"; ENGINE_PINNED=1
+elif [[ -z "$ENGINE" ]]; then
   if [[ $RESUME -eq 1 || $FIX -eq 1 ]] && recorded="$(python3 "$STATE" show 2>/dev/null \
       | python3 -c 'import json,sys; print(json.load(sys.stdin).get("engine") or "claude")' 2>/dev/null)" \
       && [[ -n "$recorded" ]]; then
@@ -562,7 +598,9 @@ EOF
   echo "run initialised on branch $BRANCH"
 fi
 
-python3 "$STATE" engine --model "$MODEL" --effort "$EFFORT" --engine "$ENGINE" >/dev/null
+engine_record=(engine --model "$MODEL" --effort "$EFFORT" --engine "$ENGINE")
+[[ $ENGINE_PINNED -eq 1 ]] && engine_record+=(--pinned)
+python3 "$STATE" "${engine_record[@]}" >/dev/null
 
 python3 "$STATE" show | python3 -c '
 import json, sys

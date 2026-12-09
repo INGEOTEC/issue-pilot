@@ -706,6 +706,44 @@ inside the other) the driver does not guess either: in doubt it uses Claude, say
 so on stderr, and `engine` selects Copilot there. `--resume` and `--fix` stay on the engine the run was started with, and
 `/issue-pilot:status` names it for a Copilot run.
 
+#### Choosing it for one run: `--engine`
+
+`/issue-pilot:run --engine <claude|copilot> <issues>` (or `issues_run.sh
+--engine <name> <issues>`) chooses the engine of that one run, whichever CLI you
+typed it in. The conversation that reads the issues and asks its questions runs
+in the CLI you are in; only the unattended sessions change engine. The option is
+for the driver: the issue numbers are the rest of the arguments. It decides in
+this order, strongest first:
+
+1. `--engine <name>`, on the command line;
+2. on `--resume` and `--fix`, the engine a run started with `--engine`
+   remembers (it stays on it, whatever the settings say, and says so on stderr
+   when a setting names the other one; `--engine` again changes it);
+3. `ISSUE_PILOT_ENGINE`;
+4. the `engine` key of `.issue-pilot.json`;
+5. on `--resume` and `--fix`, the engine recorded in the run;
+6. the CLI the driver was started from (a plain terminal, or any doubt, means `claude`).
+
+A run started without the option follows 3 to 6 exactly as before. A value other
+than `claude` or `copilot`, or none, stops with exit 2 before anything is created.
+`--engine copilot` uses `copilot_model` and `copilot_effort`, never `model` and
+`effort`, and the other way round.
+
+Typed in Claude Code, to have Copilot execute the run:
+
+```
+/issue-pilot:run --engine copilot 12 13
+```
+
+Typed in Copilot CLI, to have Claude Code execute it:
+
+```
+/issue-pilot:run --engine claude 12 13
+```
+
+`/issue-pilot:status` names the engine and the model, and a later
+`issues_run.sh --resume --detach` needs no option: the run remembers.
+
 Each engine has its own model settings, and neither reads the other's, so one
 `.issue-pilot.json` serves both CLIs without being edited:
 
