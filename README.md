@@ -169,7 +169,7 @@ recognises those limits only when they are hit (see
 
 ## Update
 
-Plugin install: refresh the marketplace before updating, since
+Plugin install in **Claude Code**: refresh the marketplace before updating, since
 `/plugin update` only acts when the version in `plugin.json` has changed —
 otherwise it has nothing to do.
 
@@ -179,6 +179,19 @@ otherwise it has nothing to do.
 ```
 
 Restart Claude Code afterwards: the commands and hooks are loaded at start-up.
+
+Plugin install in **GitHub Copilot CLI**: the same two steps, for the same reason
+(the update only acts when the version in `plugin.json` has changed, so the
+marketplace catalog is refreshed first), typed in a terminal:
+
+```bash
+copilot plugin marketplace update ingeotec
+copilot plugin update issue-pilot@ingeotec
+```
+
+Start a new Copilot CLI session afterwards: the commands and hooks are loaded at
+start-up. `copilot plugin list` shows the installed version as
+`issue-pilot@ingeotec (vX.Y.Z)`.
 
 Plain-files install: pull the checkout and re-run the installer, with `--hook`
 again if you registered the hooks the first time. It overwrites the copy under
@@ -191,14 +204,14 @@ git pull
 ./install.sh --hook
 ```
 
-Neither path touches `.issue-pilot.json` in your repositories or the run state
-under `ISSUE_PILOT_HOME`, so a run in progress survives an update of the
-tooling. Iterating on a local checkout at an unchanged version is a different
+None of these paths touches `.issue-pilot.json` in your repositories or the run
+state under `ISSUE_PILOT_HOME`, so a run in progress survives an update of the
+tooling, in Copilot CLI as in Claude Code. Iterating on a local checkout at an unchanged version is a different
 problem, covered in **Developing**.
 
 ## Uninstall
 
-Plugin install:
+Plugin install in Claude Code:
 
 ```
 /plugin uninstall issue-pilot@ingeotec
@@ -206,6 +219,15 @@ Plugin install:
 ```
 
 Restart Claude Code afterwards.
+
+Plugin install in GitHub Copilot CLI:
+
+```bash
+copilot plugin uninstall issue-pilot@ingeotec
+copilot plugin marketplace remove ingeotec   # only if you do not want the marketplace either
+```
+
+Start a new Copilot CLI session afterwards.
 
 Plain-files install, from the checkout:
 
@@ -215,7 +237,7 @@ Plain-files install, from the checkout:
 
 which removes `~/.claude/issue-pilot/lib` and `~/.claude/commands/issue-pilot`.
 
-**What is left behind**, on either path, because nobody discovers this on
+**What is left behind**, on every path, because nobody discovers this on
 their own:
 
 - The hook entries in `~/.claude/settings.json` — the `PreToolUse` usage guard
@@ -405,8 +427,8 @@ one session that still has somebody to ask.
 **The model.** Every autonomous session runs on the model and effort level in
 `.issue-pilot.json` (`sonnet` and `high` by default), never on whatever the
 session that started the run happens to be using. With the Copilot engine the
-settings are `copilot_model` and `copilot_effort`; see
-[Choosing the engine](#choosing-the-engine).
+settings are `copilot_model` and `copilot_effort`, which `/issue-pilot:init` asks
+for when it finds Copilot CLI; see [Choosing the engine](#choosing-the-engine).
 
 **Retries.** A session that ends without marking its issue done has almost never
 hit a blocker — it died mid-task. The driver resumes that same conversation, so
@@ -682,6 +704,16 @@ file holds, `detect` proposes from it, and `write --values-file` is the only thi
 that writes it, validating the result before touching the file and reporting what
 was added, changed or removed.
 
+When `copilot` is on the `PATH` and lists its models (`pilot_config.py
+copilot-models` shows what init sees: no session is started and no AI credits
+are spent), `/issue-pilot:init` also asks which Copilot model and effort the
+autonomous sessions use, from whichever CLI it runs in, and writes
+`copilot_model` and `copilot_effort`. You pick a concrete id from Copilot's list:
+Copilot does not reveal its own default model, so the one its interface shows
+cannot be detected, and the file always names the model a run uses. Without
+Copilot CLI nothing is asked or written and a Copilot run uses `claude-sonnet-5.5`
+and `high`; running init again on a machine that has it adds the two settings.
+
 Every setting can be overridden for a single run by an environment variable
 (`ISSUE_PILOT_TEST_COMMAND`, `ISSUE_PILOT_MODEL`, ...). See
 `.issue-pilot.example.json`.
@@ -779,7 +811,8 @@ The mixed workflow needs nothing more: run `/issue-pilot:init` and
 the issues, then open Copilot CLI in the same repository and type
 `/issue-pilot:run 12 13`. The driver reads the same file, finds Copilot as its
 host, and runs `copilot` on `claude-sonnet-5.5` and `high`; a project that wants
-another Copilot model adds one key, `"copilot_model": "gpt-6.2-sol"`.
+another Copilot model adds one key, `"copilot_model": "gpt-6.2-sol"` (or run
+`/issue-pilot:init` again).
 
 If you have turned on `continueOnAutoMode` in Copilot's own settings, Copilot may
 switch models when it meets a rate limit, so the model that finishes a run is not

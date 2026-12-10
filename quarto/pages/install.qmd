@@ -87,8 +87,8 @@ recognises those limits only when they are hit (see
 
 ## Update
 
-Plugin install: refresh the marketplace before updating, since `/plugin update`
-only acts when the version in `plugin.json` has changed.
+Plugin install in Claude Code: refresh the marketplace before updating, since
+`/plugin update` only acts when the version in `plugin.json` has changed.
 
 ```
 /plugin marketplace update ingeotec
@@ -96,6 +96,18 @@ only acts when the version in `plugin.json` has changed.
 ```
 
 Restart Claude Code afterwards: the commands and hooks are loaded at start-up.
+
+Plugin install in GitHub Copilot CLI: the same two steps, for the same reason,
+typed in a terminal.
+
+```bash
+copilot plugin marketplace update ingeotec
+copilot plugin update issue-pilot@ingeotec
+```
+
+Start a new Copilot CLI session afterwards: the commands and hooks are loaded at
+start-up. `copilot plugin list` shows the installed version as
+`issue-pilot@ingeotec (vX.Y.Z)`.
 
 Plain-files install: pull the checkout and run the installer again, with
 `--hook` again if you registered the hooks the first time.
@@ -105,16 +117,23 @@ git pull
 ./install.sh --hook
 ```
 
-Neither path touches `.issue-pilot.json` in your repositories or the run state, so
-a run in progress survives an update of the tooling.
+None of these paths touches `.issue-pilot.json` in your repositories or the run
+state, so a run in progress survives an update of the tooling.
 
 ## Uninstall
 
-Plugin install:
+Plugin install in Claude Code:
 
 ```
 /plugin uninstall issue-pilot@ingeotec
 /plugin marketplace remove ingeotec   # only if you do not want the marketplace either
+```
+
+Plugin install in GitHub Copilot CLI:
+
+```bash
+copilot plugin uninstall issue-pilot@ingeotec
+copilot plugin marketplace remove ingeotec   # only if you do not want the marketplace either
 ```
 
 Plain-files install, from the checkout:
@@ -123,7 +142,7 @@ Plain-files install, from the checkout:
 ./install.sh --uninstall
 ```
 
-Restart Claude Code afterwards. Uninstalling does not stop a run in progress, so
+Restart Claude Code (or start a new Copilot CLI session) afterwards. Uninstalling does not stop a run in progress, so
 finish or kill it first. Some things are deliberately left behind: the hook
 entries in `~/.claude/settings.json`, the run state and logs under
 `ISSUE_PILOT_HOME`, and `.issue-pilot.json` in each repository. The

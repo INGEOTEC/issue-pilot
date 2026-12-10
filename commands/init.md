@@ -64,7 +64,20 @@ prints `{"origin": ..., "github": ...}`, judged from the URL of `origin`, offlin
 end in a pull request. Anything else — a remote that is not GitHub (Overleaf's
 git, a self-hosted server) or no remote at all — is a project with a git of its
 own: `detect` then proposes `tracker: local` and `landing: merge`, and the
-questions of step 4 are about that.
+questions of step 4 are about that. Then:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" copilot-models
+```
+
+prints, as JSON, what a shell can learn about GitHub Copilot CLI, whichever CLI
+init runs in: `installed` (whether `copilot` is on `PATH`), `models` (the ids
+Copilot accepts, from `copilot help config`, `[]` when they cannot be read),
+and `configured_model` / `configured_effort` (what the user set in Copilot CLI
+itself, `null` when nothing is set). It starts no Copilot session and spends no
+credits. Copilot does not reveal its own default model anywhere, so the model its
+interface shows when nothing is set cannot be detected. This decides whether the
+Copilot question of step 4 is asked.
 
 ## 3. Check the proposal against the project
 
@@ -130,7 +143,37 @@ alternative:
   of what you are running on now (one question for both). `sonnet`/`high` unless
   the work is unusually hard. They are the Claude engine's settings: a run driven
   by GitHub Copilot CLI reads `copilot_model` and `copilot_effort` instead, which
-  have defaults of their own and are neither asked about nor written here.
+  the next question is about.
+- **`copilot_model`** and **`copilot_effort`** — **asked only if
+  `copilot-models` (step 2) printed `installed: true` and a `models` that is not
+  empty**, whichever CLI init runs in: which Copilot model and effort the
+  autonomous sessions use when the engine is Copilot. The user picks a concrete
+  id; there is no "use Copilot's default" answer, so the file always names the
+  model a run uses. Because the question tool shows at most four options, first
+  **print the whole list** of `models` in the message. The options, in this
+  order, skipping repeats:
+  1. the `copilot_model` already in `.issue-pilot.json`, marked as current;
+  2. `configured_model`, when it is not `null`, described as "the model your
+     Copilot CLI is set to";
+  3. `claude-sonnet-5.5`, described as what issue-pilot uses when the file says
+     nothing;
+  4. "Other": any id of the list, typed.
+
+  The first of those that exists is the recommended one. Say that Copilot does not
+  reveal its own default model, so the one its interface shows cannot be
+  detected: the user names it if that is the one they want. The effort goes in
+  the same question when there is room (the current `copilot_effort`, else
+  `configured_effort` when not `null`, else `high`; `off` sends none and is for a
+  model with no effort setting), otherwise as a follow-up. Before writing, check
+  the chosen id:
+
+  ```bash
+  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" copilot-models --check <id>
+  ```
+
+  On exit 2 show its message and ask again. When the question is **not** asked
+  (Copilot CLI not installed, or no list of models), nothing is asked and neither
+  key is written, as before: step 7 says so.
 - Only when the configuration is to be versioned **and** the landing is
   `pull_request`: **merge the configuration pull request right away?** Step 6
   opens a pull request for the configuration, and merging it is the moment the
@@ -159,6 +202,9 @@ alternative:
   expression. Say that the opening brace is part of the marker because it keeps a
   LaTeX definition (`\newcommand{\COMMENT}`) from counting as a note. It goes in
   this call if there is room, otherwise as a follow-up call.
+
+The "two calls" rule stands: if the second call is already at four questions, the
+Copilot question goes in a follow-up call, like the notes question.
 
 Do not ask about `branch_prefix`, `max_attempts`, `pr_draft`, `watch` or
 `issue_labels` unless the user brings them up: the defaults are fine and each
@@ -202,7 +248,10 @@ script, not you, merges the answers over the existing file, always writes
 `model`, `effort`, `tracker` and `landing` (and `issues_dir` with a local tracker)
 even when they are the defaults — the file should say what the runs use, not leave
 it to the plugin's defaults, which can change between versions —, validates the
-result as `check` does before touching anything, and writes it atomically. Do not
+result as `check` does before touching anything, and writes it atomically. The
+Copilot answers go in the same values file (`copilot_model`, `copilot_effort`) and
+only when they were asked; `engine` and `copilot_max_credits` are never asked about
+nor written here. Do not
 write `.issue-pilot.json` with the Write tool, nor copy settings across by hand: a
 file rewritten by a session keeps only what that session remembered, and a
 setting init does not ask about (`notes_marker`, `branch_prefix`, `watch`, ...)
@@ -272,6 +321,12 @@ chose. Say what changed from `write`'s output (`added`, `changed`, `removed`, or
 `unchanged`), not from memory. Then, asking `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" tracking <path>`
 for each — do not repeat the answer from memory — whether `.issue-pilot.json`
 and, with a local tracker, the issues directory are `versioned` or `ignored`.
+Name `copilot_model` and `copilot_effort` too when `write`'s output says they were
+written. When the Copilot question was not asked, say in one line that the Copilot
+settings were not asked about because Copilot CLI was not found (or its list of
+models could not be read), that a Copilot run would then use `claude-sonnet-5.5` /
+`high`, and that running `/issue-pilot:init` again on a machine with Copilot CLI
+adds them.
 Say which landing was chosen and what `/issue-pilot:pr` will therefore do
 (open a pull request; merge into the base and push it; push the branch; leave
 the branch), and then which case happened:

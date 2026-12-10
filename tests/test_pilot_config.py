@@ -216,6 +216,31 @@ class Configuration(PilotTestCase):
                                "base_branch": "main"})
             self.assertEqual(self.check().returncode, 0, landing)
 
+    def test_check_refuses_an_empty_copilot_model_and_names_the_setting(self):
+        for bad in ("", "  ", 7, None, ["gpt-6"]):
+            with self.subTest(copilot_model=bad):
+                self.write_config({"test_command": "true", "copilot_model": bad})
+                out = self.check()
+                self.assertEqual(out.returncode, 1)
+                self.assertIn("copilot_model", out.stderr)
+
+    def test_check_refuses_a_copilot_effort_that_is_not_an_accepted_level(self):
+        for bad in ("", "extreme", "High", 3, None):
+            with self.subTest(copilot_effort=bad):
+                self.write_config({"test_command": "true", "copilot_effort": bad})
+                out = self.check()
+                self.assertEqual(out.returncode, 1)
+                self.assertIn("copilot_effort", out.stderr)
+
+    def test_check_accepts_every_copilot_effort_level_and_any_model_id(self):
+        # The id is not checked against Copilot's list here: `check` runs on every
+        # command and must work on a machine with no Copilot CLI.
+        for level in ("off", "none", "minimal", "low", "medium", "high", "xhigh", "max"):
+            with self.subTest(copilot_effort=level):
+                self.write_config({"test_command": "true", "copilot_model": "no-such-model",
+                                   "copilot_effort": level})
+                self.assertEqual(self.check().returncode, 0)
+
     def test_notes_marker_is_absent_by_default_and_read_back_as_written(self):
         self.write_config({"test_command": "true"})
         self.assertEqual(self.run_script("pilot_config.py", "get", "notes_marker").stdout, "")
@@ -618,6 +643,34 @@ class ExistingConfiguration(PilotTestCase):
         for key in ("engine", "copilot_model", "copilot_effort", "copilot_max_credits"):
             self.assertNotIn(key, data)
 
+    def test_write_adds_the_copilot_settings_when_it_is_given_them_and_nothing_else(self):
+        self.write_config(dict(self.BASE, model="opus", effort="medium", tracker="github",
+                               landing="pull_request", notes_marker="\\COMMENT{", watch=False))
+        before = json.loads(self.file_text())
+        out = self.write({"copilot_model": "gpt-5.6-sol", "copilot_effort": "medium"})
+        data = json.loads(self.file_text())
+        self.assertEqual(data["copilot_model"], "gpt-5.6-sol")
+        self.assertEqual(data["copilot_effort"], "medium")
+        self.assertEqual({k: v for k, v in data.items() if not k.startswith("copilot_")}, before)
+        self.assertEqual(out.stdout.splitlines(), ['added copilot_model: "gpt-5.6-sol"',
+                                                   'added copilot_effort: "medium"'])
+        self.assertEqual(self.pc("check").returncode, 0)
+
+    def test_write_over_a_file_with_values_that_name_neither_adds_neither(self):
+        self.write_config(dict(self.BASE, model="opus", effort="medium", tracker="github",
+                               landing="pull_request"))
+        out = self.write({"test_command": "make check"})
+        data = json.loads(self.file_text())
+        self.assertNotIn("copilot_model", data)
+        self.assertNotIn("copilot_effort", data)
+        self.assertNotIn("copilot_", out.stdout)
+
+    def test_write_refuses_a_copilot_effort_that_is_not_a_level(self):
+        out = self.write(dict(self.BASE, copilot_effort="extreme"), check=False)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("copilot_effort", out.stderr)
+        self.assertFalse((self.repo / ".issue-pilot.json").exists())
+
     def test_write_formats_the_file_and_keeps_non_ascii(self):
         self.write(dict(self.BASE, test_command="echo ñ"))
         text = self.file_text()
@@ -728,6 +781,146 @@ class ExistingConfiguration(PilotTestCase):
         path.chmod(0o640)
         self.write({"model": "opus"})
         self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+
+
+# A trimmed copy of `copilot help config` (Copilot CLI 1.0.124): an entry before
+# `model`, the `model` entry, and an entry after it.
+COPILOT_HELP_CONFIG = """\
+Configuration Settings:
+
+  `allowedUrls`: URLs that may be fetched without asking.
+    - "https://example.com"
+    - "https://example.org"
+
+  `model`: AI model to use for Copilot CLI, can be overridden with --model flag. Refer to `copilot help providers`.
+    - "claude-sonnet-5.5"
+    - "claude-sonnet-5"
+    - "gpt-6.2-sol"
+    - "claude-sonnet-5.5"
+    - "gemini-4-neon"
+
+  `effortLevel`: Reasoning effort level.
+    - "low"
+    - "high"
+"""
+
+
+class CopilotModels(PilotTestCase):
+    """`pilot_config.py copilot-models`: what a shell can learn about Copilot CLI.
+
+    Always against a fake `copilot` that answers the three read-only queries from
+    files: nothing here starts a session.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.fake = self.repo.parent / "fake-copilot"
+        self.fake.mkdir()
+        # Only the fake on PATH: nothing of a real `copilot` may be found.
+        self.env["PATH"] = self.path_without_gh().replace(str(self.bindir), str(self.fake))
+        self.calls = self.repo.parent / "copilot-queries.log"
+
+    def install(self, help_text=COPILOT_HELP_CONFIG, model="", effort="", body=None):
+        (self.fake / "help.txt").write_text(help_text)
+        (self.fake / "model.txt").write_text(model)
+        (self.fake / "effort.txt").write_text(effort)
+        script = body or (
+            'case "$*" in\n'
+            '  "help config") cat "$FAKE_DIR/help.txt" ;;\n'
+            '  "config model") cat "$FAKE_DIR/model.txt" ;;\n'
+            '  "config effortLevel") cat "$FAKE_DIR/effort.txt" ;;\n'
+            '  *) echo "unexpected: $*" >&2; exit 64 ;;\n'
+            'esac\n')
+        exe = self.fake / "copilot"
+        exe.write_text('#!/bin/sh\nFAKE_DIR=%s\necho "$*" >> %s\n%s' % (self.fake, self.calls, script))
+        exe.chmod(0o755)
+
+    def info(self, check=True, env=None):
+        return json.loads(self.run_script("pilot_config.py", "copilot-models",
+                                          check=check, env=env).stdout)
+
+    def test_it_reports_the_models_of_the_model_entry_in_the_order_copilot_prints_them(self):
+        self.install()
+        info = self.info()
+        self.assertIs(info["installed"], True)
+        self.assertEqual(info["models"], ["claude-sonnet-5.5", "claude-sonnet-5",
+                                          "gpt-6.2-sol", "gemini-4-neon"])
+        self.assertEqual((info["configured_model"], info["configured_effort"]), (None, None))
+
+    def test_it_reports_what_the_user_configured_in_copilot(self):
+        self.install(model="gpt-5.6-sol\n", effort="  medium \n")
+        info = self.info()
+        self.assertEqual(info["configured_model"], "gpt-5.6-sol")
+        self.assertEqual(info["configured_effort"], "medium")
+
+    def test_nothing_configured_is_null_for_each_setting_apart(self):
+        self.install(model="gpt-5.6-sol\n")
+        info = self.info()
+        self.assertEqual((info["configured_model"], info["configured_effort"]),
+                         ("gpt-5.6-sol", None))
+
+    def test_it_only_runs_the_three_read_only_queries(self):
+        self.install()
+        self.info()
+        self.assertEqual(sorted(self.calls.read_text().splitlines()),
+                         ["config effortLevel", "config model", "help config"])
+
+    def test_without_copilot_on_the_path_it_says_so_and_exits_zero(self):
+        out = self.run_script("pilot_config.py", "copilot-models")
+        self.assertEqual(json.loads(out.stdout),
+                         {"installed": False, "models": [], "configured_model": None,
+                          "configured_effort": None})
+
+    def test_a_copilot_that_fails_gives_no_models_and_exits_zero(self):
+        self.install(body="exit 1\n")
+        info = self.info()
+        self.assertEqual((info["installed"], info["models"]), (True, []))
+        self.assertEqual((info["configured_model"], info["configured_effort"]), (None, None))
+
+    def test_a_copilot_that_hangs_is_given_up_on_after_the_timeout(self):
+        self.install(body="sleep 30\n")
+        info = self.info(env={"ISSUE_PILOT_COPILOT_TIMEOUT": "1"})
+        self.assertEqual((info["installed"], info["models"]), (True, []))
+        self.assertEqual((info["configured_model"], info["configured_effort"]), (None, None))
+
+    def test_a_help_text_with_no_model_entry_gives_no_models(self):
+        self.install(help_text="Configuration Settings:\n\n  `allowedUrls`: urls.\n"
+                               '    - "https://example.com"\n')
+        self.assertEqual(self.info()["models"], [])
+
+    def test_stdin_is_closed_so_nothing_can_wait_for_input(self):
+        # A copilot that reads its input before answering is not left waiting.
+        self.install(body='cat >/dev/null\ncat "$FAKE_DIR/help.txt"\n')
+        self.assertIn("gpt-6.2-sol", self.info(env={"ISSUE_PILOT_COPILOT_TIMEOUT": "5"})["models"])
+
+    def check_id(self, model_id, **kwargs):
+        return self.run_script("pilot_config.py", "copilot-models", "--check", model_id,
+                               check=False, **kwargs)
+
+    def test_check_accepts_an_id_of_the_list(self):
+        self.install()
+        out = self.check_id("gpt-6.2-sol")
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual(out.stdout, "")
+
+    def test_check_refuses_an_id_that_is_not_in_the_list_and_names_the_help(self):
+        self.install()
+        out = self.check_id("gpt-9")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("gpt-9", out.stderr)
+        self.assertIn("copilot help config", out.stderr)
+        self.assertEqual(len(out.stderr.strip().splitlines()), 1)
+        # An id of another entry of the help text is not a model.
+        self.assertEqual(self.check_id("https://example.com").returncode, 2)
+        self.assertEqual(self.check_id("high").returncode, 2)
+
+    def test_check_passes_with_a_note_when_the_list_is_not_available(self):
+        for setup in (lambda: None, lambda: self.install(body="exit 1\n")):
+            setup()
+            out = self.check_id("anything")
+            self.assertEqual(out.returncode, 0)
+            self.assertIn("not available", out.stderr)
+            self.assertEqual(out.stdout, "")
 
 
 class Hosting(PilotTestCase):

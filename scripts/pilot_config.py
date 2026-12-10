@@ -42,6 +42,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -73,6 +74,9 @@ DEFAULTS = {
 
 ENGINES = ("claude", "copilot")
 MIN_COPILOT_CREDITS = 30
+# The levels `copilot --reasoning-effort` takes, plus issue-pilot's own `off`
+# (send none, for a model that has no effort setting).
+COPILOT_EFFORTS = ("off", "none", "minimal", "low", "medium", "high", "xhigh", "max")
 TRACKERS = ("github", "local")
 LANDINGS = ("pull_request", "merge", "push", "branch")
 
@@ -630,6 +634,14 @@ def validate_data(data, path):
             problems.append("%s: copilot_max_credits is %r; it must be a whole number of AI credits, "
                             "%d or more (the least Copilot CLI accepts), or be left out for no cap"
                             % (path, credits, MIN_COPILOT_CREDITS))
+    for key in ("copilot_model", "copilot_effort"):
+        if key in data and (not isinstance(data[key], str) or not data[key].strip()):
+            problems.append("%s: %s is %r; it must be a non-empty string"
+                            % (path, key, data[key]))
+    if (isinstance(data.get("copilot_effort"), str) and data["copilot_effort"].strip()
+            and data["copilot_effort"] not in COPILOT_EFFORTS):
+        problems.append("%s: copilot_effort is %r; it must be one of %s"
+                        % (path, data["copilot_effort"], ", ".join(COPILOT_EFFORTS)))
     if "tracker" in data and data["tracker"] not in TRACKERS:
         problems.append("%s: tracker is %r; it must be one of %s"
                         % (path, data["tracker"], ", ".join(TRACKERS)))
@@ -744,6 +756,80 @@ def write(values, root=None):
     return [], report or ["unchanged"]
 
 
+def _copilot_timeout():
+    """Seconds one `copilot` query may take; ISSUE_PILOT_COPILOT_TIMEOUT overrides the 10."""
+    try:
+        value = float(os.environ.get("ISSUE_PILOT_COPILOT_TIMEOUT", ""))
+    except ValueError:
+        return 10.0
+    return value if value > 0 else 10.0
+
+
+def _copilot_query(*args):
+    """The stripped stdout of `copilot <args>`, or None when it cannot say.
+
+    None covers everything that can go wrong -- not installed, not executable,
+    a non-zero exit, no answer within the timeout -- because the callers only
+    decide what init asks, and a question not asked is the safe failure.  Never
+    starts a session: only the read-only `help config` and `config <key>` are
+    ever passed here.  Stdin is closed so nothing can wait for input.
+    """
+    try:
+        out = subprocess.run(["copilot", *args], capture_output=True, text=True,
+                             errors="replace", stdin=subprocess.DEVNULL,
+                             timeout=_copilot_timeout())
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+_MODEL_ENTRY = re.compile(r"^\s*`model`:")
+_NEXT_ENTRY = re.compile(r"^ {0,2}`")
+_MODEL_ITEM = re.compile(r'^\s*-\s+"([^"\s]+)"\s*$')
+
+
+def parse_copilot_models(text):
+    """The model ids in the text of `copilot help config`, in the order it prints them.
+
+    They are the `- "<id>"` lines under the entry that starts with `` `model`: ``,
+    up to the next entry (a line of at most two spaces and a backtick) or the
+    first line after the list that is not an item.  `[]` when the entry is not
+    there.  No duplicates.
+    """
+    models, inside = [], False
+    for line in (text or "").splitlines():
+        if not inside:
+            inside = bool(_MODEL_ENTRY.match(line))
+            continue
+        if _NEXT_ENTRY.match(line):
+            break
+        found = _MODEL_ITEM.match(line)
+        if found:
+            if found.group(1) not in models:
+                models.append(found.group(1))
+        elif models and line.strip():
+            break
+    return models
+
+
+def copilot_models():
+    """What Copilot CLI offers and what the user set in it, as a dict; never raises.
+
+    `installed`: whether `copilot` is on PATH.  `models`: the ids it accepts
+    (`[]` when it cannot be read).  `configured_model` / `configured_effort`:
+    what the user set with `copilot config`, `None` when nothing is set.
+    Copilot's own default model is not exposed anywhere, so it is not here.
+    """
+    result = {"installed": shutil.which("copilot") is not None, "models": [],
+              "configured_model": None, "configured_effort": None}
+    if not result["installed"]:
+        return result
+    result["models"] = parse_copilot_models(_copilot_query("help", "config"))
+    result["configured_model"] = _copilot_query("config", "model") or None
+    result["configured_effort"] = _copilot_query("config", "effortLevel") or None
+    return result
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -758,6 +844,12 @@ def main():
     sub.add_parser("base-branch", help="resolve the base branch, asking GitHub if needed")
     sub.add_parser("path", help="print where run state is kept")
     sub.add_parser("version", help="print the running version and the path it runs from")
+
+    p = sub.add_parser("copilot-models",
+                       help="print as JSON whether Copilot CLI is installed, the models it accepts "
+                            "and the model and effort set in it")
+    p.add_argument("--check", metavar="ID",
+                   help="exit 0 when ID is one of the models, 2 when it is not")
 
     sub.add_parser("uses-github", help="print yes when gh is needed (tracker or landing is GitHub's), else no")
     sub.add_parser("remote", help="print origin when that remote exists, nothing otherwise")
@@ -816,6 +908,17 @@ def main():
             print("origin")
     elif args.cmd == "hosting":
         print(json.dumps(hosting()))
+    elif args.cmd == "copilot-models":
+        info = copilot_models()
+        if args.check is None:
+            print(json.dumps(info))
+        elif not info["models"]:
+            print("note: the list of Copilot models is not available (see `copilot help config`); "
+                  "%s was not checked" % args.check, file=sys.stderr)
+        elif args.check not in info["models"]:
+            print("%s is not a model Copilot CLI accepts; `copilot help config` lists them"
+                  % args.check, file=sys.stderr)
+            sys.exit(2)
     elif args.cmd == "exclude":
         print("\n".join(exclude(args.paths)))
     elif args.cmd == "tracking":
