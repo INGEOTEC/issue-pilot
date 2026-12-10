@@ -143,9 +143,11 @@ Plain-files install, from the checkout:
 ```
 
 Restart Claude Code (or start a new Copilot CLI session) afterwards. Uninstalling does not stop a run in progress, so
-finish or kill it first. Some things are deliberately left behind: the hook
-entries in `~/.claude/settings.json`, the run state and logs under
-`ISSUE_PILOT_HOME`, and `.issue-pilot.json` in each repository. The
+finish or kill it first. Some things are deliberately left behind: with the
+plain-files install only, the hook entries in `~/.claude/settings.json` (a plugin
+install, in Claude Code or in Copilot CLI, takes its hooks with it); with every
+install, the run state and logs under `ISSUE_PILOT_HOME` and `.issue-pilot.json`
+in each repository. The
 [README](https://github.com/INGEOTEC/issue-pilot#uninstall) says how to deal with
 each.
 

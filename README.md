@@ -237,16 +237,19 @@ Plain-files install, from the checkout:
 
 which removes `~/.claude/issue-pilot/lib` and `~/.claude/commands/issue-pilot`.
 
-**What is left behind**, on every path, because nobody discovers this on
-their own:
+**What is left behind**, because nobody discovers this on their own:
 
-- The hook entries in `~/.claude/settings.json` — the `PreToolUse` usage guard
-  and the `UserPromptSubmit` request check — have to be removed by hand.
-- The run state and logs under `ISSUE_PILOT_HOME` (`~/.claude/issue-pilot`,
-  holding `state/` and `logs/`) are deliberately kept; delete them yourself once
-  no run matters.
-- `.issue-pilot.json` in each repository is a project file that neither path
-  touches.
+- Plain-files install only: the hook entries that `./install.sh --hook` added to
+  `~/.claude/settings.json` — the `PreToolUse` usage guard and the
+  `UserPromptSubmit` request check — have to be removed by hand. A plugin
+  install, in Claude Code or in Copilot CLI, carries its hooks in the plugin's
+  own `hooks/hooks.json`, and uninstalling the plugin removes them.
+- Every install: the run state and logs under `ISSUE_PILOT_HOME`
+  (`~/.claude/issue-pilot` unless `ISSUE_PILOT_HOME` or `CLAUDE_CONFIG_DIR` says
+  otherwise, holding `state/` and `logs/`, also when the runs were started from
+  Copilot CLI) are deliberately kept; delete them yourself once no run matters.
+- Every install: `.issue-pilot.json` in each repository is a project file that
+  none of the three paths touches.
 
 Uninstalling does not stop a run in progress — the detached driver is a
 process of its own — so finish or kill it first.
