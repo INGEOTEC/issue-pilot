@@ -1,6 +1,6 @@
 {
   "base_branch": "main",
-  "test_command": "python3 -m unittest discover -s tests -t tests",
+  "test_command": "python3 tests/run_parallel.py",
   "model": "sonnet",
   "effort": "high"
 }

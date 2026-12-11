@@ -7,6 +7,7 @@ would test the stub instead of the command lines that actually ship.  Instead,
 `tests/stubs/` holds small real programs that are put on `PATH` ahead of the
 real ones.
 """
+import atexit
 import json
 import os
 import pathlib
@@ -25,6 +26,49 @@ STUBS = HERE / "stubs"
 HOST_MARKERS = ("COPILOT_CLI", "CLAUDECODE")
 
 
+_TEMPLATE = None
+
+
+def _template_repository():
+    """Build, once per process, the repository every test starts from.
+
+    `repo/` is a working repository on `main` with `README.md` committed as
+    `initial`, `origin.git/` is its bare clone, `origin` points at it and `main`
+    tracks `origin/main`.  Building that takes about ten git processes, so it is
+    done lazily the first time a test needs it, kept in a temporary directory
+    that is removed at interpreter exit, and copied (never used) by each test.
+    """
+    global _TEMPLATE
+    if _TEMPLATE is not None:
+        return _TEMPLATE
+    tmp = tempfile.TemporaryDirectory()
+    atexit.register(tmp.cleanup)
+    root = pathlib.Path(tmp.name)
+    repo = root / "repo"
+    origin = root / "origin.git"
+    repo.mkdir()
+
+    def git(*args, cwd=repo):
+        subprocess.run(("git",) + args, cwd=cwd, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "pilot@example.com")
+    git("config", "user.name", "issue-pilot tests")
+    (repo / "README.md").write_text("test repo\n")
+    git("add", "README.md")
+    git("commit", "-qm", "initial")
+    # Pin the branch name, so the fake `gh` can agree about the base branch
+    # however old the git on this machine is.
+    git("branch", "-m", "main")
+    # A bare `origin`, so --sync has something to fetch from and reset to.
+    git("clone", "-q", "--bare", str(repo), str(origin))
+    git("remote", "add", "origin", str(origin))
+    git("fetch", "-q", "origin")
+    git("branch", "-u", "origin/main", "main")
+    _TEMPLATE = root
+    return root
+
+
 class PilotTestCase(unittest.TestCase):
     """A temporary repository, a private ISSUE_PILOT_HOME, and fake tools."""
 
@@ -35,24 +79,23 @@ class PilotTestCase(unittest.TestCase):
         root = pathlib.Path(self.tmp.name)
         self.addCleanup(self.tmp.cleanup)
 
+        # A copy of the template, not ten git commands per test.
         self.repo = root / "repo"
-        self.repo.mkdir()
-        self._git("init", "-q")
-        self._git("config", "user.email", "pilot@example.com")
-        self._git("config", "user.name", "issue-pilot tests")
-        (self.repo / "README.md").write_text("test repo\n")
-        self._git("add", "README.md")
-        self._git("commit", "-qm", "initial")
-        # Pin the branch name, so the fake `gh` can agree about the base branch
-        # however old the git on this machine is.
-        self._git("branch", "-m", "main")
-        # A bare `origin`, so --sync has something to fetch from and reset to.
         self.origin = root / "origin.git"
-        subprocess.run(["git", "clone", "-q", "--bare", str(self.repo), str(self.origin)],
-                       check=True, capture_output=True)
-        self._git("remote", "add", "origin", str(self.origin))
-        self._git("fetch", "-q", "origin")
-        self._git("branch", "-u", "origin/main", "main")
+        template = _template_repository()
+        shutil.copytree(template / "repo", self.repo, symlinks=True)
+        shutil.copytree(template / "origin.git", self.origin, symlinks=True)
+        # What the copies hold that is an absolute path: the working repository's
+        # `origin` URL, and the bare clone's record of where it was cloned from.
+        # Both name the template, and must name this test's own directories.
+        for config, old, new in ((self.repo / ".git" / "config", template / "origin.git", self.origin),
+                                 (self.origin / "config", template / "repo", self.repo)):
+            text = config.read_text()
+            # Not an `assert`: under `python -O` it would vanish, and a copy
+            # left pointing at the shared template is what this must prevent.
+            if str(old) not in text:
+                raise RuntimeError(f"{config} does not mention {old}")
+            config.write_text(text.replace(str(old), str(new)))
 
         self.bindir = root / "bin"
         self.bindir.mkdir()
