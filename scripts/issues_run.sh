@@ -416,7 +416,8 @@ except OSError:
   fi
   pid=$!
   disown 2>/dev/null || true
-  echo "$pid" >"$LOGDIR/driver.pid"
+  # Written whole and moved into place: `wait` reads driver.pid while this runs.
+  echo "$pid" >"$LOGDIR/.driver.pid.$$" && mv -f "$LOGDIR/.driver.pid.$$" "$LOGDIR/driver.pid"
   # Which driver this is, for `wait`, `quick` and `report`: they must not guess
   # it from a state file that may still describe another run.
   python3 "$STATE" driver-pointer --branch "$BRANCH" --pid "$pid" --log "$driver_log" >/dev/null

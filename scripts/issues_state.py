@@ -178,6 +178,30 @@ def repo_slug(root=None):
     return pilot_config.repo_slug(root)
 
 
+def write_atomic(path, text):
+    """Write `text` to `path` so a concurrent reader never sees a partial file.
+
+    `Path.write_text` truncates the file and then writes it, so a `report` or
+    a `wait` reading the state at the wrong instant found it empty (review fix-2:
+    the CI failure of a `report` run during a detached driver's update).  The text
+    goes to a file of its own in the same directory -- same filesystem, a name
+    unique to this process -- and `os.replace` swaps it in: a reader sees the
+    previous complete file or the new complete one.  It does not serialise two
+    writers that read-modify-write at once; that is not what it is for.
+    """
+    path = pathlib.Path(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
 def state_path(root=None):
     return pilot_config.state_dir() / f"issues-run-{repo_slug(root)}.json"
 
@@ -200,7 +224,7 @@ def log_dir(state):
 def write_driver_pointer(branch, pid, log):
     pointer = {"branch": branch, "pid": pid, "log": str(log),
                "started_at": now()}
-    driver_pointer_path().write_text(json.dumps(pointer, indent=2))
+    write_atomic(driver_pointer_path(), json.dumps(pointer, indent=2))
     return pointer
 
 
@@ -327,7 +351,8 @@ def has_issues(state):
 
 def save(state):
     state["updated_at"] = now()
-    state_path().write_text(json.dumps(state, indent=2, ensure_ascii=False))
+    write_atomic(state_path(),
+                 json.dumps(state, indent=2, ensure_ascii=False))
 
 
 def cmd_init(args):

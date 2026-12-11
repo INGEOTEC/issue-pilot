@@ -89,6 +89,15 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   process and copies it for every test, instead of running about ten git commands
   in each `setUp`. The change is to the tests only; nothing users install changes.
 
+### Fixed
+
+- The run state, the detached driver's pointer file and `driver.pid` are written
+  atomically (a file of their own in the same directory, then `os.replace` or
+  `mv`), instead of truncated and rewritten in place. A `report`, `wait` or
+  `/issue-pilot:status` that read them while a driver was updating them could find
+  them empty and crash with `JSONDecodeError`; it now sees the previous complete
+  file or the new one. Two writers updating at once are still not serialised.
+
 ### Known limitations
 
 - opencode has no usage guard and no recognition of rate or usage limits: a
