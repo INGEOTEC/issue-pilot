@@ -304,7 +304,9 @@ Plain-files install, from the checkout:
 ./install.sh --uninstall
 ```
 
-which removes `~/.claude/issue-pilot/lib` and `~/.claude/commands/issue-pilot`.
+which removes `~/.claude/issue-pilot/lib` and `~/.claude/commands/issue-pilot`
+(only the commands, with a note saying the toolkit was left, while the opencode
+commands in `~/.config/opencode/commands/issue-pilot` still use it).
 
 Install in opencode, from the checkout:
 
@@ -314,9 +316,9 @@ Install in opencode, from the checkout:
 
 which removes `~/.config/opencode/commands/issue-pilot`, says so, and leaves the
 toolkit in `~/.claude/issue-pilot/lib` while the Claude Code commands in
-`~/.claude/commands/issue-pilot` still use it (it removes it otherwise). The other
-way round, `./install.sh --uninstall` removes that shared toolkit, so reinstall
-with `./install.sh --opencode` if you still want the opencode commands.
+`~/.claude/commands/issue-pilot` still use it (it removes it otherwise). It works the
+same the other way round: `./install.sh --uninstall` keeps the toolkit while the
+opencode commands exist, so removing both takes both commands.
 
 **What is left behind**, because nobody discovers this on their own:
 

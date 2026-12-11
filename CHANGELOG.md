@@ -18,7 +18,7 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   Copilot ones; nothing of those changed. Each session is `opencode run <prompt>
   --auto --standalone --session ses_<id>`, where the id is the run's conversation
   id without its dashes (opencode creates and continues a session with the one
-  flag). With no `--system-prompt` flag in opencode, the rules travel in the
+  flag). With no flag for an extra system prompt in opencode, the rules travel in the
   prompt (`scripts/prompts/one-opencode-rules.md`, built into the per-issue prompt
   with the same `copilot_prompt.py` the Copilot engine uses), and the pull request
   session is given the body of `commands/pr.md`. The binary is found on the
@@ -78,6 +78,10 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - The unknown-engine messages of `issues_run.sh` name `opencode`, and the note
   printed when more than one of `CLAUDECODE`, `COPILOT_CLI` and `OPENCODE` is set
   names all three; the run still uses `claude` then.
+- `./install.sh --uninstall` (the Claude Code one) keeps the shared toolkit while
+  the opencode commands exist and says so, as `--opencode --uninstall` already
+  kept it while the Claude commands exist; with no opencode commands it removes
+  exactly what it removed before. Its `--help` lists the `--opencode` forms.
 - `/issue-pilot:run` and `/issue-pilot:init` say that `opencode` is the third
   engine, with `opencode_model` and `opencode_effort`, and the `--engine` hint of
   `run` lists it.

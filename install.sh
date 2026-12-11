@@ -13,7 +13,8 @@
 #
 #   ./install.sh              install or update
 #   ./install.sh --hook       also register the hooks in settings.json
-#   ./install.sh --uninstall  remove everything this script installed
+#   ./install.sh --uninstall  remove everything this script installed (the toolkit
+#                             stays while the opencode commands still use it)
 #
 #   ./install.sh --opencode              install into opencode instead: the toolkit,
 #                                        and the commands as /issue-pilot/<name> in
@@ -59,8 +60,17 @@ if [[ $WITH_OPENCODE -eq 1 && $UNINSTALL -eq 1 ]]; then
 fi
 
 if [[ $UNINSTALL -eq 1 ]]; then
-  rm -rf "$LIB" "$COMMANDS"
-  echo "removed $LIB and $COMMANDS"
+  # The toolkit is shared with the opencode commands (./install.sh --opencode),
+  # which point into it: keep it while they exist, as --opencode --uninstall keeps
+  # it while the Claude commands do.  (Review fix-1.)
+  if [[ -d "$OPENCODE_COMMANDS" ]]; then
+    rm -rf "$COMMANDS"
+    echo "removed $COMMANDS"
+    echo "left $LIB: the opencode commands in $OPENCODE_COMMANDS still use it."
+  else
+    rm -rf "$LIB" "$COMMANDS"
+    echo "removed $LIB and $COMMANDS"
+  fi
   echo "note: the hooks, if you registered them, are still in $SETTINGS;"
   echo "      remove the issue-pilot entries from its PreToolUse and UserPromptSubmit lists by hand."
   echo "note: run state in ${ISSUE_PILOT_HOME:-$CLAUDE_DIR/issue-pilot} was left alone."

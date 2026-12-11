@@ -697,6 +697,35 @@ class ExistingConfiguration(PilotTestCase):
                                                    'added copilot_effort: "medium"'])
         self.assertEqual(self.pc("check").returncode, 0)
 
+    def test_write_adds_the_opencode_settings_only_when_given_and_null_removes_them(self):
+        # Review fix-1 (issue 71's init question): an acceptance criterion with no test.
+        self.write_config(dict(self.BASE, model="opus", effort="medium", tracker="github",
+                               landing="pull_request"))
+        before = json.loads(self.file_text())
+        self.write({"test_command": "make check"})
+        data = json.loads(self.file_text())
+        self.assertNotIn("opencode_model", data)
+        self.assertNotIn("opencode_effort", data)
+        out = self.write({"opencode_model": "claude-agent/sonnet", "opencode_effort": "high"})
+        data = json.loads(self.file_text())
+        self.assertEqual((data["opencode_model"], data["opencode_effort"]),
+                         ("claude-agent/sonnet", "high"))
+        self.assertEqual(out.stdout.splitlines(), ['added opencode_model: "claude-agent/sonnet"',
+                                                   'added opencode_effort: "high"'])
+        self.assertEqual(self.pc("check").returncode, 0)
+        # Choosing opencode's own default again removes both (null in the values file).
+        self.write({"opencode_model": None, "opencode_effort": None})
+        data = json.loads(self.file_text())
+        self.assertNotIn("opencode_model", data)
+        self.assertNotIn("opencode_effort", data)
+        self.assertEqual({k: v for k, v in data.items() if k != "test_command"},
+                         {k: v for k, v in before.items() if k != "test_command"})
+
+    def test_write_refuses_an_empty_opencode_model(self):
+        out = self.write(dict(self.BASE, opencode_model=""), check=False)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("opencode_model", out.stderr)
+
     def test_write_over_a_file_with_values_that_name_neither_adds_neither(self):
         self.write_config(dict(self.BASE, model="opus", effort="medium", tracker="github",
                                landing="pull_request"))

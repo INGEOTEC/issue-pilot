@@ -190,7 +190,9 @@ Install in opencode, from the checkout:
 ```
 
 It removes `~/.config/opencode/commands/issue-pilot`, and the toolkit only when no
-Claude Code commands use it.
+Claude Code commands use it; the plain-files `./install.sh --uninstall` likewise
+keeps the toolkit while the opencode commands exist, so removing both takes both
+commands.
 
 Restart Claude Code (or start a new Copilot CLI or opencode session) afterwards. Uninstalling does not stop a run in progress, so
 finish or kill it first. Some things are deliberately left behind: with the

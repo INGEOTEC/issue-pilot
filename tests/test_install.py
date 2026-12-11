@@ -273,11 +273,42 @@ class InstallIntoOpencode(unittest.TestCase):
         self.assertTrue((self.claude / "commands" / "issue-pilot" / "run.md").is_file())
         self.assertIn("left %s" % self.lib, out.stdout)
 
-    def test_the_claude_uninstall_does_not_touch_the_opencode_commands(self):
+    def test_the_claude_uninstall_keeps_the_toolkit_while_the_opencode_commands_use_it(self):
+        # Review fix-1: the mirror of the --opencode --uninstall case above.
+        self.run_install("--opencode")
+        self.run_install()
+        out = self.run_install("--uninstall")
+        self.assertTrue((self.commands / "plan.md").is_file())
+        self.assertTrue((self.lib / "hooks" / "require_request.py").is_file())
+        self.assertFalse((self.claude / "commands" / "issue-pilot").exists())
+        self.assertIn("left %s" % self.lib, out.stdout)
+        self.assertIn(str(self.commands), out.stdout)
+
+    def test_the_claude_uninstall_removes_the_toolkit_when_nothing_else_uses_it(self):
+        self.run_install()
+        out = self.run_install("--uninstall")
+        self.assertFalse(self.lib.exists())
+        self.assertFalse((self.claude / "commands" / "issue-pilot").exists())
+        self.assertIn("removed %s and %s" % (self.lib, self.claude / "commands" / "issue-pilot"),
+                      out.stdout)
+
+    def test_uninstalling_both_leaves_nothing_behind(self):
         self.run_install("--opencode")
         self.run_install()
         self.run_install("--uninstall")
-        self.assertTrue((self.commands / "plan.md").is_file())
+        self.run_install("--opencode", "--uninstall")
+        self.assertFalse(self.lib.exists())
+        self.assertFalse(self.commands.exists())
+
+    def test_the_opencode_gate_texts_say_how_the_commands_are_typed_there(self):
+        # The hook's messages say /issue-pilot:<name>; the gate instruction has the
+        # model add that here it is /issue-pilot/<name> (review fix-1).
+        for name in ("plan", "fix"):
+            gate = (ROOT / "scripts" / "prompts" / ("opencode-gate-%s.md" % name)).read_text()
+            with self.subTest(command=name):
+                self.assertIn("exactly what it printed", gate)
+                self.assertIn("`/issue-pilot/<name>`", gate)
+                self.assertIn("typed", gate)
 
 
 if __name__ == "__main__":
