@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Which host is this code running under: Claude Code or GitHub Copilot CLI?
+"""Which host is this code running under: Claude Code, GitHub Copilot CLI or opencode?
 
 This is the one place that decides it.  Python imports `hook_host` and
 `shell_host`; shell scripts run `pilot_host.py hook` / `pilot_host.py shell`.
-Nothing else in the repository may look at COPILOT_CLI, CLAUDECODE or
+Nothing else in the repository may look at COPILOT_CLI, CLAUDECODE, OPENCODE or
 COPILOT_HOOK_DEPTH to take that decision: two implementations would drift.
 
-THE RULE THAT GOVERNS EVERY USE OF IT: Claude is the default.  Copilot behaviour
-is entered only on a positive Copilot answer.  "none" and any doubt mean Claude.
-"ambiguous" is for the caller to refuse or to treat as Claude, never as Copilot.
+THE RULE THAT GOVERNS EVERY USE OF IT: Claude is the default.  Copilot and
+opencode behaviour is entered only on a positive answer of their own.  "none" and
+any doubt mean Claude.  "ambiguous" is for the caller to refuse or to treat as
+Claude, never as Copilot or opencode.
 
 Why the markers are read the way they are (measured on Copilot CLI 1.0.122):
 
@@ -23,11 +24,20 @@ Why the markers are read the way they are (measured on Copilot CLI 1.0.122):
   COPILOT_HOOK_DEPTH does: Copilot sets it for the hook process it launches, and
   nothing hands it to the hooks of a Claude Code session.
 
+opencode (measured on v2.5.1, 2026-12-11) sets OPENCODE=1 -- also
+OPENCODE_SESSION_ID and OPENCODE_TERMINAL=1 -- in the shell tool of its sessions,
+and it is inherited like the others: a session started from a Claude Code shell
+had CLAUDECODE=1 and OPENCODE=1 together.  opencode launches no hooks at all, so
+`hook_host` has nothing to say about it and never answers "opencode".  (The
+sessions that could have settled what a session under a `claude-agent/...` model
+or another provider sees were not re-run for this note: the provider was not
+logged in on the machine.  Only OPENCODE=1 is relied on.)
+
 So a hook asks `hook_host` ("who launched me?"), and a script started from an
 agent's shell or a terminal asks `shell_host`.
 
     pilot_host.py hook     prints "claude" or "copilot"
-    pilot_host.py shell    prints "claude", "copilot", "none" or "ambiguous"
+    pilot_host.py shell    prints "claude", "copilot", "opencode", "none" or "ambiguous"
 
 Both exit 0 always.  An error inside `hook` prints "claude": a hook that cannot
 tell must behave as it always has.  An error inside `shell` prints "none", which
@@ -51,18 +61,22 @@ def shell_host(env=None):
     """What a script started from an agent's shell (or a terminal) is under.
 
     "copilot"   COPILOT_CLI=1 and CLAUDECODE unset or empty
-    "claude"    CLAUDECODE set and COPILOT_CLI not 1
-    "none"      neither marker
-    "ambiguous" both markers: a Claude session inside a Copilot shell, or the
-                reverse; the caller decides, and never takes it for Copilot
+    "opencode"  OPENCODE=1, CLAUDECODE unset or empty and COPILOT_CLI not 1
+    "claude"    CLAUDECODE set and neither COPILOT_CLI nor OPENCODE is 1
+    "none"      no marker
+    "ambiguous" two or more markers: one CLI inside another's shell; the caller
+                decides, and never takes it for Copilot or opencode
     """
     env = os.environ if env is None else env
     copilot = (env.get("COPILOT_CLI") or "").strip() == "1"
+    opencode = (env.get("OPENCODE") or "").strip() == "1"
     claude = _set(env, "CLAUDECODE")
-    if copilot and claude:
+    if copilot + opencode + claude >= 2:
         return "ambiguous"
     if copilot:
         return "copilot"
+    if opencode:
+        return "opencode"
     if claude:
         return "claude"
     return "none"

@@ -23,7 +23,7 @@ SCRIPTS = ROOT / "scripts"
 STUBS = HERE / "stubs"
 
 # What a host leaves in the environment of whatever it launches.
-HOST_MARKERS = ("COPILOT_CLI", "CLAUDECODE")
+HOST_MARKERS = ("COPILOT_CLI", "CLAUDECODE", "OPENCODE")
 
 
 _TEMPLATE = None

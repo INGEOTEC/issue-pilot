@@ -104,9 +104,12 @@ class EngineChoice(OpencodeCase):
         self.assertEqual(len(self.opencode_calls()), 2)
         self.assertEqual(self.claude_calls() + self.copilot_calls(), [])
 
-    def test_a_host_marker_alone_never_selects_opencode(self):
+    def test_a_host_marker_alongside_another_cli_s_never_selects_opencode(self):
+        # Host detection (issue 70): OPENCODE=1 alone selects opencode, and that is
+        # pinned in tests/test_opencode_host.py; with another CLI's marker it is ambiguous.
         self.configure({})
-        self.run_driver("--no-interview", "1", env={"OPENCODE": "1"}, check=True)
+        self.run_driver("--no-interview", "1", env={"OPENCODE": "1", "CLAUDECODE": "1"},
+                        check=True)
         self.assertEqual(self.opencode_calls(), [])
         self.assertEqual(len(self.claude_calls()), 1)
 

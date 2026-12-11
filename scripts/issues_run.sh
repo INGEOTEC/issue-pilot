@@ -42,16 +42,16 @@
 # The sessions are run by Claude Code (`claude`), by GitHub Copilot CLI
 # (`copilot`) or by opencode (`opencode`): the `engine` setting (ISSUE_PILOT_ENGINE, or .issue-pilot.json)
 # says which, and without it the driver uses the CLI it was started from -- a
-# plain terminal, or any doubt, means claude -- also with both CLIs' markers at
+# plain terminal, or any doubt, means claude -- also with two CLIs' markers at
 # once (one inside the other), which prints a note saying so.  --resume and --fix
 # continue on the engine the run was started with.  Each engine has model
 # settings of its own and neither reads the other's: `model` and `effort` for
 # claude; `copilot_model` (default claude-sonnet-5.5) and `copilot_effort`
 # (default high, `off` sends none) for copilot; `opencode_model` (default: none,
 # opencode's own) and `opencode_effort` (default none, appended to the model as
-# `#<variant>`) for opencode.  opencode is chosen explicitly only (the CLI the
-# driver was started from is never taken for it), and the usage guard takes no
-# reading for its runs.  A model or effort the CLI refuses
+# `#<variant>`) for opencode.  Started from an opencode session (OPENCODE=1 and no
+# other CLI's marker) the driver runs on opencode when nothing says otherwise; the
+# usage guard takes no reading for its runs.  A model or effort the CLI refuses
 # stops the run with exit 78, naming the setting, and costs no attempt.
 #
 # --engine <claude|copilot|opencode> chooses the engine of this one run, whatever the
@@ -155,7 +155,8 @@ fi
 # then .issue-pilot.json) when it is set; otherwise, on --resume and --fix, the
 # engine the run was started with (a conversation id belongs to one CLI); otherwise
 # the CLI the driver was started from (pilot_host.py).  Only a positive Copilot
-# answer selects Copilot: a plain terminal, and any failure to tell, mean claude.
+# or opencode answer selects that engine: a plain terminal, and any failure to
+# tell, mean claude.
 # Look for the file before anything is created or touched, so a broken install
 # fails here and not on the first issue.
 #
@@ -187,11 +188,12 @@ elif [[ -z "$ENGINE" ]]; then
   else
     case "$(python3 "$SCRIPTS/pilot_host.py" shell 2>/dev/null || true)" in
       copilot) ENGINE=copilot;;
+      opencode) ENGINE=opencode;;
       ambiguous)
-        # One CLI inside the other.  In doubt, claude: as before engines
-        # existed, so a Claude run whose terminal was opened from Copilot does
-        # not start failing; whoever wants Copilot there sets `engine`.
-        echo "note: both COPILOT_CLI and CLAUDECODE are set; this run uses claude. Set \`engine\` or ISSUE_PILOT_ENGINE=copilot to use the other." >&2
+        # One CLI inside another's shell.  In doubt, claude: as before engines
+        # existed, so a Claude run whose terminal was opened from Copilot or
+        # opencode does not start failing; whoever wants another sets `engine`.
+        echo "note: more than one of CLAUDECODE, COPILOT_CLI and OPENCODE is set; this run uses claude. Set \`engine\` or ISSUE_PILOT_ENGINE (copilot, opencode) to use another." >&2
         ENGINE=claude;;
       *) ENGINE=claude;;
     esac
