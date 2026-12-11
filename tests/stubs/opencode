@@ -29,8 +29,26 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 argv = sys.argv[1:]
+
+# `opencode models`: what init asks.  It starts no session and is not an
+# invocation the driver made, so it is recorded apart ($FAKE_OPENCODE_LOG.queries).
+# $FAKE_OPENCODE_MODELS replaces the fixed list; $FAKE_OPENCODE_MODELS_FAIL makes it
+# exit 1; $FAKE_OPENCODE_MODELS_SLEEP makes it hang that many seconds first.
+if argv == ["models"]:
+    with open(os.environ["FAKE_OPENCODE_LOG"] + ".queries", "a") as fh:
+        fh.write("models\n")
+    time.sleep(float(os.environ.get("FAKE_OPENCODE_MODELS_SLEEP", "0")))
+    if os.environ.get("FAKE_OPENCODE_MODELS_FAIL"):
+        print("Error: could not list the models")
+        sys.exit(1)
+    print(os.environ.get("FAKE_OPENCODE_MODELS") or "\n".join((
+        "claude-agent/fable", "claude-agent/haiku", "claude-agent/opus", "claude-agent/sonnet",
+        "ollama/qwen3:4b-instruct", "opencode/big-pickle")))
+    sys.exit(0)
+
 with open(os.environ["FAKE_OPENCODE_LOG"], "a") as fh:
     fh.write(json.dumps(argv) + "\n")
 # ...and the engine the driver told this session it is on.

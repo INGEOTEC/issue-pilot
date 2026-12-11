@@ -26,6 +26,12 @@ COPILOT_COMMANDS = [
     "copilot plugin uninstall issue-pilot@ingeotec",
     "copilot plugin marketplace remove ingeotec",
 ]
+# What an opencode user types to install, update and remove: on the install page and
+# in the README alike (issue 71).
+OPENCODE_COMMANDS = [
+    "./install.sh --opencode",
+    "./install.sh --opencode --uninstall",
+]
 
 
 def qmd_files():
@@ -112,6 +118,41 @@ class QuartoContentTests(unittest.TestCase):
                 for command in COPILOT_COMMANDS[3:]:
                     self.assertIn(command, uninstall)
                 self.assertIn("(vX.Y.Z)", update)
+
+    def test_the_opencode_install_and_uninstall_lines_are_in_the_readme_and_the_install_page(self):
+        for name, text in (("README.md", (ROOT / "README.md").read_text()),
+                           ("install.qmd", (QUARTO / "pages" / "install.qmd").read_text())):
+            for command in OPENCODE_COMMANDS:
+                with self.subTest(file=name, command=command):
+                    self.assertIn(command, text)
+
+    def test_the_opencode_lines_sit_in_the_install_update_and_uninstall_sections(self):
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            text = path.read_text()
+            install = re.search(r"^#+ opencode\n(.*?)^## ", text, re.M | re.S).group(1)
+            update = re.search(r"^## Update\n(.*?)^## ", text, re.M | re.S).group(1)
+            uninstall = re.search(r"^## Uninstall\n(.*?)^## ", text, re.M | re.S).group(1)
+            with self.subTest(file=path.name):
+                self.assertIn(OPENCODE_COMMANDS[0], install)
+                self.assertIn("/issue-pilot/plan <what you want built>", install)
+                self.assertIn(OPENCODE_COMMANDS[0], update)
+                self.assertIn(OPENCODE_COMMANDS[1], uninstall)
+
+    def test_the_settings_of_the_opencode_engine_are_in_the_readme_and_the_usage_page(self):
+        for name, text in (("README.md", (ROOT / "README.md").read_text()),
+                           ("usage.qmd", (QUARTO / "pages" / "usage.qmd").read_text())):
+            for needle in ("opencode_model", "opencode_effort", "ISSUE_PILOT_OPENCODE_MODEL",
+                           "ISSUE_PILOT_OPENCODE_EFFORT", "--engine opencode", "On opencode"):
+                with self.subTest(file=name, needle=needle):
+                    self.assertIn(needle, text)
+
+    def test_the_opencode_anchors_the_pages_link_to_exist_in_the_readme(self):
+        readme = (ROOT / "README.md").read_text()
+        for heading in ("### On opencode", "#### opencode as the engine"):
+            self.assertIn(heading + "\n", readme)
+        links = (QUARTO / "pages" / "usage.qmd").read_text() + (QUARTO / "pages" / "install.qmd").read_text()
+        for anchor in ("#on-opencode", "#opencode-as-the-engine"):
+            self.assertIn(anchor, links)
 
     def test_every_command_is_on_the_usage_page(self):
         text = (QUARTO / "pages" / "usage.qmd").read_text()

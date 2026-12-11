@@ -832,6 +832,65 @@ def copilot_models():
     return result
 
 
+def _opencode_timeout():
+    """Seconds one `opencode` query may take; ISSUE_PILOT_OPENCODE_TIMEOUT overrides the 10."""
+    try:
+        value = float(os.environ.get("ISSUE_PILOT_OPENCODE_TIMEOUT", ""))
+    except ValueError:
+        return 10.0
+    return value if value > 0 else 10.0
+
+
+def opencode_binary():
+    """The `opencode` binary, or None: on PATH, else where opencode's installer puts it.
+
+    The same lookup as `engine_prerequisites` in scripts/engines/opencode.sh (a
+    shell function and a Python one cannot share code cheaply, so the two are
+    kept in step by tests/test_pilot_config.py and tests/test_opencode_engine.py):
+    ~/.opencode/bin is on the PATH of interactive shells only.
+    """
+    found = shutil.which("opencode")
+    if found:
+        return found
+    installed = pathlib.Path.home() / ".opencode" / "bin" / "opencode"
+    return str(installed) if os.access(installed, os.X_OK) and installed.is_file() else None
+
+
+_OPENCODE_MODEL = re.compile(r"^[^\s/#]+/\S+$")
+
+
+def parse_opencode_models(text):
+    """The `provider/model` lines of the text of `opencode models`, in order, no duplicates."""
+    models = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if _OPENCODE_MODEL.match(line) and line not in models:
+            models.append(line)
+    return models
+
+
+def opencode_models():
+    """What opencode offers, as a dict; never raises and never starts a session.
+
+    `installed`: whether the binary was found (see `opencode_binary`).  `models`:
+    the ids `opencode models` prints (it costs nothing and starts no session),
+    `[]` when it cannot be read: a non-zero exit, no answer within the timeout.
+    """
+    binary = opencode_binary()
+    result = {"installed": binary is not None, "models": []}
+    if binary is None:
+        return result
+    try:
+        out = subprocess.run([binary, "models"], capture_output=True, text=True,
+                             errors="replace", stdin=subprocess.DEVNULL,
+                             timeout=_opencode_timeout())
+    except (OSError, subprocess.SubprocessError):
+        return result
+    if out.returncode == 0:
+        result["models"] = parse_opencode_models(out.stdout)
+    return result
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -852,6 +911,12 @@ def main():
                             "and the model and effort set in it")
     p.add_argument("--check", metavar="ID",
                    help="exit 0 when ID is one of the models, 2 when it is not")
+
+    p = sub.add_parser("opencode-models",
+                       help="print as JSON whether opencode is installed and the models it lists")
+    p.add_argument("--check", metavar="ID",
+                   help="exit 0 when ID (a `#variant` suffix is ignored) is one of the models, "
+                        "2 when it is not")
 
     sub.add_parser("uses-github", help="print yes when gh is needed (tracker or landing is GitHub's), else no")
     sub.add_parser("remote", help="print origin when that remote exists, nothing otherwise")
@@ -919,6 +984,17 @@ def main():
                   "%s was not checked" % args.check, file=sys.stderr)
         elif args.check not in info["models"]:
             print("%s is not a model Copilot CLI accepts; `copilot help config` lists them"
+                  % args.check, file=sys.stderr)
+            sys.exit(2)
+    elif args.cmd == "opencode-models":
+        info = opencode_models()
+        if args.check is None:
+            print(json.dumps(info))
+        elif not info["models"]:
+            print("note: the list of opencode models is not available (see `opencode models`); "
+                  "%s was not checked" % args.check, file=sys.stderr)
+        elif args.check.split("#", 1)[0] not in info["models"]:
+            print("%s is not a model opencode lists; `opencode models` lists them"
                   % args.check, file=sys.stderr)
             sys.exit(2)
     elif args.cmd == "exclude":

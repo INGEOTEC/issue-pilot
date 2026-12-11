@@ -107,7 +107,7 @@ class RunCommandEngineOption(unittest.TestCase):
     def test_the_frontmatter_still_loads_and_the_hint_names_the_option(self):
         self.assertEqual(problems(self.text), [])
         hint = [l for l in frontmatter_lines(self.text) if l.startswith("argument-hint: ")][0]
-        self.assertIn("--engine claude|copilot", hint)
+        self.assertIn("--engine claude|copilot|opencode", hint)
         self.assertEqual(hint.split(": ", 1)[1][0], '"')       # quoted: `[` is not a plain scalar
 
     def test_the_body_documents_the_option_and_what_it_is_for(self):
@@ -170,6 +170,53 @@ class InitCommandCopilotQuestion(unittest.TestCase):
         self.assertIn("because Copilot CLI was not found", flat)
         self.assertIn("`claude-sonnet-5.5` / `high`", flat)
         self.assertIn("running `/issue-pilot:init` again", flat)
+
+
+class InitCommandOpencodeQuestion(unittest.TestCase):
+    """`/issue-pilot:init` asks for the opencode model and effort when opencode is found (issue 71)."""
+
+    def setUp(self):
+        self.text = (ROOT / "commands" / "init.md").read_text(encoding="utf-8")
+        self.flat = " ".join(self.text.split())
+
+    def test_the_frontmatter_still_loads(self):
+        self.assertEqual(problems(self.text), [])
+
+    def test_it_runs_opencode_models_and_explains_its_output(self):
+        self.assertIn('pilot_config.py" opencode-models', self.text)
+        for needle in ("`installed`", "`models`", "~/.opencode/bin/opencode",
+                       "starts no opencode session"):
+            self.assertIn(needle, self.flat)
+
+    def test_it_asks_only_when_opencode_is_installed(self):
+        self.assertIn("`opencode_model`** and **`opencode_effort`", self.flat)
+        self.assertIn("asked only if `opencode-models` (step 2) printed `installed: true`", self.flat)
+        self.assertIn("nothing is asked and neither key is written", self.flat)
+
+    def test_it_offers_opencodes_own_default_first_and_writes_nothing_for_it(self):
+        options = self.flat.split("The options, in this order, skipping repeats:", 2)[2]
+        self.assertLess(options.index("opencode's own default"), options.index("the first ids of `models`"))
+        self.assertIn("**\"opencode's own default\"**, recommended, which writes nothing", self.flat)
+        self.assertIn("only when something other than the default was chosen", self.flat)
+
+    def test_the_effort_is_free_text_with_no_default(self):
+        self.assertIn("as free text, default none", self.flat)
+        self.assertIn("`#<variant>`", self.flat)
+
+    def test_a_typed_id_is_checked_before_writing(self):
+        self.assertIn('pilot_config.py" opencode-models --check <id>', self.text)
+        self.assertLess(self.text.index("opencode-models --check"), self.text.index("## 5. Write it"))
+
+    def test_the_report_covers_both_outcomes(self):
+        report = " ".join(self.text.split("## 7. Report", 1)[1].split())
+        self.assertIn("`opencode_model` and `opencode_effort`", report)
+        self.assertIn("opencode's own model", report)
+        self.assertIn("the opencode settings were not asked about", report)
+
+    def test_the_engine_lists_of_init_and_run_name_the_third_one(self):
+        run = " ".join((ROOT / "commands" / "run.md").read_text(encoding="utf-8").split())
+        self.assertIn("`opencode_model` and `opencode_effort`", run)
+        self.assertIn("--engine <claude|copilot|opencode>", run)
 
 
 class PlanCommandForceOption(unittest.TestCase):
