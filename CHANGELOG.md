@@ -6,6 +6,12 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The test scaffolding (`tests/support.py`) builds its git repository once per
+  process and copies it for every test, instead of running about ten git commands
+  in each `setUp`. The change is to the tests only; nothing users install changes.
+
 ## [0.10.1] - 2026-12-10
 
 ### Added
