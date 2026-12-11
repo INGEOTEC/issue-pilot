@@ -21,8 +21,24 @@ make yours easy to merge.
 ## Running the tests
 
 ```bash
-python3 -m unittest discover -s tests -t tests
+python3 tests/run_parallel.py
 ```
+
+`tests/run_parallel.py` discovers the same tests as `unittest discover` and runs
+them in separate processes, one test class at a time per core (`-j N` or
+`ISSUE_PILOT_TEST_JOBS` change that; `-v` shows every test's name; `--list`
+shows the units, longest first). It prints each failing unit's output at the end
+and exits non-zero if any unit failed or died. The standard-library command
+stays the reference, and is the one for a single file, a single test (`-k`) or a
+debugger:
+
+```bash
+python3 -m unittest discover -s tests -t tests
+python3 -m unittest discover -s tests -t tests -p 'test_pilot_config.py'
+```
+
+A test has to be safe to run next to the others: its own temporary directories,
+no fixed paths, ports or files shared with other tests.
 
 They run the real scripts inside a throwaway git repository, against a fake `gh`
 and a fake `curl` placed on `PATH` (see `tests/support.py`). Nothing is mocked at

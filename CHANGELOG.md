@@ -6,6 +6,18 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `tests/run_parallel.py` runs the test suite in parallel with the standard
+  library only: it discovers the same tests as `unittest discover -s tests -t
+  tests`, runs each test class (the big ones in slices) in its own process,
+  `os.cpu_count()` at a time (`-j N` or `ISSUE_PILOT_TEST_JOBS`), longest first,
+  and prints the output of every failing unit, the number of tests and `OK` or
+  `FAILED (...)` at the end. A unit whose process dies is reported by name and
+  fails the run. The project's `test_command` and the CI `tests` job use it;
+  `unittest discover` still works and stays the reference. Nothing users install
+  changes.
+
 ### Changed
 
 - The test scaffolding (`tests/support.py`) builds its git repository once per
