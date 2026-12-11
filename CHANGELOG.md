@@ -6,6 +6,41 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-10
+
+### Added
+
+- `/issue-pilot:init` asks which GitHub Copilot model and effort the autonomous
+  sessions use, and writes `copilot_model` and `copilot_effort` to
+  `.issue-pilot.json`, whenever Copilot CLI is installed and lists its models,
+  from whichever CLI init runs in. The user picks a concrete id from Copilot's own
+  list (shown in full, because the question tool offers four options); the one set
+  in Copilot CLI (`copilot config model`) and the built-in default are offered
+  first, and the chosen id is checked against the list before it is written.
+  Copilot does not expose its own default model, so that one cannot be offered:
+  the user names it. Without Copilot CLI nothing is asked or written, and the
+  report says a Copilot run would use `claude-sonnet-5.5` / `high`; running init
+  again adds the settings to an already configured project.
+- `pilot_config.py copilot-models` prints as JSON whether `copilot` is on `PATH`,
+  the model ids `copilot help config` lists, and the model and effort set in
+  Copilot CLI (`null` when none). It never starts a session, closes stdin, gives
+  each query 10 seconds (`ISSUE_PILOT_COPILOT_TIMEOUT` overrides it) and always
+  exits 0. `copilot-models --check <id>` exits 2, naming `copilot help config`,
+  when the id is not in the list, and passes with a note when the list is not
+  available.
+- The README and the install page say how to update and uninstall the plugin in
+  GitHub Copilot CLI (`copilot plugin marketplace update ingeotec`, `copilot
+  plugin update issue-pilot@ingeotec`, `copilot plugin uninstall
+  issue-pilot@ingeotec`) and how to check the installed version (`copilot plugin
+  list`).
+
+### Changed
+
+- `pilot_config.py check` (and `write`) refuse an empty `copilot_model` and a
+  `copilot_effort` that is not one of `off`, `none`, `minimal`, `low`, `medium`,
+  `high`, `xhigh`, `max`. The model id itself is not checked there, so `check`
+  keeps working on a machine without Copilot CLI.
+
 ## [0.10.0] - 2026-12-09
 
 ### Added

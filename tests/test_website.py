@@ -17,6 +17,15 @@ INSTALL_COMMANDS = [
     "/issue-pilot:init",
     "./install.sh --hook",
 ]
+# What a Copilot CLI user types to update and to remove the plugin: on the
+# install page and in the README alike (issue 64).
+COPILOT_COMMANDS = [
+    "copilot plugin marketplace update ingeotec",
+    "copilot plugin update issue-pilot@ingeotec",
+    "copilot plugin list",
+    "copilot plugin uninstall issue-pilot@ingeotec",
+    "copilot plugin marketplace remove ingeotec",
+]
 
 
 def qmd_files():
@@ -84,6 +93,25 @@ class QuartoContentTests(unittest.TestCase):
         for command in INSTALL_COMMANDS[:2]:
             with self.subTest(command=command):
                 self.assertIn(command, readme)
+
+    def test_the_copilot_update_and_uninstall_commands_are_in_the_readme_and_the_install_page(self):
+        for name, text in (("README.md", (ROOT / "README.md").read_text()),
+                           ("install.qmd", (QUARTO / "pages" / "install.qmd").read_text())):
+            for command in COPILOT_COMMANDS:
+                with self.subTest(file=name, command=command):
+                    self.assertIn(command, text)
+
+    def test_the_copilot_commands_sit_in_the_update_and_uninstall_sections(self):
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            text = path.read_text()
+            update = re.search(r"^## Update\n(.*?)^## ", text, re.M | re.S).group(1)
+            uninstall = re.search(r"^## Uninstall\n(.*?)^## ", text, re.M | re.S).group(1)
+            with self.subTest(file=path.name):
+                for command in COPILOT_COMMANDS[:3]:
+                    self.assertIn(command, update)
+                for command in COPILOT_COMMANDS[3:]:
+                    self.assertIn(command, uninstall)
+                self.assertIn("(vX.Y.Z)", update)
 
     def test_every_command_is_on_the_usage_page(self):
         text = (QUARTO / "pages" / "usage.qmd").read_text()

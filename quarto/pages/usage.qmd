@@ -131,7 +131,9 @@ The mixed workflow needs nothing more: run `/issue-pilot:init` and
 the issues, then open Copilot CLI in the same repository and type
 `/issue-pilot:run 12 13`. The driver reads the same file, finds Copilot as its
 host, and runs `copilot` on `claude-sonnet-5.5` and `high`; a project that wants
-another Copilot model adds one key, `"copilot_model": "gpt-6.2-sol"`.
+another Copilot model adds one key, `"copilot_model": "gpt-6.2-sol"`, or runs
+`/issue-pilot:init` again: when `copilot` is installed and lists its models, init
+asks which model and effort to use and writes both.
 
 If you have turned on `continueOnAutoMode` in Copilot's own settings, Copilot may
 switch models when it meets a rate limit, so the model that finishes a run is not

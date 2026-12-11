@@ -129,6 +129,49 @@ class RunCommandEngineOption(unittest.TestCase):
                 self.assertIn(command, self.text)
 
 
+class InitCommandCopilotQuestion(unittest.TestCase):
+    """`/issue-pilot:init` asks for the Copilot model and effort when Copilot CLI is found (issue 64)."""
+
+    def setUp(self):
+        self.text = (ROOT / "commands" / "init.md").read_text(encoding="utf-8")
+        self.flat = " ".join(self.text.split())
+
+    def test_the_frontmatter_still_loads(self):
+        self.assertEqual(problems(self.text), [])
+
+    def test_it_runs_copilot_models_and_explains_its_output(self):
+        self.assertIn('pilot_config.py" copilot-models', self.text)
+        for needle in ("`installed`", "`models`", "`configured_model`", "`configured_effort`",
+                       "starts no Copilot session"):
+            self.assertIn(needle, self.flat)
+
+    def test_it_asks_only_when_copilot_and_its_list_were_found(self):
+        self.assertIn("`copilot_model`** and **`copilot_effort`", self.flat)
+        self.assertIn("`installed: true` and a `models` that is not empty", self.flat)
+        self.assertIn("whichever CLI init runs in", self.flat)
+        self.assertIn("print the whole list", self.flat)
+        self.assertIn("Copilot does not reveal its own default model", self.flat)
+
+    def test_it_checks_the_chosen_id_before_writing(self):
+        self.assertIn('pilot_config.py" copilot-models --check <id>', self.text)
+        self.assertIn("On exit 2 show its message and ask again", self.flat)
+        self.assertLess(self.text.index("copilot-models --check"), self.text.index("## 5. Write it"))
+
+    def test_it_no_longer_says_the_copilot_settings_are_never_written(self):
+        self.assertNotIn("neither asked about nor written", self.flat)
+        self.assertIn("never asked about nor written here", self.flat)   # engine, copilot_max_credits
+        for key in ("engine", "copilot_max_credits"):
+            self.assertIn("`%s`" % key, self.flat)
+
+    def test_the_report_covers_both_outcomes(self):
+        report = self.text.split("## 7. Report", 1)[1]
+        flat = " ".join(report.split())
+        self.assertIn("`copilot_model` and `copilot_effort` too", flat)
+        self.assertIn("because Copilot CLI was not found", flat)
+        self.assertIn("`claude-sonnet-5.5` / `high`", flat)
+        self.assertIn("running `/issue-pilot:init` again", flat)
+
+
 class PlanCommandForceOption(unittest.TestCase):
     """`/issue-pilot:plan --force` (review fix-2): documented, and the file still loads."""
 

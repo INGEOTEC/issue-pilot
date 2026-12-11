@@ -237,7 +237,8 @@ yourself. If it says there is no detached driver, say so and stop.
   GitHub Copilot CLI: the `engine` setting says which, and without it the driver
   uses the CLI it was started from. Each engine has its own model settings and
   neither reads the other's: `model` and `effort` for the Claude engine,
-  `copilot_model` and `copilot_effort` for the Copilot one. `--engine <name>`
+  `copilot_model` and `copilot_effort` for the Copilot one (`/issue-pilot:init`
+  asks for them when it finds Copilot CLI). `--engine <name>`
   (to the driver, or typed after `/issue-pilot:run`) beats the setting, the
   environment and the CLI the driver was started from, for this run only; a run
   started with it stays on that engine on `--resume` and `--fix`, whatever the
