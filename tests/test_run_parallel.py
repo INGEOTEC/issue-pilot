@@ -200,6 +200,28 @@ class RunParallel(unittest.TestCase):
         self.assertIn("ISSUE_PILOT_TEST_JOBS", bad.stderr)
         self.assertEqual(self.run_runner("-j", "0").returncode, 2)
 
+    def test_units_run_from_the_parent_of_the_start_directory_whatever_the_callers_cwd(self):
+        # `unittest discover -s tests -t tests` is run from the repository root,
+        # the parent of `tests/`; the runner must not depend on where it started.
+        start = self.tests / "tests"
+        start.mkdir()
+        (start / "test_cwd.py").write_text(textwrap.dedent(f"""
+            import os
+            import unittest
+
+            class Cwd(unittest.TestCase):
+                def test_cwd(self):
+                    self.assertEqual(os.path.realpath(os.getcwd()),
+                                     os.path.realpath({str(self.tests)!r}))
+        """))
+        elsewhere = tempfile.TemporaryDirectory()
+        self.addCleanup(elsewhere.cleanup)
+        run = subprocess.run(
+            [sys.executable, str(RUNNER), "-s", str(start)],
+            capture_output=True, text=True, timeout=120, cwd=elsewhere.name)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("Ran 1 tests in ", run.stdout)
+
     def test_dash_v_shows_each_tests_name(self):
         self.module("passing", PASSING)
         quiet = self.run_runner()

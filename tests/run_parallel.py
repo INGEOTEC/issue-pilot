@@ -143,6 +143,10 @@ def build_units(ids):
 class Runner:
     def __init__(self, start_dir, jobs, verbosity):
         self.start_dir = start_dir
+        # Where `unittest discover -s tests -t tests` is run from: the parent of
+        # the start directory (the repository root), whatever directory this
+        # runner was started in.
+        self.cwd = start_dir.parent
         self.jobs = jobs
         self.verbosity = verbosity
         self.lock = threading.Lock()
@@ -160,8 +164,9 @@ class Runner:
         try:
             # Its own session, so that stopping a unit stops the driver
             # processes the unit started too.
-            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, start_new_session=True)
+            proc = subprocess.Popen(cmd, cwd=self.cwd, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
         except OSError as err:
             unit.reason = f"could not start: {err}"
             return unit
@@ -263,6 +268,9 @@ def main(argv=None):
     if not start_dir.is_dir():
         parser.error(f"not a directory: {args.start_directory}")
 
+    # Discover from where the units will run, so importing a test module cannot
+    # depend on the directory the runner was started in either.
+    os.chdir(start_dir.parent)
     units = build_units(discover(start_dir))
     total_expected = sum(u.expected for u in units)
     if args.list:

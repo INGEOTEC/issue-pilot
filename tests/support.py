@@ -91,7 +91,10 @@ class PilotTestCase(unittest.TestCase):
         for config, old, new in ((self.repo / ".git" / "config", template / "origin.git", self.origin),
                                  (self.origin / "config", template / "repo", self.repo)):
             text = config.read_text()
-            assert str(old) in text, f"{config} does not mention {old}"
+            # Not an `assert`: under `python -O` it would vanish, and a copy
+            # left pointing at the shared template is what this must prevent.
+            if str(old) not in text:
+                raise RuntimeError(f"{config} does not mention {old}")
             config.write_text(text.replace(str(old), str(new)))
 
         self.bindir = root / "bin"
