@@ -8,6 +8,8 @@
   "copilot_model": "claude-sonnet-5.5",
   "copilot_effort": "high",
   "copilot_max_credits": 200,
+  "opencode_model": "claude-agent/sonnet",
+  "opencode_effort": "high",
   "max_attempts": 3,
   "pr_draft": false,
   "issue_labels": ["automated"],

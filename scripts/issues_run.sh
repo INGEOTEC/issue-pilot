@@ -39,18 +39,22 @@
 # driver it launched (issues_state.py driver-pointer), which is how `wait`,
 # `quick` and `report` know whose driver to look at.
 #
-# The sessions are run by Claude Code (`claude`) or by GitHub Copilot CLI
-# (`copilot`): the `engine` setting (ISSUE_PILOT_ENGINE, or .issue-pilot.json)
+# The sessions are run by Claude Code (`claude`), by GitHub Copilot CLI
+# (`copilot`) or by opencode (`opencode`): the `engine` setting (ISSUE_PILOT_ENGINE, or .issue-pilot.json)
 # says which, and without it the driver uses the CLI it was started from -- a
 # plain terminal, or any doubt, means claude -- also with both CLIs' markers at
 # once (one inside the other), which prints a note saying so.  --resume and --fix
 # continue on the engine the run was started with.  Each engine has model
 # settings of its own and neither reads the other's: `model` and `effort` for
 # claude; `copilot_model` (default claude-sonnet-5.5) and `copilot_effort`
-# (default high, `off` sends none) for copilot.  A model or effort the CLI refuses
+# (default high, `off` sends none) for copilot; `opencode_model` (default: none,
+# opencode's own) and `opencode_effort` (default none, appended to the model as
+# `#<variant>`) for opencode.  opencode is chosen explicitly only (the CLI the
+# driver was started from is never taken for it), and the usage guard takes no
+# reading for its runs.  A model or effort the CLI refuses
 # stops the run with exit 78, naming the setting, and costs no attempt.
 #
-# --engine <claude|copilot> chooses the engine of this one run, whatever the
+# --engine <claude|copilot|opencode> chooses the engine of this one run, whatever the
 # settings say and whichever CLI the driver was started from (a run prepared in
 # Claude Code can be executed by Copilot, and the reverse).  Strongest first:
 # --engine, then, on --resume and --fix, the engine a run started with --engine
@@ -61,6 +65,7 @@
 #   issues_run.sh 165 166 170           # base branch synced with origin, run branch cut from it
 #   issues_run.sh --from-head 165 166   # cut it from HEAD instead (offline, or on purpose)
 #   issues_run.sh --engine copilot 165 166     # the sessions run on Copilot CLI, from any CLI
+#   issues_run.sh --engine opencode 165 166    # the sessions run on opencode (`opencode run`)
 #   issues_run.sh --notes "answers agreed elsewhere" 165 166  # skips phase 1
 #   issues_run.sh --notes-file notes.txt 165 166              # the same, from a file
 #   issues_run.sh --no-interview 165 166                      # no phase 1 at all
@@ -120,8 +125,8 @@ while [[ $# -gt 0 ]]; do
     --engine)
       # Checked here, before anything is created or touched.
       case "${2:-}" in
-        claude|copilot) ENGINE_OPT="$2"; shift 2;;
-        *) echo "error: --engine needs a value, claude or copilot${2:+ (got '$2')}." >&2; exit 2;;
+        claude|copilot|opencode) ENGINE_OPT="$2"; shift 2;;
+        *) echo "error: --engine needs a value, claude or copilot, or opencode${2:+ (got '$2')}." >&2; exit 2;;
       esac;;
     --from-head) FROM_HEAD=1; shift;;   # cut the run branch from HEAD, not origin
     --sync)   shift;;                    # accepted for old habits: it is now the default
@@ -144,7 +149,7 @@ if [[ $FIX -eq 1 && ( ${#ARGS[@]} -gt 0 || $RESUME -eq 1 || $PLAN_ONLY -eq 1 ) ]
 fi
 
 # --------------------------------------------------------------- the engine
-# Everything specific to the tool that runs the sessions (`claude` or `copilot`)
+# Everything specific to the tool that runs the sessions (`claude`, `copilot` or `opencode`)
 # lives in scripts/engines/<engine>.sh, behind functions the driver calls
 # whichever the engine is.  Which one: the `engine` setting (ISSUE_PILOT_ENGINE,
 # then .issue-pilot.json) when it is set; otherwise, on --resume and --fix, the
@@ -193,8 +198,8 @@ elif [[ -z "$ENGINE" ]]; then
   fi
 fi
 case "$ENGINE" in
-  claude|copilot) ;;
-  *) echo "error: engine is '$ENGINE'; it must be claude or copilot (setting \`engine\`, or ISSUE_PILOT_ENGINE)." >&2
+  claude|copilot|opencode) ;;
+  *) echo "error: engine is '$ENGINE'; it must be claude or copilot, or opencode (setting \`engine\`, or ISSUE_PILOT_ENGINE)." >&2
      exit 78;;
 esac
 ENGINE_FILE="$SCRIPTS/engines/$ENGINE.sh"
@@ -636,6 +641,9 @@ new_session() {
 # A usage window that cannot be waited out is the one thing that should stop a
 # run between issues rather than in the middle of one.
 check_usage() {
+  # opencode runs take no usage reading (see hooks/usage-guard.sh), so a halt
+  # recorded for the Claude or Copilot windows of someone else's run is not theirs.
+  [[ "$ENGINE" != opencode ]] || return 0
   [[ -r "$PILOT_HOME/usage-guard.halt" ]] || return 0
   echo "stopping: the usage guard halted this run -- $(cat "$PILOT_HOME/usage-guard.halt")" >&2
   echo "resume it when the window resets with: $0 --resume" >&2

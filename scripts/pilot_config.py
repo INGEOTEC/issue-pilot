@@ -56,12 +56,14 @@ DEFAULTS = {
     "base_branch": (None, "Branch a run starts from. Default: the repository's default branch on GitHub, when it is on GitHub."),
     "branch_prefix": ("issues", "Prefix of the run branch; the issue numbers are appended (issues-165-166)."),
     "test_command": (None, "Shell command that runs the test suite. Default: let the session infer it from the project."),
-    "engine": (None, "CLI that runs the autonomous sessions: claude or copilot. Default: the CLI the run is started from (claude in a plain terminal)."),
+    "engine": (None, "CLI that runs the autonomous sessions: claude, copilot or opencode. Default: the CLI the run is started from (claude in a plain terminal)."),
     "model": ("sonnet", "Model every autonomous session runs on when the engine is claude, independent of your interactive default."),
     "effort": ("high", "Effort level of those sessions when the engine is claude."),
     "copilot_model": ("claude-sonnet-5.5", "Model of the autonomous sessions when the engine is copilot (a full id, see `copilot help config`); model is not read there."),
     "copilot_effort": ("high", "Reasoning effort of those sessions when the engine is copilot; `off` sends none (for a model that has no effort setting); effort is not read there."),
     "copilot_max_credits": (None, "Cap, in AI credits (30 or more), on each non-interactive session when the engine is copilot (--max-ai-credits). Default: no cap."),
+    "opencode_model": (None, "Model of the autonomous sessions when the engine is opencode, as `provider/model` (`opencode models` lists them); model is not read there. Default: opencode's own."),
+    "opencode_effort": (None, "Variant (effort) appended to that model as `#<variant>` when the engine is opencode; effort is not read there. Default: none."),
     "max_attempts": (3, "Attempts on one issue before the run stops."),
     "pr_draft": (False, "Open the final pull request as a draft."),
     "issue_labels": ([], "Labels applied to issues opened by /issue-pilot:plan."),
@@ -72,7 +74,7 @@ DEFAULTS = {
     "watch": (True, "After /issue-pilot:run and /issue-pilot:fix detach the driver, wait in the background and report when it stops."),
 }
 
-ENGINES = ("claude", "copilot")
+ENGINES = ("claude", "copilot", "opencode")
 MIN_COPILOT_CREDITS = 30
 # The levels `copilot --reasoning-effort` takes, plus issue-pilot's own `off`
 # (send none, for a model that has no effort setting).
@@ -634,7 +636,7 @@ def validate_data(data, path):
             problems.append("%s: copilot_max_credits is %r; it must be a whole number of AI credits, "
                             "%d or more (the least Copilot CLI accepts), or be left out for no cap"
                             % (path, credits, MIN_COPILOT_CREDITS))
-    for key in ("copilot_model", "copilot_effort"):
+    for key in ("copilot_model", "copilot_effort", "opencode_model", "opencode_effort"):
         if key in data and (not isinstance(data[key], str) or not data[key].strip()):
             problems.append("%s: %s is %r; it must be a non-empty string"
                             % (path, key, data[key]))

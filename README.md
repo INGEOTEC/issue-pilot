@@ -726,12 +726,14 @@ Every setting can be overridden for a single run by an environment variable
 | `base_branch` | the repository's default branch on GitHub, when it is on GitHub | Branch a run starts from and its pull request or landing targets. Required without GitHub. |
 | `branch_prefix` | `issues` | The issue numbers are appended: `issues-165-166`. |
 | `test_command` | inferred from the project | The suite that has to be green before a commit. |
-| `engine` | the CLI the run is started from | CLI that runs the autonomous sessions: `claude` or `copilot`. A plain terminal means `claude`; see [Choosing the engine](#choosing-the-engine). |
+| `engine` | the CLI the run is started from | CLI that runs the autonomous sessions: `claude`, `copilot` or `opencode`. A plain terminal means `claude`; see [Choosing the engine](#choosing-the-engine). |
 | `model` | `sonnet` | Model every autonomous session runs on when the engine is `claude`, whatever your interactive default is. |
 | `effort` | `high` | Effort level of those sessions when the engine is `claude`. |
 | `copilot_model` | `claude-sonnet-5.5` | Model of the autonomous sessions when the engine is `copilot` (a full id; `copilot help config` lists them). `model` is not read there. |
 | `copilot_effort` | `high` | Reasoning effort of those sessions when the engine is `copilot`; `off` sends none, for a model that has no effort setting. `effort` is not read there. |
 | `copilot_max_credits` | none | Cap, in AI credits (30 or more), on each non-interactive session when the engine is `copilot` (`--max-ai-credits`; soft). No cap by default. |
+| `opencode_model` | opencode's own default | Model of the autonomous sessions when the engine is `opencode`, as `provider/model` (`opencode models` lists them). `model` is not read there. |
+| `opencode_effort` | none | Variant (effort) appended to that model as `#<variant>` when the engine is `opencode`. `effort` is not read there. |
 | `max_attempts` | `3` | Attempts on one issue before the run stops. |
 | `pr_draft` | `false` | Open the final pull request as a draft. |
 | `issue_labels` | `[]` | Labels applied to issues opened by `/issue-pilot:plan`. |

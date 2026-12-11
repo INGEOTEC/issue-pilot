@@ -140,6 +140,19 @@ class RunState(PilotTestCase):
         self.assertIn("needs a decision", out)
         self.assertIn("do not touch the parser", out)
 
+    def test_status_names_opencode_for_an_opencode_run_and_the_others_as_before(self):
+        self.init()
+        self.run_script("issues_state.py", "engine", "--model", "default",
+                        "--effort", "default", "--engine", "opencode")
+        self.assertEqual(self.state()["engine"], "opencode")
+        out = self.run_script("issues_state.py", "status").stdout
+        self.assertIn("model      : default, effort default (opencode)\n", out)
+        self.assertNotIn("credits", out)          # a Copilot-only line
+        self.run_script("issues_state.py", "engine", "--model", "claude-agent/sonnet#high",
+                        "--effort", "high", "--engine", "opencode")
+        self.assertIn("model      : claude-agent/sonnet#high, effort high (opencode)\n",
+                      self.run_script("issues_state.py", "status").stdout)
+
     def test_engine_records_the_cli_only_when_it_is_not_claude(self):
         self.init()
         before = self.run_script("issues_state.py", "status").stdout

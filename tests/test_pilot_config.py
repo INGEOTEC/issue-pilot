@@ -102,6 +102,47 @@ class Configuration(PilotTestCase):
         for key in ("engine", "copilot_model", "copilot_effort", "copilot_max_credits"):
             self.assertRegex(out, r"(?m)^%s\n" % key)
 
+    # The third engine (issue 69): two settings that only it reads.
+    def test_the_opencode_settings_are_described_and_have_no_default(self):
+        out = self.run_script("pilot_config.py", "show", "--describe").stdout
+        for key in ("opencode_model", "opencode_effort"):
+            self.assertRegex(out, r"(?m)^%s\n" % key)
+            self.assertEqual(self.get(key), "")
+
+    def test_the_opencode_settings_and_their_overrides(self):
+        self.write_config({"test_command": "true", "engine": "opencode",
+                           "opencode_model": "claude-agent/sonnet", "opencode_effort": "high"})
+        self.assertEqual(self.get("engine"), "opencode")
+        self.assertEqual((self.get("opencode_model"), self.get("opencode_effort")),
+                         ("claude-agent/sonnet", "high"))
+        self.assertEqual(self.get("opencode_model", env={"ISSUE_PILOT_OPENCODE_MODEL": "ollama/x"}),
+                         "ollama/x")
+        self.assertEqual(self.get("opencode_effort", env={"ISSUE_PILOT_OPENCODE_EFFORT": "low"}),
+                         "low")
+        # ...and they are not the other engines' settings.
+        self.assertEqual((self.get("model"), self.get("effort"), self.get("copilot_model")),
+                         ("sonnet", "high", "claude-sonnet-5.5"))
+        self.assertEqual(self.get("model", env={"ISSUE_PILOT_OPENCODE_MODEL": "ollama/x"}), "sonnet")
+
+    def test_check_accepts_opencode_and_refuses_what_is_not_an_engine(self):
+        self.write_config({"test_command": "true", "engine": "opencode",
+                           "opencode_model": "ollama/qwen3:4b-instruct#low", "opencode_effort": "high"})
+        self.assertEqual(self.run_script("pilot_config.py", "check", check=False).returncode, 0)
+        self.write_config({"test_command": "true", "engine": "nope"})
+        out = self.run_script("pilot_config.py", "check", check=False)
+        self.assertNotEqual(out.returncode, 0)
+        for engine in ("claude", "copilot", "opencode"):
+            self.assertIn(engine, out.stderr + out.stdout)
+
+    def test_check_refuses_an_empty_opencode_model_or_effort(self):
+        for key in ("opencode_model", "opencode_effort"):
+            for bad in ("", "  ", 3):
+                with self.subTest(key=key, value=bad):
+                    self.write_config({"test_command": "true", key: bad})
+                    out = self.run_script("pilot_config.py", "check", check=False)
+                    self.assertNotEqual(out.returncode, 0)
+                    self.assertIn(key, out.stderr + out.stdout)
+
     def test_watch_is_on_by_default(self):
         self.assertEqual(self.get("watch"), "True")
 
