@@ -27,6 +27,12 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   installer says so when the opencode configuration names the plugin. This
   reverses 0.11.0's rule against an opencode plugin. CI checks that `package.json`
   and `plugin.json` carry one version and runs the plugin's tests under node.
+- **The test suite requires Node.js.** The tests of the opencode plugin run
+  `opencode/index.js` under `node`, so Node.js 22 or newer (18 is the lowest the
+  code supports) is a development requirement of the repository, written in
+  `CONTRIBUTING.md`; without it those tests fail with a message saying so instead
+  of being skipped. Nothing changes at run time: the toolkit still needs only
+  `git`, `gh`, `python3` and `curl`.
 - **The opencode plugin's hooks: no hanging questions, and the usage guard for
   `claude-agent` models.** A permission hook denies opencode's `question` tool in
   the sessions of an unattended run, with a message telling the model that nobody

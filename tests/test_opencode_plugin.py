@@ -5,9 +5,10 @@ plugin registers (`ctx.command.transform` / `editor.add`) and what it sends
 (`ctx.session.prompt`), executes commands and prints what was recorded as JSON.
 No opencode is involved: the real one is checked by hand, not by a test.
 
-The tests that run the JavaScript are skipped when `node` is not on PATH (it is
-not on every developer's machine), and *fail* when `CI` is set: the workflow
-installs node precisely so that the skip never happens there.
+Node.js is a development requirement of this repository (CONTRIBUTING.md, "Ground
+rules"): the tests that run the JavaScript *fail*, with one message per class, when
+`node` is not on PATH or is older than `MIN_NODE`.  They are never skipped.  The
+toolkit itself does not need node at run time.
 """
 import json
 import os
@@ -108,19 +109,40 @@ console.log(JSON.stringify({
 """
 
 
-def node_available():
-    return shutil.which("node") is not None
+# The lowest major version that runs opencode/index.js and the driver above: ES
+# modules, `node:` imports and top-level await.  CI runs 22, which is what
+# CONTRIBUTING.md asks developers for.
+MIN_NODE = 18
+
+
+def node_problem(which=shutil.which, run=subprocess.run):
+    """Why the node-driven tests cannot run here, or None when they can.
+
+    `which` and `run` are parameters so a test can stand in for the machine."""
+    how = ("These tests run opencode/index.js under Node.js, and Node.js %d or newer (22 is what "
+           "CI runs) is a development requirement of this repository; see \"Running the tests\" "
+           "in CONTRIBUTING.md." % MIN_NODE)
+    node = which("node")
+    if node is None:
+        return "node is not on PATH. " + how
+    try:
+        out = run([node, "--version"], capture_output=True, text=True, timeout=30)
+        version = out.stdout.strip()
+        major = int(version.lstrip("v").split(".")[0])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "`node --version` did not print a version. " + how
+    if major < MIN_NODE:
+        return "node %s is too old. %s" % (version, how)
+    return None
 
 
 class PluginBase(PilotTestCase):
 
     @classmethod
     def setUpClass(cls):
-        if not node_available():
-            if os.environ.get("CI"):
-                raise AssertionError("node is not on PATH, and in CI these tests must run: "
-                                     "add actions/setup-node to the job")
-            raise unittest.SkipTest("node is not on PATH")
+        problem = node_problem()
+        if problem:
+            raise AssertionError(problem)
 
     def setUp(self):
         super().setUp()
@@ -583,6 +605,33 @@ class PluginFiles(unittest.TestCase):
     def test_the_ci_installs_node_for_the_tests(self):
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
         self.assertIn("actions/setup-node", workflow)
+
+
+class NodeRequirement(unittest.TestCase):
+    """The message the node-driven tests fail with, decided without node."""
+
+    @staticmethod
+    def printing(text):
+        return lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=text, stderr="")
+
+    def test_a_missing_node_is_a_failure_that_names_the_requirement(self):
+        message = node_problem(which=lambda name: None)
+        self.assertIn("node is not on PATH", message)
+        self.assertIn("development requirement", message)
+        self.assertIn("CONTRIBUTING.md", message)
+
+    def test_a_node_older_than_the_floor_is_a_failure(self):
+        message = node_problem(which=lambda name: "/x/node", run=self.printing("v16.20.2\n"))
+        self.assertIn("v16.20.2 is too old", message)
+        self.assertIn("CONTRIBUTING.md", message)
+
+    def test_the_floor_and_newer_versions_pass(self):
+        for version in ("v%d.0.0\n" % MIN_NODE, "v22.24.0\n"):
+            self.assertIsNone(node_problem(which=lambda name: "/x/node", run=self.printing(version)))
+
+    def test_an_unreadable_version_is_a_failure(self):
+        self.assertIn("did not print a version",
+                      node_problem(which=lambda name: "/x/node", run=self.printing("nonsense")))
 
 
 if __name__ == "__main__":

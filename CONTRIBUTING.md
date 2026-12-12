@@ -6,8 +6,12 @@ make yours easy to merge.
 ## Ground rules
 
 - **Standard library only.** The whole point of this toolkit is that it works on
-  any machine that already runs Claude Code: `git`, `gh`, `python3`, `curl`, and
-  nothing else. A pull request that adds a dependency needs a very good reason.
+  any machine that already runs Claude Code: at run time it needs `git`, `gh`,
+  `python3`, `curl`, and nothing else. In particular it never needs Node.js: a
+  Claude Code or Copilot user does not have it installed, and an opencode user has
+  opencode's own runtime. *Developing* it needs the same four plus **Node.js 22 or
+  newer**, used only by the tests of the opencode plugin (see "Running the
+  tests"). A pull request that adds a dependency needs a very good reason.
   The toolkit is standard-library Python and shell. The one exception is
   `opencode/index.js`, the opencode plugin: plain JavaScript (an ES module), no
   dependency (not even opencode's plugin package), no TypeScript, no build step,
@@ -42,6 +46,11 @@ debugger:
 python3 -m unittest discover -s tests -t tests
 python3 -m unittest discover -s tests -t tests -p 'test_pilot_config.py'
 ```
+
+The suite needs `node` on `PATH` (check with `node --version`; Node.js 22 or newer,
+which is what CI runs): the tests of the opencode plugin run `opencode/index.js`
+under it. Without it, or with a version older than 18, those tests fail by design
+with a message saying so; they are never skipped.
 
 A test has to be safe to run next to the others: its own temporary directories,
 no fixed paths, ports or files shared with other tests.
@@ -122,8 +131,9 @@ opencode as well.  Claude Code is the installed base, so the rules are:
   `pilot_config.py home` tells the plugin where that directory is.  The driver's own
   `check_usage` and `guard_check` take the same signal from the run's model.
 - **The plugin's JavaScript is tested by running it under `node`**, with a fake
-  `ctx` (`tests/test_opencode_plugin.py`).  Those tests are skipped when `node`
-  is not on `PATH` and fail when `CI` is set, where the workflow installs it.
+  `ctx` (`tests/test_opencode_plugin.py`).  Node.js is a development requirement:
+  without a `node` on `PATH` (18 is the lowest the code supports, 22 is what CI
+  runs) those tests fail by design, never skip.
   Nothing in the suite starts a real opencode.
 - **`tests/test_claude_contract.py` is the list of what Claude Code users get.**
   It is changed only for a deliberate change to Claude Code's behaviour, never to

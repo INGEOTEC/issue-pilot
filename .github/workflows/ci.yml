@@ -19,8 +19,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      # The tests of opencode/index.js run it under node; without this step they
-      # are skipped, and in CI a skip is a failure.
+      # The tests of opencode/index.js run it under node, a development requirement
+      # (CONTRIBUTING.md); without this step they fail.
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
