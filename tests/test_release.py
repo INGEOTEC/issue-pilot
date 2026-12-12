@@ -76,6 +76,30 @@ class ReleaseTest(PilotTestCase):
                              capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
 
+    def test_the_package_json_has_the_version_of_the_plugin_manifest(self):
+        out = subprocess.run([sys.executable, str(TOOL), "manifests"], cwd=ROOT,
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("are both at", out.stdout)
+
+    def test_manifests_that_disagree_fail(self):
+        (self.repo / ".claude-plugin").mkdir()
+        (self.repo / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": "0.2.0"}))
+        (self.repo / "package.json").write_text(json.dumps({"version": "0.2.0"}))
+        self.assertEqual(self.release("manifests").returncode, 0)
+        (self.repo / "package.json").write_text(json.dumps({"version": "0.1.0"}))
+        out = self.release("manifests", check=False)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("disagree", out.stderr)
+        self.assertIn("package.json has 0.1.0", out.stderr)
+        for broken in ("{}", "not json", json.dumps({"version": 2})):
+            (self.repo / "package.json").write_text(broken)
+            out = self.release("manifests", check=False)
+            self.assertEqual(out.returncode, 1, broken)
+            self.assertIn("package.json has no version", out.stderr)
+        (self.repo / "package.json").unlink()
+        self.assertEqual(self.release("manifests", check=False).returncode, 1)
+
     def test_versions_and_pending(self):
         shas = self.history()
         listed = self.release("versions").stdout.splitlines()

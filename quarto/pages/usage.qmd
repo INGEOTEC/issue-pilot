@@ -254,8 +254,8 @@ they are only recognised once hit. Details are in the
 ### On opencode
 
 A run on opencode has no usage guard: with `ISSUE_PILOT_ENGINE=opencode` it reads
-no usage window and blocks nothing (`--check` says there is no reading), opencode
-has no hooks to run it from, and with the Claude Agent provider the usage is the
+no usage window and blocks nothing (`--check` says there is no reading), the
+opencode plugin registers no hook for it yet, and with the Claude Agent provider the usage is the
 Claude plan's, unwatched. A rate or usage limit is not recognised either: a session
 stopped by one changes nothing, the run stops after two such sessions, and
 `--resume` continues. See the

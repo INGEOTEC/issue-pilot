@@ -28,7 +28,8 @@ CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 LIB="${ISSUE_PILOT_HOME:-$CLAUDE_DIR/issue-pilot}/lib"
 COMMANDS="$CLAUDE_DIR/commands/issue-pilot"
 SETTINGS="$CLAUDE_DIR/settings.json"
-OPENCODE_COMMANDS="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/commands/issue-pilot"
+OPENCODE_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+OPENCODE_COMMANDS="$OPENCODE_CONFIG/commands/issue-pilot"
 
 WITH_HOOK=0; UNINSTALL=0; WITH_OPENCODE=0
 while [[ $# -gt 0 ]]; do
@@ -105,34 +106,27 @@ if [[ $WITH_OPENCODE -eq 1 ]]; then
   # its description, gets the plugin root baked in, and says up front what is
   # different here (the spelling of the commands, the question tool, no hooks and,
   # for plan and fix, the check a hook makes elsewhere).  commands/*.md are not
-  # edited for this: all of it is added here.  The texts are in scripts/prompts/.
-  python3 - "$SRC" "$LIB" "$OPENCODE_COMMANDS" <<'PY'
-import pathlib, sys
-
-src, lib, target = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3])
-prompts = src / "scripts" / "prompts"
-preamble = (prompts / "opencode-preamble.md").read_text().strip("\n")
-for path in sorted((src / "commands").glob("*.md")):
-    lines = path.read_text().split("\n")
-    if lines[0] != "---" or "---" not in lines[1:]:
-        sys.exit(f"{path} has no frontmatter")
-    end = lines.index("---", 1)
-    description = [l for l in lines[1:end] if l.startswith("description:")]
-    if len(description) != 1:
-        sys.exit(f"{path} needs exactly one description line")
-    body = "\n".join(lines[end + 1:]).lstrip("\n").replace("${CLAUDE_PLUGIN_ROOT}", lib)
-    parts = [preamble]
-    gate = prompts / f"opencode-gate-{path.stem}.md"
-    if gate.exists():
-        parts.append(gate.read_text().strip("\n").replace("{{LIB}}", lib))
-    text = "---\n%s\n---\n\n%s\n\n%s" % (description[0], "\n\n".join(parts), body)
-    (target / path.name).write_text(text)
-PY
+  # edited for this: all of it is added here.  The texts are in scripts/prompts/ and
+  # the code is scripts/opencode_commands.py, which the opencode plugin uses too.
+  for f in "$SRC"/commands/*.md; do
+    python3 "$SRC/scripts/opencode_commands.py" render --root "$LIB" "$f" > "$OPENCODE_COMMANDS/$(basename "$f")"
+  done
   echo "installed:"
   echo "  toolkit  -> $LIB"
   echo "  commands -> $OPENCODE_COMMANDS  (/issue-pilot/run, /issue-pilot/plan, ...)"
   echo
   echo "Open a new opencode session, then try:  /issue-pilot/plan <what you want built>"
+  # The two routes are not combined: with these commands present the plugin
+  # registers none of its own, and says so.
+  for config in "$OPENCODE_CONFIG/opencode.json" "$OPENCODE_CONFIG/opencode.jsonc"; do
+    if [[ -f "$config" ]] && grep -q 'issue-pilot' "$config"; then
+      echo
+      echo "note: $config names an issue-pilot plugin. While these commands exist the plugin"
+      echo "      registers none of its own; keep one route: \`opencode plugin remove\` it, or"
+      echo "      \`./install.sh --opencode --uninstall\` these files."
+      break
+    fi
+  done
   exit 0
 fi
 

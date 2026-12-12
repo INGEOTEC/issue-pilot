@@ -32,6 +32,12 @@ OPENCODE_COMMANDS = [
     "./install.sh --opencode",
     "./install.sh --opencode --uninstall",
 ]
+# The way to install the opencode plugin, and what updates and removes it (issue 74).
+OPENCODE_PLUGIN = "opencode plugin add git+https://github.com/INGEOTEC/issue-pilot"
+OPENCODE_PLUGIN_COMMANDS = [
+    "opencode plugin update",
+    "opencode plugin remove git+https://github.com/INGEOTEC/issue-pilot",
+]
 
 
 def qmd_files():
@@ -137,6 +143,28 @@ class QuartoContentTests(unittest.TestCase):
                 self.assertIn("/issue-pilot/plan <what you want built>", install)
                 self.assertIn(OPENCODE_COMMANDS[0], update)
                 self.assertIn(OPENCODE_COMMANDS[1], uninstall)
+
+    def test_the_opencode_plugin_is_the_way_to_install_on_the_readme_and_the_install_page(self):
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            text = path.read_text()
+            install = re.search(r"^#+ opencode\n(.*?)^## ", text, re.M | re.S).group(1)
+            update = re.search(r"^## Update\n(.*?)^## ", text, re.M | re.S).group(1)
+            uninstall = re.search(r"^## Uninstall\n(.*?)^## ", text, re.M | re.S).group(1)
+            with self.subTest(file=path.name):
+                self.assertIn(OPENCODE_PLUGIN, install)
+                self.assertLess(install.index(OPENCODE_PLUGIN), install.index(OPENCODE_COMMANDS[0]))
+                self.assertIn("python3", install)
+                self.assertIn(OPENCODE_PLUGIN_COMMANDS[0], update)
+                self.assertIn(OPENCODE_PLUGIN_COMMANDS[1], uninstall)
+
+    def test_nothing_says_opencode_has_no_plugins_or_forbids_one(self):
+        for path in (ROOT / "README.md", ROOT / "CONTRIBUTING.md", *sorted(QUARTO.rglob("*.qmd"))):
+            text = re.sub(r"\s+", " ", path.read_text())
+            with self.subTest(file=path.name):
+                for stale in ("reads no Claude Code plugin", "has no marketplace of this kind",
+                              "No TypeScript or JavaScript opencode plugin", "opencode reads no Claude plugin",
+                              "so issue-pilot goes in as plain files"):
+                    self.assertNotIn(stale, text)
 
     def test_the_settings_of_the_opencode_engine_are_in_the_readme_and_the_usage_page(self):
         for name, text in (("README.md", (ROOT / "README.md").read_text()),

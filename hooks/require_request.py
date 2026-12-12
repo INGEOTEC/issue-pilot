@@ -58,10 +58,13 @@ branch).  Anything else, including a payload it cannot parse and any doubt about
 the repository or its state for a fix with text, exits 0: this hook must never
 get in the way of any other prompt.
 
-opencode launches no hooks: its installed commands run `require_request.py gate
-<plan|fix> [--force] [--update] [--text]` first (see `gate`), which asks `verdict`
-the same question with the same messages.  With no arguments the script is the
-hook it has always been.
+opencode launches no prompt hooks.  The commands installed as plain files run
+`require_request.py gate <plan|fix> [--force] [--update] [--text]` first (see
+`gate`), which asks `verdict` the same question with the same messages.  The
+opencode plugin runs this script as the hook, with the request's real text on
+stdin, and on exit 2 asks `require_request.py opencode-refusal` (the message on
+stdin) for the instruction to send instead of the command.  With no arguments
+the script is the hook it has always been.
 
 Under GitHub Copilot CLI (recognised by `pilot_host.hook_host()`, that is by
 COPILOT_HOOK_DEPTH, and only then) exit 2 does not block a prompt and the commands'
@@ -311,6 +314,23 @@ def copilot_response(prompt, cwd):
     return json.dumps({"additionalContext": text})
 
 
+# The one line opencode adds to every refusal: the messages say /issue-pilot:<name>.
+OPENCODE_REFUSAL_NOTE = "In opencode these commands are typed `/issue-pilot/<name>`."
+
+
+def opencode_refusal(message):
+    """The instruction the opencode plugin sends in place of a refused command.
+
+    Like Copilot, opencode runs no prompt hook whose refusal reaches the person,
+    so the refusal travels as an instruction to the model: the same text as
+    COPILOT_REFUSAL_CONTEXT, with the message (which `verdict` wrote for the
+    `/issue-pilot:<name>` spelling) followed, inside the block that is to be
+    repeated, by how the commands are typed in opencode.
+    """
+    return COPILOT_REFUSAL_CONTEXT.format(
+        message=message.rstrip("\n") + "\n" + OPENCODE_REFUSAL_NOTE)
+
+
 # What stands for the request's text in the prompt `gate` builds: it appears in
 # the messages that suggest a command ("/issue-pilot:plan --force <...>"), where
 # a template reads better than a made-up request.
@@ -351,6 +371,11 @@ def gate(argv):
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "gate":
         return gate(sys.argv[2:])
+    if len(sys.argv) > 1 and sys.argv[1] == "opencode-refusal":
+        # The message (what hook mode printed on stderr) on stdin; the opencode
+        # plugin asks for the wrapped text here and does not copy it.
+        sys.stdout.write(opencode_refusal(sys.stdin.read()))
+        return 0
     try:
         payload = json.load(sys.stdin)
         prompt, cwd = payload.get("prompt"), payload.get("cwd")

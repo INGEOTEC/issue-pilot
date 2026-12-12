@@ -6,6 +6,26 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **An opencode plugin.** opencode has a plugin system of its own, and issue-pilot
+  now ships a plugin for it: `opencode plugin add
+  git+https://github.com/INGEOTEC/issue-pilot` installs it, with no clone, and
+  `opencode plugin update` / `opencode plugin remove` keep and drop it. The plugin
+  (`opencode/index.js`, plain JavaScript with no dependency and no build, and a
+  `package.json` at the root, `private`, at the version of `plugin.json`) registers
+  the eight commands as `/issue-pilot/<name>` from the same `commands/*.md`, with
+  the toolkit taken from the package it was unpacked from, and makes the
+  refusals of an empty or untimely `/issue-pilot/plan` and `/issue-pilot/fix`
+  before the model sees the command, deciding them with `hooks/require_request.py`
+  from the request's real text. The commands are rendered by a new
+  `scripts/opencode_commands.py`, which `./install.sh --opencode` (the plain-files
+  route, unchanged in what it writes) now calls too, so the two cannot drift; the
+  plugin registers nothing while that route's commands directory exists, and the
+  installer says so when the opencode configuration names the plugin. This
+  reverses 0.11.0's rule against an opencode plugin. CI checks that `package.json`
+  and `plugin.json` carry one version and runs the plugin's tests under node.
+
 ### Fixed
 
 - **The opencode engine no longer passes `--standalone`.** Measured on opencode
