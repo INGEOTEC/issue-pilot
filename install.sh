@@ -43,7 +43,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ $WITH_OPENCODE -eq 1 && $WITH_HOOK -eq 1 ]]; then
-  echo "error: --hook and --opencode do not go together: opencode has no hooks to register." >&2
+  echo "error: --hook and --opencode do not go together: this route registers no hooks in opencode (the opencode plugin has them)." >&2
   exit 2
 fi
 
@@ -104,8 +104,9 @@ if [[ $WITH_OPENCODE -eq 1 ]]; then
   mkdir -p "$OPENCODE_COMMANDS"
   # opencode reads plain markdown files and no Claude plugin: each command keeps
   # its description, gets the plugin root baked in, and says up front what is
-  # different here (the spelling of the commands, the question tool, no hooks and,
-  # for plan and fix, the check a hook makes elsewhere).  commands/*.md are not
+  # different here (the spelling of the commands, the question tool, no hooks with
+  # this install -- the plugin is what has them -- and, for plan and fix, the check a
+  # hook makes elsewhere).  commands/*.md are not
   # edited for this: all of it is added here.  The texts are in scripts/prompts/ and
   # the code is scripts/opencode_commands.py, which the opencode plugin uses too.
   for f in "$SRC"/commands/*.md; do

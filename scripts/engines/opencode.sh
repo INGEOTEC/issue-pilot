@@ -14,6 +14,7 @@
 #   engine_check_item_prompt FILE       the per-issue prompt can be built, or exit 78
 #   engine_item_prompt PROMPT           the per-issue prompt, in opencode's terms
 #   engine_after_session ISSUE LOG      stops the run (exit 78) when the model was refused
+#   engine_run_finished                 removes the session markers this run wrote
 #   engine_session_print PROMPT LOG SESSION-ARGS...   one autonomous session
 #   engine_session_pr LOG SESSION-ID    the pull request session
 #   engine_session_interactive PROMPT   the interview
@@ -42,18 +43,30 @@
 #     variable set on the `opencode run` command line reaches the session's shell tool
 #     with the shared service too, and `opencode run "/some/command args"` does not
 #     expand a command (the text reaches the model literally).
-#   * THE QUESTION TOOL IS NOT REMOVED.  `question` exists in `opencode run`, and a
-#     session that calls it hangs until something kills it.  No flag turns it off,
-#     and the one environment variable tried (OPENCODE_CONFIG_CONTENT with a deny
-#     permission) did not take it out of the tool list.  The only protection is the
-#     rule in the prompt (scripts/prompts/one-opencode-rules.md and
-#     engine_autonomy_rules below).
+#   * THE QUESTION TOOL.  `question` exists in `opencode run`, and a session that
+#     calls it hangs until something kills it.  No flag turns it off, and the one
+#     environment variable tried (OPENCODE_CONFIG_CONTENT with a deny permission)
+#     did not take it out of the tool list.  With the issue-pilot opencode plugin
+#     (opencode/index.js) a permission hook denies it, with a message, in the
+#     sessions of a run; the plugin, which runs in opencode's server and does not
+#     share this driver's environment, knows a session belongs to a run from a
+#     MARKER FILE this engine writes (see opencode_mark_session).  Without the
+#     plugin (the plain-files install) nothing denies it, and the only protection
+#     is the rule in the prompt (scripts/prompts/one-opencode-rules.md and
+#     engine_autonomy_rules below).  Both sentences are in the rules.
 #   * The TUI (`opencode --prompt`) has no --model: the interview runs on opencode's
 #     own default model.
 #   * Limits: nothing is recognised.  A session stopped by a limit is a session that
 #     changed nothing, and the driver's "two consecutive sessions ended without
-#     changing anything" stop reports it.  The usage guard stands aside for this
-#     engine (hooks/usage-guard.sh).
+#     changing anything" stop reports it.
+#   * The usage guard (hooks/usage-guard.sh) stands aside for this engine, except
+#     for a model of the `claude-agent` provider (`opencode_model` starting with
+#     `claude-agent/`): every call of those is made by the local Claude Code on the
+#     Claude plan, so the Claude windows are what the run spends.  engine_settings
+#     exports ISSUE_PILOT_OPENCODE_PROVIDER=claude-agent for such a run, which is the
+#     signal the guard needs, in the driver's own check between issues
+#     (check_usage) and in the sessions; the plugin's permission hook asks the
+#     guard before tool calls of the sessions it sees on a claude-agent model.
 #
 # Nothing here may be done by editing scripts/engines/claude.sh,
 # scripts/engines/copilot.sh or scripts/prompts/one.md.
@@ -87,6 +100,15 @@ engine_settings() {
   fi
   MODEL="${model:-default}"
   EFFORT="${effort:-default}"
+  # The one provider the usage guard can read (see the header).  Always set or
+  # unset here, so a variable left in somebody's environment never decides it.
+  OPENCODE_PROVIDER="${model%%/*}"
+  [[ "$model" == */* ]] || OPENCODE_PROVIDER=""
+  if [[ "$OPENCODE_PROVIDER" == claude-agent ]]; then
+    export ISSUE_PILOT_OPENCODE_PROVIDER=claude-agent
+  else
+    unset ISSUE_PILOT_OPENCODE_PROVIDER
+  fi
 }
 
 # opencode's installer puts the binary in ~/.opencode/bin and adds that to the
@@ -106,6 +128,32 @@ engine_prerequisites() {
 # unauthenticated provider is not an error by itself.
 engine_credentials() {
   :
+}
+
+# --------------------------------------------------------- the session markers
+# The issue-pilot opencode plugin runs inside opencode's server, which does not
+# share this driver's environment, so it cannot tell from there that a session
+# belongs to a run.  The session id is the one thing both sides know: before each
+# non-interactive session this writes $PILOT_HOME/opencode-sessions/<session id>,
+# holding the provider of the run's model (empty when none is set), and the plugin
+# treats a session with such a file as "in a run": it denies the `question` tool
+# there, and nowhere else.  Never for the interview.  The driver removes its own
+# when the run ends (engine_run_finished); anything older than 30 days is pruned
+# whenever one is written, for a run that died before it could.
+OPENCODE_MARKERS=()
+
+opencode_mark_session() {  # opencode_mark_session <session id>
+  local dir="$PILOT_HOME/opencode-sessions"
+  mkdir -p "$dir" 2>/dev/null || return 0
+  find "$dir" -maxdepth 1 -type f -name 'ses_*' -mtime +30 -delete 2>/dev/null || true
+  printf '%s\n' "${OPENCODE_PROVIDER:-}" >"$dir/$1" 2>/dev/null || return 0
+  OPENCODE_MARKERS+=("$dir/$1")
+}
+
+engine_run_finished() {
+  local marker
+  for marker in "${OPENCODE_MARKERS[@]}"; do rm -f "$marker"; done
+  OPENCODE_MARKERS=()
 }
 
 # The rules, for the prompts that are not rendered from one.md.  The same rules
@@ -130,8 +178,9 @@ To wait for a long command, in order of preference:
      sentinel file with `nohup`) and keep making tool calls while you check the
      sentinel; do not stop making tool calls.
 
-NEVER call the `question` tool: nobody will answer it and the run hangs. Decide
-with a sensible default and document it in the issue comment.
+NEVER call the `question` tool: nobody will answer it. With the issue-pilot
+plugin it is refused; without the plugin the run hangs until it is killed.
+Decide with a sensible default and document it in the issue comment.
 
 Commit as soon as the tests for the issue are green, BEFORE any optional
 polish, so that an unexpected death does not take finished work with it.
@@ -215,6 +264,7 @@ engine_session_print() {  # engine_session_print <prompt> <log> <session-args...
   local prompt="$1" log="$2"
   shift 2
   opencode_session_args "$@"
+  opencode_mark_session "${OPENCODE_SESSION_ARGS[1]}"
   "$OPENCODE_BIN" run "$prompt" "${OPENCODE_MODEL_ARG[@]}" --auto "${OPENCODE_STANDALONE_ARG[@]}" \
     "${OPENCODE_SESSION_ARGS[@]}" 2>&1 | tee "$log"
 }
@@ -230,6 +280,7 @@ engine_session_pr() {  # engine_session_pr <log> <session-id>
                state >= 2 { print }' "$ROOT/commands/pr.md")"
   body="${body//'${CLAUDE_PLUGIN_ROOT}'/$ROOT}"
   opencode_session_args --session-id "$2"
+  opencode_mark_session "${OPENCODE_SESSION_ARGS[1]}"
   "$OPENCODE_BIN" run "$(engine_autonomy_rules)
 
 $body" "${OPENCODE_MODEL_ARG[@]}" --auto "${OPENCODE_STANDALONE_ARG[@]}" \

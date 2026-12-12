@@ -73,9 +73,10 @@ opencode as well.  Claude Code is the installed base, so the rules are:
   A hook recognises Copilot by `COPILOT_HOOK_DEPTH`, never by `COPILOT_CLI`
   alone, because a Claude session started from a Copilot shell inherits
   `COPILOT_CLI`.  opencode is recognised by `OPENCODE=1` (and no other CLI's
-  marker) in a shell, through `pilot_host.py` only; it launches no hooks, so
-  there is no hook-side detection of it and `hook_host` never answers
-  `opencode`.
+  marker) in a shell, through `pilot_host.py` only; it launches no hooks of the
+  kind `hook_host` tells apart (its plugin's hooks are JavaScript and pass what
+  they need explicitly), so there is no hook-side detection of it and `hook_host`
+  never answers `opencode`.
 - **Engine-specific driver code lives in `scripts/engines/<engine>.sh`.**  The
   driver sources one file and calls the same functions whichever engine it is
   (`engine_prerequisites`, `engine_credentials`, `engine_autonomy_rules`,
@@ -103,6 +104,23 @@ opencode as well.  Claude Code is the installed base, so the rules are:
   hook mode, then `opencode-refusal`), before the model sees the command; with
   the plain files, by `require_request.py gate`, from facts (`--text`, `--force`,
   `--update`) and never from the text.
+- **The plugin's hooks decide nothing either.**  A `ctx.permission.hook("evaluate")`
+  denies the `question` tool in the sessions of an unattended run, and asks the
+  usage guard before tool calls of sessions served by `claude-agent`; a
+  `ctx.session.hook("context")` only records which provider a session is on.
+  Whether the guard waits, refuses or lets a call through is `hooks/usage-guard.sh`'s
+  (the plugin spawns it, asynchronously, and translates exit 2 into a denial; every
+  other end lets the call through; an answer of 0 is remembered for 60 seconds, a
+  refusal never).  What reads as "served by Claude" for the guard is the explicit
+  signal `ISSUE_PILOT_OPENCODE_PROVIDER=claude-agent` (with `ISSUE_PILOT_ENGINE=opencode`):
+  without it the guard keeps standing aside for opencode, for every other provider.
+  The plugin lives in opencode's server and does not share the driver's environment,
+  so a session is known to belong to a run by a **marker file**, written by
+  `scripts/engines/opencode.sh` before each non-interactive session (never the
+  interview) as `$ISSUE_PILOT_HOME/opencode-sessions/<session id>` with the
+  provider in it, removed when the run ends normally and pruned after 30 days;
+  `pilot_config.py home` tells the plugin where that directory is.  The driver's own
+  `check_usage` and `guard_check` take the same signal from the run's model.
 - **The plugin's JavaScript is tested by running it under `node`**, with a fake
   `ctx` (`tests/test_opencode_plugin.py`).  Those tests are skipped when `node`
   is not on `PATH` and fail when `CI` is set, where the workflow installs it.

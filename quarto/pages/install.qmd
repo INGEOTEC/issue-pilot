@@ -115,8 +115,11 @@ it (`opencode models` lists them); its
 through a Claude Code login on the same machine, and is not required. The plugin
 makes the refusals of an empty or misplaced `/issue-pilot/plan` and
 `/issue-pilot/fix` before the model sees the command, with the same messages as
-the other hosts. The usage guard does not run there yet (see
-[the usage guard on opencode](usage.qmd#on-opencode)). The autonomous run is
+the other hosts. Its hooks keep an unattended run from hanging on the `question`
+tool, and run the usage guard before tool calls when the model is a `claude-agent`
+one (every other provider has no reading; see
+[the usage guard on opencode](usage.qmd#on-opencode)). With the plain-files install
+there are no hooks at all. The autonomous run is
 driven by `opencode run` (see
 [Choosing the engine](usage.qmd#choosing-the-engine)).
 

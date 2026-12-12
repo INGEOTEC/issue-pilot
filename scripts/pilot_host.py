@@ -27,7 +27,9 @@ Why the markers are read the way they are (measured on Copilot CLI 1.0.122):
 opencode (measured on v2.5.1, 2026-12-11) sets OPENCODE=1 -- also
 OPENCODE_SESSION_ID and OPENCODE_TERMINAL=1 -- in the shell tool of its sessions,
 and it is inherited like the others: a session started from a Claude Code shell
-had CLAUDECODE=1 and OPENCODE=1 together.  opencode launches no hooks at all, so
+had CLAUDECODE=1 and OPENCODE=1 together.  opencode launches no hooks of the kind
+`hook_host` tells apart (the hooks of its plugin are JavaScript, which says what it
+needs explicitly: ISSUE_PILOT_ENGINE and ISSUE_PILOT_OPENCODE_PROVIDER), so
 `hook_host` has nothing to say about it and never answers "opencode".  (The
 sessions that could have settled what a session under a `claude-agent/...` model
 or another provider sees were not re-run for this note: the provider was not

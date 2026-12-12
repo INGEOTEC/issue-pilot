@@ -238,8 +238,12 @@ What differs in opencode, and what stands in for it:
   as their first instruction, which only knows whether there was text. Either
   way it is an instruction a model could argue with; the verdict itself is
   computed by the same code in every host.
-- **No usage guard.** It does not run there yet (see
-  [the usage guard on opencode](#on-opencode)).
+- **Hooks, with the plugin.** The plugin denies the `question` tool in the
+  sessions of an unattended run (it is the one thing a run could hang on) and runs
+  the usage guard before tool calls of sessions whose model is a `claude-agent`
+  one (see [the usage guard on opencode](#on-opencode)). With the plain-files
+  install there are no hooks at all: the guard does not run and `question` is
+  only discouraged by the prompt.
 - **The autonomous run** started from opencode is driven by `opencode run` (see
   [Choosing the engine](#choosing-the-engine)), with its own model settings.
 
@@ -810,21 +814,47 @@ switch models on a rate limit instead of failing.
 
 ### On opencode
 
-A run on opencode (see [Choosing the engine](#choosing-the-engine)) has **no
-usage guard**, and it is better to know that up front:
+What guards a run on opencode depends on two things: whether the issue-pilot
+**plugin** is installed (see [opencode](#opencode)), and which **provider** serves
+the model (`opencode_model`, `provider/model`):
 
-- **No reading of any usage window.** With `ISSUE_PILOT_ENGINE=opencode` (the
-  driver sets it) the guard stands aside: it blocks nothing, makes no request,
-  and `--check` says there is no reading for the engine. The plugin registers no
-  hook for it (yet), and which windows a session spends depends on the
-  provider behind it. With the Claude Agent provider the usage is the Claude
-  plan's — the same windows the guard watches for a Claude Code run — and nothing
-  watches them on this engine.
-- **No pause, and no recognition of a rate or usage limit.** A session stopped by
-  a limit is a session that changed nothing: the driver's existing stop (two
-  consecutive sessions that ended without changing anything) reports it, the
-  issue stays pending, and `--resume` continues once the limit is gone. A usage
-  halt recorded by another engine does not stop an opencode run either.
+- **`claude-agent` models, with the plugin: the guard works.** Every call of a
+  `claude-agent/...` model is made by the local Claude Code on the Claude plan, so
+  the Claude usage windows are exactly what the run spends. The driver exports
+  `ISSUE_PILOT_OPENCODE_PROVIDER=claude-agent` for such a run, which is the
+  explicit signal `hooks/usage-guard.sh` needs to take the Claude reading on this
+  engine; the thresholds and settings are the ones of Claude Code
+  ([the usage guard](#the-usage-guard)). The driver's check between issues
+  stops on a recorded halt as for a Claude run, `--check` and `/issue-pilot:usage`
+  read the windows, and the plugin's permission hook asks the guard before tool
+  calls of sessions it saw on a `claude-agent` model: it waits when the guard
+  waits (asynchronously, so other sessions keep being served) and refuses the call,
+  with the guard's message, when the guard halts. A guard that cannot run lets the
+  call through, as everywhere, and an answer of "fine" is remembered for 60
+  seconds so a process is not started per tool call.
+- **Every other provider (OpenCode Zen/Go, Copilot through opencode, a local
+  model, none set): no guard**, as before. With `ISSUE_PILOT_ENGINE=opencode` and
+  no such signal the guard stands aside: it blocks nothing, makes no request, and
+  `--check` says there is no reading for the engine. Which windows those sessions
+  spend is not something the guard can know.
+- **The plain-files install has no hooks at all**, so there the guard does not
+  run in sessions whatever the provider; the driver's check between issues still
+  works for a `claude-agent` run, since it is the driver's own.
+- **No recognition of a rate or usage limit**, with or without the plugin. A
+  session stopped by a limit is a session that changed nothing: the driver's
+  existing stop (two consecutive sessions that ended without changing anything)
+  reports it, the issue stays pending, and `--resume` continues once the limit is
+  gone. A usage halt recorded by another engine does not stop a run on a model
+  that is not a `claude-agent` one.
+- **The plugin finds the sessions of a run through marker files.** Before each
+  non-interactive session the driver writes
+  `$ISSUE_PILOT_HOME/opencode-sessions/<session id>` (`~/.claude/issue-pilot/...`
+  by default), holding the provider of the run's model; the plugin runs in
+  opencode's server, which does not share the driver's environment, and the
+  session id is the one thing both know. The driver removes its own when the run
+  ends normally, and any older than 30 days is pruned when a new one is written.
+  If you move `ISSUE_PILOT_HOME`, the server needs the same variable in its
+  environment, or the plugin will not recognise the run's sessions.
 
 ## Configuration
 
@@ -1026,13 +1056,17 @@ not have that directory on their `PATH`.
 
 Limitations, as built:
 
-- **No usage guard, no limit recognition** (see
-  [the usage guard on opencode](#on-opencode)).
-- **The question tool is not removed.** opencode's `question` tool exists in
-  `opencode run`, and a session that calls it waits forever: no flag turns it off
-  (an environment variable that should deny it was tried and did not remove it).
-  The only protection is the rule in the prompt — never call `question` — so a
-  session that ignores it hangs until it is killed.
+- **The usage guard only for `claude-agent` models, no limit recognition** (see
+  [the usage guard on opencode](#on-opencode)): for any other provider there is no
+  reading.
+- **The question tool is removed only by the plugin.** opencode's `question` tool
+  exists in `opencode run`, and a session that calls it waits forever: no flag turns
+  it off (an environment variable that should deny it was tried and did not remove
+  it). With the issue-pilot plugin installed a permission hook denies it in the
+  sessions of a run, with a message that tells the model to decide by itself. With
+  the plain-files install the only protection is the rule in the prompt — never call
+  `question` — so a session that ignores it hangs until it is killed. (A session
+  the model starts for itself, such as a subagent's, has no marker and is not covered.)
 - **Still not verified:** the shell markers the prompts rely on under providers
   other than `claude-agent`, and the `question` tool, which is not denied per
   invocation (above). What was measured on `claude-agent` (creating and continuing

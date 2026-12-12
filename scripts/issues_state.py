@@ -1036,15 +1036,20 @@ def latest_attempt_log(state):
 def guard_check(state=None):
     """Output of `usage-guard.sh --check`, or a one-line error; never raises.
 
-    A run on Copilot is read as one (its plan budget), and one on opencode takes
-    no reading at all, whichever CLI this report is asked from; any other run is
-    read exactly as it always was.
+    A run on Copilot is read as one (its plan budget).  One on opencode takes no
+    reading, whichever CLI this report is asked from, unless its model is a
+    `claude-agent/...` one: those are served by the local Claude Code, so the
+    Claude windows are what the run spends and they are read as for a Claude run.
+    Any other run is read exactly as it always was.
     """
     root, _ = pilot_config.running_copy()
     script = pathlib.Path(root) / "hooks" / "usage-guard.sh"
     env = None
     if (state or {}).get("engine") in ("copilot", "opencode"):
         env = {**os.environ, "ISSUE_PILOT_ENGINE": state["engine"]}
+        env.pop("ISSUE_PILOT_OPENCODE_PROVIDER", None)
+        if state["engine"] == "opencode" and str(state.get("model") or "").startswith("claude-agent/"):
+            env["ISSUE_PILOT_OPENCODE_PROVIDER"] = "claude-agent"
     try:
         out = subprocess.run([str(script), "--check"], capture_output=True,
                              text=True, timeout=GUARD_CHECK_TIMEOUT, env=env)

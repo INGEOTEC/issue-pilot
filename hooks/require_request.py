@@ -340,7 +340,7 @@ GATE_TEXT = "<what you want built>"
 def gate(argv):
     """`gate <plan|fix> [--force] [--update] [--text]`: the verdict, for a host with no prompt hook.
 
-    opencode runs no hooks, so its installed /issue-pilot/plan and /issue-pilot/fix
+    opencode's plain-files commands have no hooks, so the installed /issue-pilot/plan and /issue-pilot/fix
     ask for the verdict as the first thing they do.  The facts arrive as flags and
     are turned into the prompt `verdict` expects (`/issue-pilot:<command>`, then
     `--force`, `--update 1`, GATE_TEXT for `--text`): the text of the

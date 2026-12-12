@@ -48,8 +48,15 @@
 # model as the JSON a Copilot hook can use to deny a call, because exit 2 there
 # loses the explanation.  Under Claude Code none of that code is reached.
 #
-# Under opencode (ISSUE_PILOT_ENGINE=opencode) the guard stands aside: no reading,
-# nothing blocked, no request made.
+# Under opencode (ISSUE_PILOT_ENGINE=opencode) the guard stands aside -- no reading,
+# nothing blocked, no request made -- except for the one provider whose usage it can
+# read: with ISSUE_PILOT_OPENCODE_PROVIDER=claude-agent every model call is made by
+# the local Claude Code on the Claude plan, so the Claude windows are exactly what
+# the session spends, and the Claude reading is taken as for a Claude session.  That
+# is a positive, explicit signal: the issue-pilot opencode plugin sends it for the
+# sessions its `context` hook saw on a `claude-agent` model, the run driver exports
+# it for a run whose `opencode_model` is one, and without it (any other provider, a
+# local model, none known) nothing changes.
 #
 # Modes:
 #   usage-guard.sh            hook mode: measure, then wait or halt
@@ -99,14 +106,17 @@ log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >>"$LOG"; }
 
 now=$(date +%s)
 
-# A run on opencode (ISSUE_PILOT_ENGINE=opencode, even when its provider is Claude
-# Agent) takes no reading: which windows its sessions spend is not something this
-# guard can know, and measuring those of whoever is logged in to Claude Code would
-# pause or halt a run for a budget it is not spending.  Nothing is blocked and
-# nothing is requested, in hook mode and in --check, where the verdict says why in
-# the JSON that mode uses for "no reading".
-if [ "${ISSUE_PILOT_ENGINE:-}" = opencode ]; then
-  [ "$MODE" = check ] && echo '{"error":"no usage reading for the opencode engine: the guard stands aside"}'
+# A run on opencode (ISSUE_PILOT_ENGINE=opencode) takes no reading unless it was
+# said, explicitly, that its models are served by Claude Agent
+# (ISSUE_PILOT_OPENCODE_PROVIDER=claude-agent): which windows the sessions of any
+# other provider spend is not something this guard can know, and measuring those of
+# whoever is logged in to Claude Code would pause or halt a run for a budget it is
+# not spending.  Nothing is blocked and nothing is requested, in hook mode and in
+# --check, where the verdict says why in the JSON that mode uses for "no reading".
+# With the signal the code below runs as for Claude (engine opencode is neither
+# Copilot nor unset, so the Claude reading is the one taken).
+if [ "${ISSUE_PILOT_ENGINE:-}" = opencode ] && [ "${ISSUE_PILOT_OPENCODE_PROVIDER:-}" != claude-agent ]; then
+  [ "$MODE" = check ] && echo '{"error":"no usage reading for the opencode engine: the guard stands aside (it reads only claude-agent models)"}'
   exit 0
 fi
 

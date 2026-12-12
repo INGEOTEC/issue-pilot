@@ -6,6 +6,8 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-11
+
 ### Added
 
 - **An opencode plugin.** opencode has a plugin system of its own, and issue-pilot
@@ -25,6 +27,43 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   installer says so when the opencode configuration names the plugin. This
   reverses 0.11.0's rule against an opencode plugin. CI checks that `package.json`
   and `plugin.json` carry one version and runs the plugin's tests under node.
+- **The opencode plugin's hooks: no hanging questions, and the usage guard for
+  `claude-agent` models.** A permission hook denies opencode's `question` tool in
+  the sessions of an unattended run, with a message telling the model that nobody
+  will answer and to decide by itself, so a run no longer hangs on a question; a
+  session a person is using is never touched, because the plugin, which lives in
+  opencode's server and does not share the driver's environment, knows a session
+  belongs to a run from a marker file the opencode engine writes
+  (`$ISSUE_PILOT_HOME/opencode-sessions/<session id>`, before each non-interactive
+  session and never for the interview; removed when the run ends, pruned after 30
+  days). The same hook asks `hooks/usage-guard.sh`, asynchronously and with an
+  answer of "fine" remembered for 60 seconds, before tool calls of sessions whose
+  model is served by `claude-agent` (a `context` hook tells which provider a
+  session is on): it waits when the guard waits and refuses the call with the
+  guard's message when the guard halts; any other end of the guard lets the call
+  through. `setup` returns the function that disposes the hooks. With the
+  plain-files install there are no hooks, as before.
+- **`pilot_config.py home`** prints the directory run state, logs and the opencode
+  session markers live under, which is how the plugin finds the markers.
+
+### Changed
+
+- **The usage guard reads Claude's windows for opencode runs on `claude-agent`
+  models.** Since 0.11.0 the guard stood aside for every opencode run; that is still
+  so for every other provider (OpenCode Zen/Go, Copilot through opencode, local
+  models, none set), but with the explicit signal
+  `ISSUE_PILOT_OPENCODE_PROVIDER=claude-agent` and `ISSUE_PILOT_ENGINE=opencode` it
+  takes the Claude reading exactly as for a Claude session, in hook mode and in
+  `--check`. The opencode engine exports the signal for a run whose
+  `opencode_model` starts with `claude-agent/`, so the driver's check between
+  issues stops on a recorded halt as for a Claude run, `guard_check` (the usage
+  section of the report, `/issue-pilot:status`, `/issue-pilot:usage`) reads the
+  windows, and the sessions agree; for any other model nothing changes. The
+  behaviour of the guard for Claude Code and Copilot is untouched. The rules the
+  opencode sessions are given now say that `question` is refused with the plugin and
+  hangs the run without it, the plugin's command preamble says that a usage guard
+  runs for `claude-agent` models, and the README, the site and `CONTRIBUTING.md`
+  describe what opencode has and does not have now.
 
 ### Fixed
 

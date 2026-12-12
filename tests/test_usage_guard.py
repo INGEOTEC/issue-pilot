@@ -1002,5 +1002,76 @@ class OpencodeGuard(PilotTestCase):
         self.assertTrue(self.curl_log.exists())
 
 
+class OpencodeOnClaudeAgent(OpencodeGuard):
+    """With the explicit signal (ISSUE_PILOT_OPENCODE_PROVIDER=claude-agent) the guard reads
+    the Claude windows for an opencode session, exactly as for a Claude one; without it
+    -- every case of OpencodeGuard, inherited and run again -- nothing changes."""
+
+    def signalled(self, *args, **env):
+        return self.guard(*args, ISSUE_PILOT_OPENCODE_PROVIDER="claude-agent", **env)
+
+    @staticmethod
+    def report(out):
+        """The --check JSON without the countdowns, which move with the clock."""
+        report = json.loads(out.stdout)
+        for window in report["windows"]:
+            window.pop("seconds_until_reset")
+            window.pop("wait_seconds")
+        return report
+
+    def test_check_takes_the_claude_reading_with_the_signal(self):
+        out = self.signalled("--check")
+        report = json.loads(out.stdout)
+        self.assertEqual(report["windows"][0]["window"], "5h")
+        self.assertEqual(report["windows"][0]["percent"], 99)
+        self.assertEqual(report["source"], "headers")
+        self.assertTrue(self.curl_log.exists())
+
+    def test_check_is_the_same_as_for_a_claude_session(self):
+        claude = self.guard("--check", ISSUE_PILOT_ENGINE="claude")
+        self.assertEqual(self.report(self.signalled("--check")), self.report(claude))
+
+    def test_any_other_provider_still_stands_aside(self):
+        for provider in ("ollama", "opencode", "", "Claude-Agent", "claude-agent/sonnet"):
+            with self.subTest(provider=provider):
+                out = self.guard("--check", ISSUE_PILOT_OPENCODE_PROVIDER=provider)
+                self.assertIn("opencode", json.loads(out.stdout)["error"])
+                self.assertFalse(self.curl_log.exists())
+
+    def test_a_short_window_over_its_threshold_waits_as_for_claude(self):
+        out = self.signalled(USAGE_GUARD_MAX_WAIT="1", USAGE_GUARD_THRESHOLD="70",
+                             FAKE_HEADERS=UsageGuard.headers(**{"5h": (0.99, 1)}))
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("throttling", (self.home / "usage-guard.log").read_text())
+
+    def test_a_long_window_halts_and_the_refusal_is_exit_2_with_the_text(self):
+        out = self.signalled(FAKE_HEADERS=UsageGuard.headers(**{"7d": (0.97, 500000)}))
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("issue-pilot usage guard", out.stderr)
+        self.assertEqual(out.stdout, "")                 # not the JSON of Copilot's hook
+        self.assertTrue((self.home / "usage-guard.halt").exists())
+
+    def test_a_halt_on_record_stops_a_session_of_a_run_and_not_a_persons(self):
+        (self.home / "usage-guard.halt").write_text("the 7d window\n")
+        run = self.signalled(ISSUE_PILOT_RUN="1", FAKE_HEADERS=UsageGuard.headers(**{"5h": (0.1, 3600)}))
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("this run is halted", run.stderr)
+        person = self.signalled(FAKE_HEADERS=UsageGuard.headers(**{"5h": (0.1, 3600)}))
+        self.assertEqual(person.returncode, 0)
+
+    def test_the_signal_changes_nothing_for_the_other_engines(self):
+        quiet = UsageGuard.headers(**{"5h": (0.1, 3600)})
+        for engine in ("claude", ""):
+            with self.subTest(engine=engine):
+                with_signal = self.guard("--check", ISSUE_PILOT_ENGINE=engine,
+                                         ISSUE_PILOT_OPENCODE_PROVIDER="claude-agent", FAKE_HEADERS=quiet)
+                without = self.guard("--check", ISSUE_PILOT_ENGINE=engine, FAKE_HEADERS=quiet)
+                self.assertEqual(self.report(with_signal), self.report(without))
+        # And it does not turn Copilot's reading into Claude's.
+        out = self.guard("--check", ISSUE_PILOT_ENGINE="copilot", ISSUE_PILOT_OPENCODE_PROVIDER="claude-agent",
+                         FAKE_HEADERS=quiet)
+        self.assertNotEqual(json.loads(out.stdout).get("source"), "headers")
+
+
 if __name__ == "__main__":
     unittest.main()

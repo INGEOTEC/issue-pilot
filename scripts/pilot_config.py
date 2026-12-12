@@ -908,6 +908,7 @@ def main():
 
     sub.add_parser("base-branch", help="resolve the base branch, asking GitHub if needed")
     sub.add_parser("path", help="print where run state is kept")
+    sub.add_parser("home", help="print the directory run state, logs and the opencode session markers live under")
     sub.add_parser("version", help="print the running version and the path it runs from")
 
     p = sub.add_parser("copilot-models",
@@ -968,6 +969,10 @@ def main():
         print(resolve_base_branch())
     elif args.cmd == "path":
         print(state_dir())
+    elif args.cmd == "home":
+        # Creates nothing: the opencode plugin asks once, to find the session
+        # markers the driver writes under it (opencode-sessions/).
+        print(home())
     elif args.cmd == "version":
         root, version = running_copy()
         print(version or "unknown")

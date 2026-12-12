@@ -51,7 +51,8 @@
 # opencode's own) and `opencode_effort` (default none, appended to the model as
 # `#<variant>`) for opencode.  Started from an opencode session (OPENCODE=1 and no
 # other CLI's marker) the driver runs on opencode when nothing says otherwise; the
-# usage guard takes no reading for its runs.  A model or effort the CLI refuses
+# usage guard takes no reading for its runs unless the model is a `claude-agent` one
+# (engine_settings of scripts/engines/opencode.sh tells the guard).  A model or effort the CLI refuses
 # stops the run with exit 78, naming the setting, and costs no attempt.
 #
 # --engine <claude|copilot|opencode> chooses the engine of this one run, whatever the
@@ -645,8 +646,10 @@ new_session() {
 # run between issues rather than in the middle of one.
 check_usage() {
   # opencode runs take no usage reading (see hooks/usage-guard.sh), so a halt
-  # recorded for the Claude or Copilot windows of someone else's run is not theirs.
-  [[ "$ENGINE" != opencode ]] || return 0
+  # recorded for the Claude or Copilot windows of someone else's run is not theirs
+  # -- unless the run's model is a claude-agent one: the local Claude Code serves
+  # it, so the Claude windows are what it spends (engine_settings says so).
+  [[ "$ENGINE" != opencode || "${ISSUE_PILOT_OPENCODE_PROVIDER:-}" == claude-agent ]] || return 0
   [[ -r "$PILOT_HOME/usage-guard.halt" ]] || return 0
   echo "stopping: the usage guard halted this run -- $(cat "$PILOT_HOME/usage-guard.halt")" >&2
   echo "resume it when the window resets with: $0 --resume" >&2
@@ -830,6 +833,10 @@ else
     echo "$DONE_WHAT; finish the run with: /issue-pilot:pr"
   fi
 fi
+
+# The run ended normally: an engine that left files for its sessions (the opencode
+# markers that tell the plugin a session belongs to a run) takes them away.
+if declare -F engine_run_finished >/dev/null; then engine_run_finished; fi
 
 # ------------------------------------------------------------ where the tree is left
 # The run is over and its work is on the run branch.  The next step is reviewing

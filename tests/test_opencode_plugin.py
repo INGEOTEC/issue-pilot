@@ -31,6 +31,15 @@ const scenario = JSON.parse(rawScenario)
 const mod = await import(pathToFileURL(pluginPath).href)
 const added = []
 const prompts = []
+const hooks = {}
+const hook = (domain) => ({
+  hook: async (name, callback) => {
+    const registration = { callback, disposed: false }
+    const key = domain + "." + name
+    ;(hooks[key] = hooks[key] || []).push(registration)
+    return { dispose: () => { registration.disposed = true } }
+  },
+})
 const ctx = {
   location: { directory: scenario.directory },
   command: {
@@ -39,14 +48,17 @@ const ctx = {
     },
   },
   session: {
+    ...hook("session"),
     prompt: async (message) => {
       prompts.push(message)
     },
   },
+  permission: hook("permission"),
 }
 let thrown = null
+let cleanup = null
 try {
-  await mod.default.setup(ctx)
+  cleanup = await mod.default.setup(ctx)
 } catch (error) {
   thrown = String(error)
 }
@@ -56,7 +68,43 @@ for (const call of scenario.calls || []) {
   if (!command) throw new Error("not registered: " + call.name)
   await command.execute({ sessionID: call.sessionID, prompt: call.prompt, delivery: call.delivery })
 }
-console.log(JSON.stringify({ id: mod.default.id, setup: typeof mod.default.setup, thrown, registered, prompts }))
+
+// Steps for the hooks: {type: "context", sessionID, providerID},
+// {type: "permission", label, sessionID, action}, {type: "parallel", steps}, {type: "dispose"}.
+const started = Date.now()
+const events = []
+const completed = []
+const fire = async (domain, name, event) => {
+  for (const registration of hooks[domain + "." + name] || []) {
+    if (!registration.disposed) await registration.callback(event)
+  }
+}
+const run = async (step) => {
+  if (step.type === "context") {
+    await fire("session", "context", { sessionID: step.sessionID, model: { id: "m", providerID: step.providerID } })
+  } else if (step.type === "permission") {
+    const event = { sessionID: step.sessionID, action: step.action, resources: ["*"], effect: "allow" }
+    await fire("permission", "evaluate", event)
+    events.push({ label: step.label, event, ms: Date.now() - started })
+    completed.push(step.label)
+  } else if (step.type === "parallel") {
+    await Promise.all(step.steps.map(run))
+  } else if (step.type === "dispose") {
+    cleanup()
+  }
+}
+for (const step of scenario.steps || []) await run(step)
+console.log(JSON.stringify({
+  id: mod.default.id,
+  setup: typeof mod.default.setup,
+  cleanup: typeof cleanup,
+  thrown,
+  registered,
+  prompts,
+  events,
+  completed,
+  hooks: Object.fromEntries(Object.entries(hooks).map(([key, list]) => [key, list.length])),
+}))
 """
 
 
@@ -64,7 +112,7 @@ def node_available():
     return shutil.which("node") is not None
 
 
-class PluginTest(PilotTestCase):
+class PluginBase(PilotTestCase):
 
     @classmethod
     def setUpClass(cls):
@@ -107,8 +155,8 @@ class PluginTest(PilotTestCase):
                 (copy / "hooks" / "require_request.py").write_text(hook_source)
         return copy
 
-    def drive(self, calls=(), plugin=None, directory=None, check=True):
-        scenario = {"directory": str(directory or self.repo), "calls": list(calls)}
+    def drive(self, calls=(), plugin=None, directory=None, check=True, steps=()):
+        scenario = {"directory": str(directory or self.repo), "calls": list(calls), "steps": list(steps)}
         out = subprocess.run(["node", str(self.driver), str(plugin or self.plugin), json.dumps(scenario)],
                              capture_output=True, text=True, env=self.env, cwd=self.driver_dir)
         if check and out.returncode != 0:
@@ -127,6 +175,9 @@ class PluginTest(PilotTestCase):
                              capture_output=True, text=True, env=self.env)
         self.assertEqual(out.returncode, 2, out.stderr)
         return out.stderr.rstrip("\n")
+
+
+class PluginTest(PluginBase):
 
     def test_the_plugin_has_an_id_and_a_setup(self):
         out = self.drive()
@@ -274,6 +325,222 @@ class PluginTest(PilotTestCase):
                 self.assertIsNone(out.result["thrown"])
                 self.assertEqual(out.result["registered"], [])
                 self.assertIn("issue-pilot: the plugin could not set itself up", out.stderr)
+
+
+class HooksTest(PluginBase):
+    """The permission and context hooks: the question tool in a run, and the usage guard."""
+
+    SID = "ses_" + "a" * 32
+
+    def setUp(self):
+        super().setUp()
+        self.guard_log = pathlib.Path(self.tmp.name) / "guard.log"
+        self.env["GUARD_LOG"] = str(self.guard_log)
+        self.env["COPILOT_HOOK_DEPTH"] = "1"      # must not reach the guard
+        self.markers = self.home / "opencode-sessions"
+
+    def mark(self, session=None, provider=""):
+        self.markers.mkdir(parents=True, exist_ok=True)
+        (self.markers / (session or self.SID)).write_text(provider + "\n")
+
+    def guard_script(self, body, package=None):
+        """Replace the guard of the package copy by a stub: `body` is its shell text."""
+        target = (package or self.package) / "hooks" / "usage-guard.sh"
+        target.write_text("#!/usr/bin/env bash\n" + body + "\n")
+
+    def guard_calls(self):
+        return self.guard_log.read_text().splitlines() if self.guard_log.exists() else []
+
+    def context(self, provider="claude-agent", session=None):
+        return {"type": "context", "sessionID": session or self.SID, "providerID": provider}
+
+    def ask(self, *steps):
+        return self.drive(steps=steps).result
+
+    def perm(self, label="p", session=None, action="shell"):
+        return {"type": "permission", "label": label, "sessionID": self.SID if session is None else session, "action": action}
+
+    def effect(self, result, label="p"):
+        event = [e for e in result["events"] if e["label"] == label][0]["event"]
+        return event["effect"], event.get("message")
+
+    # ------------------------------------------------------------ the question tool
+    def test_the_question_is_denied_in_a_session_of_a_run_and_says_nobody_will_answer(self):
+        self.mark()
+        effect, message = self.effect(self.ask(self.perm(action="question")))
+        self.assertEqual(effect, "deny")
+        self.assertIn("nobody will answer", message)
+        self.assertIn("decide with a sensible default", message)
+        self.assertIn("issue comment", message)
+
+    def test_the_question_is_left_alone_in_a_session_that_is_not_a_run(self):
+        self.mark(session="ses_" + "b" * 32)          # another session's marker
+        effect, message = self.effect(self.ask(self.perm(action="question")))
+        self.assertEqual((effect, message), ("allow", None))
+        effect, message = self.effect(self.ask(self.context(), self.perm(action="question")))
+        self.assertEqual((effect, message), ("allow", None))
+        self.assertEqual(self.guard_calls(), [])
+
+    def test_a_marker_is_found_through_the_pilot_home_the_python_resolves(self):
+        other = pathlib.Path(self.tmp.name) / "elsewhere"
+        self.env["ISSUE_PILOT_HOME"] = str(other)
+        self.mark()                                   # under the old home: not the plugin's
+        self.assertEqual(self.effect(self.ask(self.perm(action="question")))[0], "allow")
+        (other / "opencode-sessions").mkdir(parents=True)
+        (other / "opencode-sessions" / self.SID).write_text("\n")
+        self.assertEqual(self.effect(self.ask(self.perm(action="question")))[0], "deny")
+
+    def test_a_session_id_that_is_a_path_is_never_a_marker(self):
+        self.mark()
+        for sid in ("../opencode-sessions/" + self.SID, "", self.SID + "/.."):
+            with self.subTest(session=sid):
+                self.assertEqual(self.effect(self.ask(self.perm(session=sid, action="question")))[0], "allow")
+
+    # ---------------------------------------------------------------- the usage guard
+    def test_a_guard_that_halts_denies_the_call_with_its_message(self):
+        self.guard_script('echo ran >> "$GUARD_LOG"\necho HALT-TEXT >&2\nexit 2')
+        for marked in (False, True):
+            with self.subTest(in_a_run=marked):
+                if marked:
+                    self.mark()
+                effect, message = self.effect(self.ask(self.context(), self.perm()))
+                self.assertEqual(effect, "deny")
+                self.assertIn("HALT-TEXT", message)
+
+    def test_a_guard_that_lets_the_call_through_leaves_the_event_as_it_was(self):
+        self.guard_script('echo ran >> "$GUARD_LOG"\nexit 0')
+        self.assertEqual(self.effect(self.ask(self.context(), self.perm())), ("allow", None))
+        self.assertEqual(self.guard_calls(), ["ran"])
+
+    def test_every_other_way_the_guard_can_end_leaves_the_event_as_it_was(self):
+        cases = {"exit 1": "exit 1", "exit 3 with text": "echo nope >&2\nexit 3",
+                 "garbage and 0": "echo '!!! {' ; echo '<<<' >&2\nexit 0", "killed": "kill -9 $$"}
+        for label, body in cases.items():
+            with self.subTest(guard=label):
+                self.guard_script(body)
+                self.assertEqual(self.effect(self.ask(self.context(), self.perm())), ("allow", None))
+        with self.subTest(guard="missing"):
+            (self.package / "hooks" / "usage-guard.sh").unlink()
+            self.assertEqual(self.effect(self.ask(self.context(), self.perm())), ("allow", None))
+        with self.subTest(guard="no bash"):
+            self.guard_script("exit 2")
+            tools = pathlib.Path(self.tmp.name) / "tools-without-bash"
+            tools.mkdir()
+            (tools / "node").symlink_to(shutil.which("node"))
+            (tools / "python3").symlink_to(shutil.which("python3"))
+            env = dict(self.env)
+            self.env["PATH"] = str(tools)
+            try:
+                self.assertEqual(self.effect(self.ask(self.context(), self.perm())), ("allow", None))
+            finally:
+                self.env.clear()
+                self.env.update(env)
+
+    def test_the_guard_runs_for_a_session_served_by_claude_and_for_no_other(self):
+        self.guard_script('echo ran >> "$GUARD_LOG"\nexit 0')
+        self.ask(self.context("ollama"), self.perm())
+        self.ask(self.perm())                                   # no provider known, no marker
+        self.ask(self.context("anthropic"), self.perm())
+        self.assertEqual(self.guard_calls(), [])
+        self.ask(self.context("claude-agent"), self.perm())
+        self.assertEqual(self.guard_calls(), ["ran"])
+
+    def test_a_session_whose_provider_was_not_seen_has_the_one_its_marker_says(self):
+        self.guard_script('echo ran >> "$GUARD_LOG"\nexit 2')
+        self.mark(provider="ollama")
+        self.assertEqual(self.effect(self.ask(self.perm()))[0], "allow")
+        self.mark(provider="claude-agent")
+        self.assertEqual(self.effect(self.ask(self.perm()))[0], "deny")
+        # What the context hook saw wins over the marker.
+        self.assertEqual(self.effect(self.ask(self.context("ollama"), self.perm()))[0], "allow")
+
+    def test_the_guard_is_told_it_is_opencode_on_claude_and_whether_this_is_a_run(self):
+        self.guard_script('echo "$ISSUE_PILOT_ENGINE $ISSUE_PILOT_OPENCODE_PROVIDER run=${ISSUE_PILOT_RUN:-} '
+                          'copilot=${COPILOT_HOOK_DEPTH:-}" >> "$GUARD_LOG"\nexit 0')
+        self.ask(self.context(session="ses_" + "c" * 32), self.perm(session="ses_" + "c" * 32))
+        self.mark()
+        self.ask(self.context(), self.perm())
+        self.assertEqual(self.guard_calls(), ["opencode claude-agent run= copilot=",
+                                              "opencode claude-agent run=1 copilot="])
+
+    def test_the_guard_is_asked_with_its_own_script_through_bash(self):
+        self.guard_script('echo "$0" >> "$GUARD_LOG"\nexit 0')
+        self.ask(self.context(), self.perm())
+        self.assertEqual(self.guard_calls(), [str(self.package / "hooks" / "usage-guard.sh")])
+
+    def test_a_slow_guard_delays_only_its_own_call_and_does_not_block_the_event_loop(self):
+        self.guard_script("sleep 2\nexit 0")
+        self.mark(session="ses_" + "d" * 32)
+        result = self.ask(self.context(),
+                          {"type": "parallel", "steps": [
+                              self.perm("slow"),
+                              self.perm("other", session="ses_" + "d" * 32, action="question")]})
+        self.assertEqual(result["completed"][0], "other")
+        slow = [e for e in result["events"] if e["label"] == "slow"][0]
+        self.assertGreaterEqual(slow["ms"], 1800)
+        self.assertLess([e for e in result["events"] if e["label"] == "other"][0]["ms"], 1500)
+
+    def test_parallel_calls_of_one_session_share_one_run_of_the_guard(self):
+        self.guard_script('echo ran >> "$GUARD_LOG"\nsleep 1\necho HALT-TEXT >&2\nexit 2')
+        result = self.ask(self.context(), {"type": "parallel", "steps": [self.perm("a"), self.perm("b")]})
+        self.assertEqual(self.guard_calls(), ["ran"])
+        for label in ("a", "b"):
+            self.assertEqual(self.effect(result, label)[0], "deny")
+
+    def test_after_an_answer_of_zero_the_next_event_does_not_start_the_guard_again(self):
+        self.guard_script('echo ran >> "$GUARD_LOG"\nexit 0')
+        self.ask(self.context(), self.perm("a"), self.perm("b"), self.perm("c", action="read"))
+        self.assertEqual(self.guard_calls(), ["ran"])
+
+    def test_a_denial_is_never_remembered(self):
+        self.guard_script('echo ran >> "$GUARD_LOG"\necho HALT-TEXT >&2\nexit 2')
+        result = self.ask(self.context(), self.perm("a"), self.perm("b"), self.perm("c"))
+        self.assertEqual(self.guard_calls(), ["ran"] * 3)
+        for label in ("a", "b", "c"):
+            self.assertEqual(self.effect(result, label)[0], "deny")
+
+    def test_a_run_is_not_let_through_on_a_persons_answer(self):
+        # The guard refuses a halted run at once and a person's session never: so an
+        # answer of 0 for one kind of session says nothing about the other.
+        self.guard_script('echo ran >> "$GUARD_LOG"\nexit 0')
+        self.mark()
+        self.ask(self.context(session="ses_" + "e" * 32), self.perm(session="ses_" + "e" * 32),
+                 self.context(), self.perm())
+        self.assertEqual(len(self.guard_calls()), 2)
+
+    # ------------------------------------------------------------ registration and cleanup
+    def test_setup_returns_a_function_that_disposes_every_hook(self):
+        out = self.drive()
+        self.assertEqual(out.result["cleanup"], "function")
+        self.assertEqual(out.result["hooks"], {"session.context": 1, "permission.evaluate": 1})
+        self.mark()
+        self.guard_script("exit 2")
+        result = self.ask(self.perm("before", action="question"), {"type": "dispose"},
+                          self.perm("after", action="question"), self.context(), self.perm("after-guard"))
+        self.assertEqual(self.effect(result, "before")[0], "deny")
+        self.assertEqual(self.effect(result, "after")[0], "allow")
+        self.assertEqual(self.effect(result, "after-guard")[0], "allow")
+
+    def test_a_ctx_without_hooks_still_registers_the_commands_and_says_so(self):
+        # What an opencode without ctx.permission.hook would give.
+        shutil.copy(self.driver, self.driver_dir / "keep.mjs")
+        self.driver.write_text(DRIVER.replace("permission: hook(\"permission\"),", "permission: {},"))
+        out = self.drive()
+        self.assertEqual(len(out.result["registered"]), 8)
+        self.assertIn("could not register the permission evaluate hook", out.stderr)
+        self.assertEqual(out.result["cleanup"], "function")
+
+    def test_a_failing_setup_still_returns_the_cleanup_function(self):
+        package = self.package_copy(commands=False, name="nocommands")
+        out = self.drive(plugin=package / "opencode" / "index.js")
+        self.assertEqual(out.result["cleanup"], "function")
+        self.assertEqual(out.result["registered"], [])
+
+    def test_a_marker_with_the_plain_files_installed_still_gets_the_hooks(self):
+        (self.xdg / "opencode" / "commands" / "issue-pilot").mkdir(parents=True)
+        self.mark()
+        result = self.ask(self.perm(action="question"))
+        self.assertEqual(self.effect(result)[0], "deny")
 
 
 class PluginFiles(unittest.TestCase):

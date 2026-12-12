@@ -1400,5 +1400,30 @@ class NotesFile(PilotTestCase):
         self.assertIn('notes-file --fresh "${ARGS[@]}"', text)
 
 
+class PilotHome(PilotTestCase):
+    """`pilot_config.py home`: where the driver's files live, for the opencode plugin."""
+
+    def home_of(self, **env):
+        return self.run_script("pilot_config.py", "home", env=env).stdout.strip()
+
+    def test_it_is_the_explicit_home_first(self):
+        self.assertEqual(self.home_of(ISSUE_PILOT_HOME="/x/pilot", CLAUDE_CONFIG_DIR="/y"), "/x/pilot")
+
+    def test_then_the_claude_config_dir_then_the_default(self):
+        env = {k: v for k, v in self.env.items() if k != "ISSUE_PILOT_HOME"}
+        out = subprocess.run([sys.executable, str(SCRIPTS / "pilot_config.py"), "home"], cwd=self.repo,
+                             capture_output=True, text=True, env={**env, "CLAUDE_CONFIG_DIR": "/y"})
+        self.assertEqual(out.stdout.strip(), "/y/issue-pilot")
+        env.pop("CLAUDE_CONFIG_DIR", None)
+        out = subprocess.run([sys.executable, str(SCRIPTS / "pilot_config.py"), "home"], cwd=self.repo,
+                             capture_output=True, text=True, env={**env, "HOME": "/h"})
+        self.assertEqual(out.stdout.strip(), "/h/.claude/issue-pilot")
+
+    def test_it_creates_nothing_and_needs_no_configuration(self):
+        new = pathlib.Path(self.tmp.name) / "new"
+        self.assertEqual(self.home_of(ISSUE_PILOT_HOME=str(new)), str(new))
+        self.assertFalse(new.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -20,7 +20,8 @@ So:
   sentinel file) and keep making tool calls while you check the sentinel.
 - **Commit as soon as the tests are green**, before any optional polish. A commit
   survives the session dying; a dirty working tree, in practice, does not.
-- **Never call the `question` tool.** Nobody will answer it and the run hangs
-  until it is killed. Anything the run's notes do not settle, you decide with a
-  sensible default and document in the issue comment.
+- **Never call the `question` tool.** Nobody will answer it: with the issue-pilot
+  plugin it is refused, and without the plugin the run hangs until it is killed.
+  Anything the run's notes do not settle, you decide with a sensible default and
+  document in the issue comment.
 
