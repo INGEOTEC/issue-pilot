@@ -1073,5 +1073,79 @@ class OpencodeOnClaudeAgent(OpencodeGuard):
         self.assertNotEqual(json.loads(out.stdout).get("source"), "headers")
 
 
+class ClaudeGuardIgnoresTheOpencodeSignal(PilotTestCase):
+    """ISSUE_PILOT_OPENCODE_PROVIDER can be inherited by a Claude Code session (it is an
+    environment variable); unless the engine is opencode it must change nothing, in hook
+    mode, in --check and in --clear.  Added by the review of the run that gave opencode
+    its plugin (review fix-1): the Claude Code behaviour is pinned here against the signal."""
+
+    SIGNAL = {"ISSUE_PILOT_OPENCODE_PROVIDER": "claude-agent"}
+    headers = staticmethod(UsageGuard.headers)
+
+    def setUp(self):
+        super().setUp()
+        self.install_stub("curl")
+        self.env["USAGE_GUARD_INTERVAL"] = "0"
+        self.home.mkdir(parents=True, exist_ok=True)
+
+    guard = UsageGuard.guard
+    halt_file = UsageGuard.halt_file
+
+    def both(self, *args, engine=None, **kwargs):
+        """The same call with and without the inherited signal, for the engine given."""
+        env = {} if engine is None else {"ISSUE_PILOT_ENGINE": engine}
+        plain = self.guard(*args, **env, **kwargs)
+        signalled = self.guard(*args, **env, **self.SIGNAL, **kwargs)
+        return plain, signalled
+
+    def test_hook_mode_is_the_same_with_the_signal_for_claude_and_for_no_engine(self):
+        cases = {"quiet": self.headers(**{"5h": (0.1, 3600)}),
+                 "long window": self.headers(**{"7d": (0.95, 300000)}),
+                 "short window": self.headers(**{"5h": (0.9, 1)})}
+        for engine in (None, "claude"):
+            for name, headers in cases.items():
+                with self.subTest(engine=engine, case=name):
+                    self.halt_file.unlink(missing_ok=True)
+                    plain, signalled = self.both(engine=engine, headers=headers, USAGE_GUARD_MAX_WAIT="1")
+                    self.assertEqual((plain.returncode, plain.stdout, plain.stderr),
+                                     (signalled.returncode, signalled.stdout, signalled.stderr))
+        self.halt_file.unlink(missing_ok=True)
+        plain = self.guard(headers=cases["long window"])
+        self.assertEqual((plain.returncode, plain.stdout), (2, ""))       # the Claude verdict itself
+
+    def test_check_is_the_same_with_the_signal_for_claude_and_for_no_engine(self):
+        headers = self.headers(**{"5h": (0.1, 3600), "7d": (0.42, 200000)})
+        for engine in (None, "claude"):
+            with self.subTest(engine=engine):
+                plain, signalled = self.both("--check", engine=engine, headers=headers)
+                self.assertEqual(plain.returncode, 0)
+                a, b = json.loads(plain.stdout), json.loads(signalled.stdout)
+                for report in (a, b):
+                    for window in report["windows"]:
+                        window.pop("seconds_until_reset", None)
+                        window.pop("wait_seconds", None)
+                self.assertEqual(a, b)
+                self.assertNotIn("error", a)
+
+    def test_a_halt_on_record_and_clear_are_the_same_with_the_signal(self):
+        for engine in (None, "claude"):
+            with self.subTest(engine=engine):
+                self.halt_file.write_text("7d window at 95%\n")
+                plain, signalled = self.both(engine=engine, code="500", ISSUE_PILOT_RUN="1")
+                self.assertEqual(plain.returncode, 2)
+                self.assertEqual((plain.returncode, plain.stderr), (signalled.returncode, signalled.stderr))
+                cleared = self.guard("--clear", **self.SIGNAL,
+                                     **({} if engine is None else {"ISSUE_PILOT_ENGINE": engine}))
+                self.assertEqual(cleared.returncode, 0)
+                self.assertFalse(self.halt_file.exists())
+
+    def test_it_still_exits_0_when_it_cannot_measure_with_the_signal_inherited(self):
+        for engine in (None, "claude"):
+            with self.subTest(engine=engine):
+                out = self.guard(code="500", headers="", **self.SIGNAL,
+                                 **({} if engine is None else {"ISSUE_PILOT_ENGINE": engine}))
+                self.assertEqual((out.returncode, out.stderr), (0, ""))
+
+
 if __name__ == "__main__":
     unittest.main()
