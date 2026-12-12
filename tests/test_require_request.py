@@ -312,6 +312,123 @@ class RequireRequest(unittest.TestCase):
                 self.assertEqual(self.hook(payload).returncode, 0)
 
 
+class GateMode(RequireRequest):
+    """`require_request.py gate`: the hook's verdict for a host with no prompt hook
+    (opencode), from facts alone.  Every refusal is compared with what the hook
+    itself says for the equivalent prompt: one code, one set of messages.
+
+    Reuses RequireRequest's throwaway ISSUE_PILOT_HOME and git repository.
+    """
+
+    TEXT = "<what you want built>"       # what `gate` puts where the request's text goes
+
+    def gate(self, *args):
+        return subprocess.run([sys.executable, str(HOOK), "gate", *args], cwd=self.repo,
+                              capture_output=True, text=True, env=self.env,
+                              stdin=subprocess.DEVNULL)
+
+    def same_as_the_hook(self, args, prompt):
+        gated, hooked = self.gate(*args), self.hook({"prompt": prompt})
+        self.assertEqual((gated.returncode, gated.stdout, gated.stderr),
+                         (hooked.returncode, hooked.stderr, ""))
+        return gated
+
+    def write_run(self, status, pull_request=None):
+        state = {"branch": "issues-7-8", "status": status, "blocked": None}
+        if pull_request is not None:
+            state["pull_request"] = pull_request
+        path = self.state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state))
+
+    def test_a_plan_with_nothing_said_is_refused_with_the_hooks_message(self):
+        out = self.same_as_the_hook(("plan",), "/issue-pilot:plan")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("needs to be told what to plan", out.stdout)
+
+    def test_force_or_update_alone_are_not_a_request(self):
+        self.same_as_the_hook(("plan", "--force"), "/issue-pilot:plan --force")
+        self.assertEqual(self.gate("plan", "--force").returncode, 2)
+
+    def test_a_plan_with_text_in_a_repository_with_no_run_passes_silently(self):
+        for args in (("plan", "--text"), ("plan", "--update"), ("plan", "--force", "--text"),
+                     ("plan", "--force", "--update")):
+            with self.subTest(args=args):
+                out = self.gate(*args)
+                self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
+
+    def test_an_open_run_refuses_a_plan_and_force_goes_past_it(self):
+        self.write_run({"7": "done", "8": "done"})
+        out = self.same_as_the_hook(("plan", "--text"), "/issue-pilot:plan " + self.TEXT)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("issues-7-8", out.stdout)
+        self.assertIn("/issue-pilot:plan --force " + self.TEXT, out.stdout)
+        self.same_as_the_hook(("plan", "--update"), "/issue-pilot:plan --update 1")
+        for args in (("plan", "--force", "--text"), ("plan", "--force", "--update")):
+            with self.subTest(args=args):
+                out = self.gate(*args)
+                self.assertEqual((out.returncode, out.stdout), (0, ""))
+
+    def test_a_run_under_way_is_refused_with_its_own_message(self):
+        self.write_run({"7": "done", "8": "pending"})
+        out = self.same_as_the_hook(("plan", "--text"), "/issue-pilot:plan " + self.TEXT)
+        self.assertIn("under way", out.stdout)
+
+    def test_a_landed_run_does_not_refuse_a_plan(self):
+        self.write_run({"7": "done"}, pull_request={"kind": "merge"})
+        out = self.gate("plan", "--text")
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+
+    def test_a_fix_with_text_and_no_run_is_refused_with_the_hooks_message(self):
+        out = self.same_as_the_hook(("fix", "--text"), "/issue-pilot:fix " + self.TEXT)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("has no finished run to fix", out.stdout)
+        self.assertIn("/issue-pilot:plan " + self.TEXT, out.stdout)
+
+    def test_a_fix_with_text_passes_when_a_run_waits_for_it(self):
+        self.write_run({"7": "done"})
+        out = self.gate("fix", "--text")
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+
+    def test_a_fix_with_text_on_a_landed_run_is_refused(self):
+        self.write_run({"7": "done"}, pull_request={"kind": "merge"})
+        out = self.same_as_the_hook(("fix", "--text"), "/issue-pilot:fix " + self.TEXT)
+        self.assertEqual(out.returncode, 2)
+
+    def test_an_empty_fix_follows_notes_marker_as_the_hook_does(self):
+        out = self.same_as_the_hook(("fix",), "/issue-pilot:fix")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("needs to be told what the review found", out.stdout)
+        (self.repo / ".issue-pilot.json").write_text(json.dumps({"notes_marker": "TODO:"}))
+        out = self.gate("fix")
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+        self.assertEqual(self.hook({"prompt": "/issue-pilot:fix"}).returncode, 0)
+
+    def test_force_and_update_mean_nothing_to_a_fix(self):
+        # As given to the hook, `--force` is text: the gate must not turn it into some.
+        out = self.gate("fix", "--force")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("needs to be told what the review found", out.stdout)
+
+    def test_a_bad_call_is_a_usage_error_and_never_a_refusal(self):
+        for args in ((), ("run",), ("plan", "--bogus"), ("plan", "some request")):
+            with self.subTest(args=args):
+                out = self.gate(*args)
+                self.assertEqual((out.returncode, out.stdout), (64, ""))
+                self.assertIn("usage", out.stderr)
+
+    def test_without_arguments_the_script_is_still_the_hook(self):
+        out = self.hook({"prompt": "/issue-pilot:plan"})
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("needs to be told what to plan", out.stderr)
+
+
+# The subclass only adds tests: do not run the parent's a second time.
+for _name in [n for n in dir(RequireRequest)
+              if n.startswith("test_") and n not in GateMode.__dict__]:
+    setattr(GateMode, _name, None)
+
+
 class CopilotHook(unittest.TestCase):
     """Under Copilot CLI (COPILOT_HOOK_DEPTH) exit 2 blocks nothing, so the hook
     answers with `additionalContext` instead; under Claude Code it is untouched."""

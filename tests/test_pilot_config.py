@@ -10,7 +10,7 @@ import subprocess
 import sys
 import unittest
 
-from support import SCRIPTS, PilotTestCase
+from support import SCRIPTS, STUBS, PilotTestCase
 
 
 class Configuration(PilotTestCase):
@@ -101,6 +101,47 @@ class Configuration(PilotTestCase):
         out = self.run_script("pilot_config.py", "show", "--describe").stdout
         for key in ("engine", "copilot_model", "copilot_effort", "copilot_max_credits"):
             self.assertRegex(out, r"(?m)^%s\n" % key)
+
+    # The third engine (issue 69): two settings that only it reads.
+    def test_the_opencode_settings_are_described_and_have_no_default(self):
+        out = self.run_script("pilot_config.py", "show", "--describe").stdout
+        for key in ("opencode_model", "opencode_effort"):
+            self.assertRegex(out, r"(?m)^%s\n" % key)
+            self.assertEqual(self.get(key), "")
+
+    def test_the_opencode_settings_and_their_overrides(self):
+        self.write_config({"test_command": "true", "engine": "opencode",
+                           "opencode_model": "claude-agent/sonnet", "opencode_effort": "high"})
+        self.assertEqual(self.get("engine"), "opencode")
+        self.assertEqual((self.get("opencode_model"), self.get("opencode_effort")),
+                         ("claude-agent/sonnet", "high"))
+        self.assertEqual(self.get("opencode_model", env={"ISSUE_PILOT_OPENCODE_MODEL": "ollama/x"}),
+                         "ollama/x")
+        self.assertEqual(self.get("opencode_effort", env={"ISSUE_PILOT_OPENCODE_EFFORT": "low"}),
+                         "low")
+        # ...and they are not the other engines' settings.
+        self.assertEqual((self.get("model"), self.get("effort"), self.get("copilot_model")),
+                         ("sonnet", "high", "claude-sonnet-5.5"))
+        self.assertEqual(self.get("model", env={"ISSUE_PILOT_OPENCODE_MODEL": "ollama/x"}), "sonnet")
+
+    def test_check_accepts_opencode_and_refuses_what_is_not_an_engine(self):
+        self.write_config({"test_command": "true", "engine": "opencode",
+                           "opencode_model": "ollama/qwen3:4b-instruct#low", "opencode_effort": "high"})
+        self.assertEqual(self.run_script("pilot_config.py", "check", check=False).returncode, 0)
+        self.write_config({"test_command": "true", "engine": "nope"})
+        out = self.run_script("pilot_config.py", "check", check=False)
+        self.assertNotEqual(out.returncode, 0)
+        for engine in ("claude", "copilot", "opencode"):
+            self.assertIn(engine, out.stderr + out.stdout)
+
+    def test_check_refuses_an_empty_opencode_model_or_effort(self):
+        for key in ("opencode_model", "opencode_effort"):
+            for bad in ("", "  ", 3):
+                with self.subTest(key=key, value=bad):
+                    self.write_config({"test_command": "true", key: bad})
+                    out = self.run_script("pilot_config.py", "check", check=False)
+                    self.assertNotEqual(out.returncode, 0)
+                    self.assertIn(key, out.stderr + out.stdout)
 
     def test_watch_is_on_by_default(self):
         self.assertEqual(self.get("watch"), "True")
@@ -656,6 +697,35 @@ class ExistingConfiguration(PilotTestCase):
                                                    'added copilot_effort: "medium"'])
         self.assertEqual(self.pc("check").returncode, 0)
 
+    def test_write_adds_the_opencode_settings_only_when_given_and_null_removes_them(self):
+        # Review fix-1 (issue 71's init question): an acceptance criterion with no test.
+        self.write_config(dict(self.BASE, model="opus", effort="medium", tracker="github",
+                               landing="pull_request"))
+        before = json.loads(self.file_text())
+        self.write({"test_command": "make check"})
+        data = json.loads(self.file_text())
+        self.assertNotIn("opencode_model", data)
+        self.assertNotIn("opencode_effort", data)
+        out = self.write({"opencode_model": "claude-agent/sonnet", "opencode_effort": "high"})
+        data = json.loads(self.file_text())
+        self.assertEqual((data["opencode_model"], data["opencode_effort"]),
+                         ("claude-agent/sonnet", "high"))
+        self.assertEqual(out.stdout.splitlines(), ['added opencode_model: "claude-agent/sonnet"',
+                                                   'added opencode_effort: "high"'])
+        self.assertEqual(self.pc("check").returncode, 0)
+        # Choosing opencode's own default again removes both (null in the values file).
+        self.write({"opencode_model": None, "opencode_effort": None})
+        data = json.loads(self.file_text())
+        self.assertNotIn("opencode_model", data)
+        self.assertNotIn("opencode_effort", data)
+        self.assertEqual({k: v for k, v in data.items() if k != "test_command"},
+                         {k: v for k, v in before.items() if k != "test_command"})
+
+    def test_write_refuses_an_empty_opencode_model(self):
+        out = self.write(dict(self.BASE, opencode_model=""), check=False)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("opencode_model", out.stderr)
+
     def test_write_over_a_file_with_values_that_name_neither_adds_neither(self):
         self.write_config(dict(self.BASE, model="opus", effort="medium", tracker="github",
                                landing="pull_request"))
@@ -803,6 +873,107 @@ Configuration Settings:
     - "low"
     - "high"
 """
+
+
+class OpencodeModels(PilotTestCase):
+    """`pilot_config.py opencode-models` (issue 71): whether opencode is installed and what
+    it lists.  Always against tests/stubs/opencode, which answers `models` and starts
+    nothing; a real `opencode` is never on the PATH, and HOME is an empty directory."""
+
+    LIST = ["claude-agent/fable", "claude-agent/haiku", "claude-agent/opus",
+            "claude-agent/sonnet", "ollama/qwen3:4b-instruct", "opencode/big-pickle"]
+
+    def setUp(self):
+        super().setUp()
+        self.home_dir = self.repo.parent / "empty-home"
+        self.home_dir.mkdir()
+        self.env["HOME"] = str(self.home_dir)
+        self.without = self.path_without_gh().replace(str(self.bindir), str(self.repo.parent / "nowhere"))
+
+    def with_stub(self):
+        self.install_stub("opencode")
+
+    def info(self, check=True, env=None):
+        return json.loads(self.run_script("pilot_config.py", "opencode-models",
+                                          check=check, env=env).stdout)
+
+    def queries(self):
+        path = pathlib.Path(str(self.opencode_log) + ".queries")
+        return path.read_text().splitlines() if path.exists() else []
+
+    def test_it_lists_the_models_in_the_order_opencode_prints_them(self):
+        self.with_stub()
+        self.assertEqual(self.info(), {"installed": True, "models": self.LIST})
+
+    def test_it_only_asks_for_the_list_and_starts_no_session(self):
+        self.with_stub()
+        self.info()
+        self.assertEqual(self.queries(), ["models"])
+        self.assertEqual(self.opencode_calls(), [])
+
+    def test_only_provider_model_lines_count_and_there_are_no_duplicates(self):
+        self.with_stub()
+        out = self.info(env={"FAKE_OPENCODE_MODELS": "\n".join(
+            ["", "  a/b  ", "not a model", "a/b", "/x", "# comment", "e/f:g"])})
+        self.assertEqual(out["models"], ["a/b", "e/f:g"])
+
+    def test_without_opencode_it_says_so_and_exits_zero(self):
+        self.env["PATH"] = self.without
+        out = self.run_script("pilot_config.py", "opencode-models")
+        self.assertEqual(json.loads(out.stdout), {"installed": False, "models": []})
+
+    def test_the_installers_directory_is_looked_in_too(self):
+        self.env["PATH"] = self.without
+        binary = self.home_dir / ".opencode" / "bin" / "opencode"
+        binary.parent.mkdir(parents=True)
+        binary.write_text((STUBS / "opencode").read_text())
+        binary.chmod(0o755)
+        self.assertEqual(self.info(), {"installed": True, "models": self.LIST})
+
+    def test_a_file_there_that_is_not_executable_is_not_opencode(self):
+        self.env["PATH"] = self.without
+        binary = self.home_dir / ".opencode" / "bin" / "opencode"
+        binary.parent.mkdir(parents=True)
+        binary.write_text("#!/bin/sh\n")
+        self.assertEqual(self.info(), {"installed": False, "models": []})
+
+    def test_an_opencode_that_fails_gives_no_models_and_exits_zero(self):
+        self.with_stub()
+        self.assertEqual(self.info(env={"FAKE_OPENCODE_MODELS_FAIL": "1"}),
+                         {"installed": True, "models": []})
+
+    def test_an_opencode_that_hangs_is_given_up_on_after_the_timeout(self):
+        self.with_stub()
+        self.assertEqual(self.info(env={"FAKE_OPENCODE_MODELS_SLEEP": "30",
+                                        "ISSUE_PILOT_OPENCODE_TIMEOUT": "1"}),
+                         {"installed": True, "models": []})
+
+    def check_id(self, model_id, **kwargs):
+        return self.run_script("pilot_config.py", "opencode-models", "--check", model_id,
+                               check=False, **kwargs)
+
+    def test_check_accepts_an_id_of_the_list_with_or_without_a_variant(self):
+        self.with_stub()
+        for model in ("claude-agent/sonnet", "ollama/qwen3:4b-instruct", "claude-agent/haiku#high"):
+            with self.subTest(model=model):
+                out = self.check_id(model)
+                self.assertEqual((out.returncode, out.stdout), (0, ""))
+
+    def test_check_refuses_an_id_that_is_not_in_the_list_and_names_the_command(self):
+        self.with_stub()
+        out = self.check_id("claude-agent/nope")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("claude-agent/nope", out.stderr)
+        self.assertIn("opencode models", out.stderr)
+        self.assertEqual(len(out.stderr.strip().splitlines()), 1)
+
+    def test_check_passes_with_a_note_when_the_list_is_not_available(self):
+        self.with_stub()
+        out = self.check_id("x/y", env={"FAKE_OPENCODE_MODELS_FAIL": "1"})
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+        self.assertIn("x/y was not checked", out.stderr)
+        self.env["PATH"] = self.without
+        self.assertEqual(self.check_id("x/y").returncode, 0)
 
 
 class CopilotModels(PilotTestCase):

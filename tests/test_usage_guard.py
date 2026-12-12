@@ -959,5 +959,48 @@ class CopilotGuard(PilotTestCase):
         self.assertTrue(any("v1/messages" in c or "oauth/usage" in c for c in self.curl_calls()))
 
 
+class OpencodeGuard(PilotTestCase):
+    """The guard stands aside for a run on opencode: no reading, nothing blocked,
+    no request.  New cases beside the Claude and Copilot ones, never edits of them."""
+
+    def setUp(self):
+        super().setUp()
+        self.install_stub("curl")
+        self.curl_log = self.home / "curl.log"
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.env.update({"USAGE_GUARD_INTERVAL": "0", "FAKE_CURL_LOG": str(self.curl_log),
+                         "ISSUE_PILOT_ENGINE": "opencode"})
+
+    def guard(self, *args, **env):
+        return subprocess.run(
+            ["bash", str(GUARD), *args], capture_output=True, text=True,
+            stdin=subprocess.DEVNULL,
+            env={**self.env, "FAKE_HEADERS": UsageGuard.headers(**{"5h": (99.0, 3600)}),
+                 "FAKE_CODE": "200", **env})
+
+    def test_a_window_at_99_percent_blocks_nothing_in_hook_mode(self):
+        out = self.guard()
+        self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
+        self.assertFalse(self.curl_log.exists())
+
+    def test_check_mode_says_why_there_is_no_reading_and_asks_for_nothing(self):
+        out = self.guard("--check")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        report = json.loads(out.stdout)
+        self.assertIn("opencode", report["error"])
+        self.assertNotIn("windows", report)
+        self.assertFalse(self.curl_log.exists())
+
+    def test_a_halt_on_record_is_not_enforced_on_an_opencode_session(self):
+        (self.home / "usage-guard.halt").write_text("a Claude window\n")
+        out = self.guard(ISSUE_PILOT_RUN="1")
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+
+    def test_the_claude_engine_is_still_read(self):
+        out = self.guard("--check", ISSUE_PILOT_ENGINE="claude")
+        self.assertIn("windows", json.loads(out.stdout))
+        self.assertTrue(self.curl_log.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

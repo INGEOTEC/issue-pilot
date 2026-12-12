@@ -23,7 +23,7 @@ SCRIPTS = ROOT / "scripts"
 STUBS = HERE / "stubs"
 
 # What a host leaves in the environment of whatever it launches.
-HOST_MARKERS = ("COPILOT_CLI", "CLAUDECODE")
+HOST_MARKERS = ("COPILOT_CLI", "CLAUDECODE", "OPENCODE")
 
 
 _TEMPLATE = None
@@ -111,6 +111,7 @@ class PilotTestCase(unittest.TestCase):
         self.home = root / "pilot-home"
         self.claude_log = root / "claude-invocations.jsonl"
         self.copilot_log = root / "copilot-invocations.jsonl"
+        self.opencode_log = root / "opencode-invocations.jsonl"
         self.env = dict(os.environ)
         self.env.update({
             "PATH": f"{self.bindir}{os.pathsep}{os.environ['PATH']}",
@@ -122,6 +123,7 @@ class PilotTestCase(unittest.TestCase):
             "FAKE_GH_RELEASE_LOG": str(root / "gh-releases.jsonl"),
             "FAKE_CLAUDE_LOG": str(self.claude_log),
             "FAKE_COPILOT_LOG": str(self.copilot_log),
+            "FAKE_OPENCODE_LOG": str(self.opencode_log),
             "FAKE_CLAUDE_COUNTER": str(root / "claude-counter"),
             "FAKE_NOTIFY_LOG": str(root / "notify-send.log"),
             "FAKE_CLAUDE_STATE": str(SCRIPTS / "issues_state.py"),
@@ -138,7 +140,7 @@ class PilotTestCase(unittest.TestCase):
         # environment.  None of that may reach the scripts under test: a test
         # that wants a marker sets it explicitly.
         for key in list(self.env):
-            if key in HOST_MARKERS or key.startswith("COPILOT_"):
+            if key in HOST_MARKERS or key.startswith(("COPILOT_", "OPENCODE")):
                 del self.env[key]
         self.env.pop("ISSUE_PILOT_ENGINE", None)
 
@@ -217,6 +219,13 @@ class PilotTestCase(unittest.TestCase):
             return []
         return [json.loads(line) for line in
                 self.copilot_log.read_text().splitlines() if line.strip()]
+
+    def opencode_calls(self):
+        """Every `opencode` command line the driver ran, in order."""
+        if not self.opencode_log.exists():
+            return []
+        return [json.loads(line) for line in
+                self.opencode_log.read_text().splitlines() if line.strip()]
 
     def claude_calls(self):
         """Every `claude` command line the driver ran, in order."""

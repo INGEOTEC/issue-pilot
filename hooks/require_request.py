@@ -58,6 +58,11 @@ branch).  Anything else, including a payload it cannot parse and any doubt about
 the repository or its state for a fix with text, exits 0: this hook must never
 get in the way of any other prompt.
 
+opencode launches no hooks: its installed commands run `require_request.py gate
+<plan|fix> [--force] [--update] [--text]` first (see `gate`), which asks `verdict`
+the same question with the same messages.  With no arguments the script is the
+hook it has always been.
+
 Under GitHub Copilot CLI (recognised by `pilot_host.hook_host()`, that is by
 COPILOT_HOOK_DEPTH, and only then) exit 2 does not block a prompt and the commands'
 `${CLAUDE_PLUGIN_ROOT}` is not expanded, so `copilot_response` answers instead
@@ -306,7 +311,46 @@ def copilot_response(prompt, cwd):
     return json.dumps({"additionalContext": text})
 
 
+# What stands for the request's text in the prompt `gate` builds: it appears in
+# the messages that suggest a command ("/issue-pilot:plan --force <...>"), where
+# a template reads better than a made-up request.
+GATE_TEXT = "<what you want built>"
+
+
+def gate(argv):
+    """`gate <plan|fix> [--force] [--update] [--text]`: the verdict, for a host with no prompt hook.
+
+    opencode runs no hooks, so its installed /issue-pilot/plan and /issue-pilot/fix
+    ask for the verdict as the first thing they do.  The facts arrive as flags and
+    are turned into the prompt `verdict` expects (`/issue-pilot:<command>`, then
+    `--force`, `--update 1`, GATE_TEXT for `--text`): the text of the
+    request itself never travels through the shell, the model only says whether
+    there was any.  Prints the refusal on stdout and returns 2, or prints nothing
+    and returns 0.
+    """
+    flags = {"--force", "--update", "--text"}
+    if not argv or argv[0] not in ("plan", "fix") or set(argv[1:]) - flags:
+        sys.stderr.write("usage: require_request.py gate <plan|fix> [--force] [--update] [--text]\n")
+        return 64
+    command, given = argv[0], set(argv[1:])
+    words = ["/issue-pilot:" + command]
+    # Only a plan has the --force and --update forms; for a fix they would be
+    # read as the text of the request, so they are not passed on.
+    if command == "plan" and "--force" in given:
+        words.append("--force")
+    if command == "plan" and "--update" in given:
+        words += ["--update", "1"]
+    if "--text" in given:
+        words.append(GATE_TEXT)
+    code, message = verdict(" ".join(words), os.getcwd())
+    if message:
+        sys.stdout.write(message)
+    return code
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "gate":
+        return gate(sys.argv[2:])
     try:
         payload = json.load(sys.stdin)
         prompt, cwd = payload.get("prompt"), payload.get("cwd")

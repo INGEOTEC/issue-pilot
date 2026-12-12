@@ -167,6 +167,65 @@ advance, so the usage guard protects a Copilot run's monthly AI-credit budget an
 recognises those limits only when they are hit (see
 [the usage guard on Copilot CLI](#on-copilot-cli)).
 
+### opencode
+
+[opencode](https://opencode.ai) reads no Claude Code plugin and has no
+marketplace of this kind, so issue-pilot goes in as plain files, the way the
+`./install.sh` route does for Claude Code. From a clone:
+
+```bash
+git clone https://github.com/INGEOTEC/issue-pilot
+cd issue-pilot
+./install.sh --opencode
+```
+
+That copies the toolkit to `~/.claude/issue-pilot/lib` (the same copy the Claude
+Code installer uses; `ISSUE_PILOT_HOME` moves it) and writes the eight commands
+to `~/.config/opencode/commands/issue-pilot/` (`$XDG_CONFIG_HOME/opencode/...`
+when that is set). Open a new opencode session, then configure the repository and
+plan:
+
+```
+/issue-pilot/init
+/issue-pilot/plan <what you want built>
+```
+
+In opencode the commands are spelled **with a `/`**, not a `:` —
+`/issue-pilot/run`, `/issue-pilot/status`, and so on — because opencode names a
+command in a subdirectory that way (and has built-in `/init` and `/review` of its
+own). The messages and the documentation still write `/issue-pilot:plan`; the
+installed commands tell opencode to say `/issue-pilot/plan` to you. `--hook` and
+`--opencode` do not go together: opencode has no hooks to register.
+
+opencode needs a provider with a model behind it (`opencode models` lists what
+you have). A convenient one when Claude Code is already installed and logged in
+on the machine is opencode's
+[Claude Agent provider](https://opencode.ai/docs/claude-agent), which runs the
+models (`claude-agent/sonnet`, `claude-agent/haiku`, ...) through that local
+Claude Code login. It is not required: the engine works with any provider
+opencode has a model for, and a local one needs no login at all.
+
+What there is not in opencode, and what stands in for it:
+
+- **No hooks.** The usage guard does not run there (see
+  [the usage guard on opencode](#on-opencode)), and the refusals that the prompt
+  hook gives in Claude Code (an empty `/issue-pilot/plan`, a plan while a run is
+  open, a fix with nothing to fix) are given by the installed `plan` and `fix`
+  commands themselves: their first instruction is to run
+  `python3 ~/.claude/issue-pilot/lib/hooks/require_request.py gate <plan|fix>`,
+  which answers with the same code and the same messages as the hook, and to
+  reply with exactly that and stop on a refusal. As under Copilot, that is an
+  instruction a model could argue with; the verdict itself is computed by the
+  same code in all three hosts.
+- **The autonomous run** started from opencode is driven by `opencode run` (see
+  [Choosing the engine](#choosing-the-engine)), with its own model settings.
+
+Not verified on a real opencode session when this support was written, because
+opencode could not run one on the development machine (its Claude Agent provider
+was not logged in): that opencode expands `/issue-pilot/<name>` for a command in a
+subdirectory, and which markers its shell has under other providers. Everything
+else here is covered by tests against a stand-in `opencode`.
+
 ## Update
 
 Plugin install in **Claude Code**: refresh the marketplace before updating, since
@@ -193,7 +252,17 @@ Start a new Copilot CLI session afterwards: the commands and hooks are loaded at
 start-up. `copilot plugin list` shows the installed version as
 `issue-pilot@ingeotec (vX.Y.Z)`.
 
-Plain-files install: pull the checkout and re-run the installer, with `--hook`
+Install in **opencode**: pull the checkout and re-run the installer. It replaces
+the commands in `~/.config/opencode/commands/issue-pilot/` and the toolkit copy,
+and starts no opencode session; open a new opencode session afterwards, since the
+commands are read at start-up.
+
+```bash
+git pull
+./install.sh --opencode
+```
+
+Plain-files install in Claude Code: pull the checkout and re-run the installer, with `--hook`
 again if you registered the hooks the first time. It overwrites the copy under
 `~/.claude/issue-pilot/lib` and the commands in `~/.claude/commands/issue-pilot/`,
 and rewrites the hook entries in `settings.json` in place, keeping a
@@ -206,7 +275,7 @@ git pull
 
 None of these paths touches `.issue-pilot.json` in your repositories or the run
 state under `ISSUE_PILOT_HOME`, so a run in progress survives an update of the
-tooling, in Copilot CLI as in Claude Code. Iterating on a local checkout at an unchanged version is a different
+tooling, in Copilot CLI and opencode as in Claude Code. Iterating on a local checkout at an unchanged version is a different
 problem, covered in **Developing**.
 
 ## Uninstall
@@ -235,7 +304,21 @@ Plain-files install, from the checkout:
 ./install.sh --uninstall
 ```
 
-which removes `~/.claude/issue-pilot/lib` and `~/.claude/commands/issue-pilot`.
+which removes `~/.claude/issue-pilot/lib` and `~/.claude/commands/issue-pilot`
+(only the commands, with a note saying the toolkit was left, while the opencode
+commands in `~/.config/opencode/commands/issue-pilot` still use it).
+
+Install in opencode, from the checkout:
+
+```bash
+./install.sh --opencode --uninstall
+```
+
+which removes `~/.config/opencode/commands/issue-pilot`, says so, and leaves the
+toolkit in `~/.claude/issue-pilot/lib` while the Claude Code commands in
+`~/.claude/commands/issue-pilot` still use it (it removes it otherwise). It works the
+same the other way round: `./install.sh --uninstall` keeps the toolkit while the
+opencode commands exist, so removing both takes both commands.
 
 **What is left behind**, because nobody discovers this on their own:
 
@@ -247,9 +330,9 @@ which removes `~/.claude/issue-pilot/lib` and `~/.claude/commands/issue-pilot`.
 - Every install: the run state and logs under `ISSUE_PILOT_HOME`
   (`~/.claude/issue-pilot` unless `ISSUE_PILOT_HOME` or `CLAUDE_CONFIG_DIR` says
   otherwise, holding `state/` and `logs/`, also when the runs were started from
-  Copilot CLI) are deliberately kept; delete them yourself once no run matters.
+  Copilot CLI or opencode) are deliberately kept; delete them yourself once no run matters.
 - Every install: `.issue-pilot.json` in each repository is a project file that
-  none of the three paths touches.
+  none of the four paths touches.
 
 Uninstalling does not stop a run in progress — the detached driver is a
 process of its own — so finish or kill it first.
@@ -686,6 +769,24 @@ document; if it changes the guard has no reading and blocks nothing (`--check`
 says why). With `continueOnAutoMode` on in Copilot's own settings, Copilot may
 switch models on a rate limit instead of failing.
 
+### On opencode
+
+A run on opencode (see [Choosing the engine](#choosing-the-engine)) has **no
+usage guard**, and it is better to know that up front:
+
+- **No reading of any usage window.** With `ISSUE_PILOT_ENGINE=opencode` (the
+  driver sets it) the guard stands aside: it blocks nothing, makes no request,
+  and `--check` says there is no reading for the engine. opencode itself has no
+  hooks to run it from, and which windows a session spends depends on the
+  provider behind it. With the Claude Agent provider the usage is the Claude
+  plan's — the same windows the guard watches for a Claude Code run — and nothing
+  watches them on this engine.
+- **No pause, and no recognition of a rate or usage limit.** A session stopped by
+  a limit is a session that changed nothing: the driver's existing stop (two
+  consecutive sessions that ended without changing anything) reports it, the
+  issue stays pending, and `--resume` continues once the limit is gone. A usage
+  halt recorded by another engine does not stop an opencode run either.
+
 ## Configuration
 
 **Required**, per repository, in `.issue-pilot.json` at its root — write it with
@@ -717,6 +818,17 @@ cannot be detected, and the file always names the model a run uses. Without
 Copilot CLI nothing is asked or written and a Copilot run uses `claude-sonnet-5.5`
 and `high`; running init again on a machine that has it adds the two settings.
 
+When `opencode` is installed (on the `PATH` or at `~/.opencode/bin/opencode`),
+`/issue-pilot:init` also asks which opencode model and effort the autonomous
+sessions use (`pilot_config.py opencode-models` shows what init sees: it runs
+`opencode models`, starts no session and spends nothing). The first answer is
+"opencode's own default", which writes nothing: an unset `opencode_model` means
+exactly that, since no model id works for everyone; any `provider/model` of the
+list can be picked or typed, and the effort is free text (a variant such as `high`
+that the provider defines, none by default). `opencode_model` and
+`opencode_effort` are written only for a non-default answer, and without opencode
+nothing is asked or written.
+
 Every setting can be overridden for a single run by an environment variable
 (`ISSUE_PILOT_TEST_COMMAND`, `ISSUE_PILOT_MODEL`, ...). See
 `.issue-pilot.example.json`.
@@ -726,12 +838,14 @@ Every setting can be overridden for a single run by an environment variable
 | `base_branch` | the repository's default branch on GitHub, when it is on GitHub | Branch a run starts from and its pull request or landing targets. Required without GitHub. |
 | `branch_prefix` | `issues` | The issue numbers are appended: `issues-165-166`. |
 | `test_command` | inferred from the project | The suite that has to be green before a commit. |
-| `engine` | the CLI the run is started from | CLI that runs the autonomous sessions: `claude` or `copilot`. A plain terminal means `claude`; see [Choosing the engine](#choosing-the-engine). |
+| `engine` | the CLI the run is started from | CLI that runs the autonomous sessions: `claude`, `copilot` or `opencode`. A plain terminal means `claude`; see [Choosing the engine](#choosing-the-engine). |
 | `model` | `sonnet` | Model every autonomous session runs on when the engine is `claude`, whatever your interactive default is. |
 | `effort` | `high` | Effort level of those sessions when the engine is `claude`. |
 | `copilot_model` | `claude-sonnet-5.5` | Model of the autonomous sessions when the engine is `copilot` (a full id; `copilot help config` lists them). `model` is not read there. |
 | `copilot_effort` | `high` | Reasoning effort of those sessions when the engine is `copilot`; `off` sends none, for a model that has no effort setting. `effort` is not read there. |
 | `copilot_max_credits` | none | Cap, in AI credits (30 or more), on each non-interactive session when the engine is `copilot` (`--max-ai-credits`; soft). No cap by default. |
+| `opencode_model` | opencode's own default | Model of the autonomous sessions when the engine is `opencode`, as `provider/model` (`opencode models` lists them). `model` is not read there. |
+| `opencode_effort` | none | Variant (effort) appended to that model as `#<variant>` when the engine is `opencode`. `effort` is not read there. |
 | `max_attempts` | `3` | Attempts on one issue before the run stops. |
 | `pr_draft` | `false` | Open the final pull request as a draft. |
 | `issue_labels` | `[]` | Labels applied to issues opened by `/issue-pilot:plan`. |
@@ -745,19 +859,21 @@ Every setting can be overridden for a single run by an environment variable
 
 ### Choosing the engine
 
-The autonomous sessions are run by Claude Code (`claude`) or by GitHub Copilot
-CLI (`copilot`). The `engine` setting (`claude` or `copilot`, in
-`.issue-pilot.json` or as `ISSUE_PILOT_ENGINE` for one run) says which. When it
-is not set, the driver uses the CLI it was started from: `/issue-pilot:run` typed
-in Copilot CLI runs on Copilot, typed in Claude Code runs on Claude, and a plain
-terminal means Claude. If both CLIs' markers are in the environment (one running
-inside the other) the driver does not guess either: in doubt it uses Claude, says
-so on stderr, and `engine` selects Copilot there. `--resume` and `--fix` stay on the engine the run was started with, and
-`/issue-pilot:status` names it for a Copilot run.
+The autonomous sessions are run by Claude Code (`claude`), by GitHub Copilot
+CLI (`copilot`) or by opencode (`opencode`). The `engine` setting (`claude`,
+`copilot` or `opencode`, in `.issue-pilot.json` or as `ISSUE_PILOT_ENGINE` for
+one run) says which. When it is not set, the driver uses the CLI it was started
+from: `/issue-pilot:run` typed in Copilot CLI runs on Copilot, typed in opencode
+(`/issue-pilot/run`) runs on opencode, typed in Claude Code runs on Claude, and a
+plain terminal means Claude. If two CLIs' markers are in the environment (one
+running inside another's shell) the driver does not guess: in doubt it uses
+Claude, says so on stderr, and `engine` selects another there. `--resume` and
+`--fix` stay on the engine the run was started with, and `/issue-pilot:status`
+names it for a Copilot or an opencode run.
 
 #### Choosing it for one run: `--engine`
 
-`/issue-pilot:run --engine <claude|copilot> <issues>` (or `issues_run.sh
+`/issue-pilot:run --engine <claude|copilot|opencode> <issues>` (or `issues_run.sh
 --engine <name> <issues>`) chooses the engine of that one run, whichever CLI you
 typed it in. The conversation that reads the issues and asks its questions runs
 in the CLI you are in; only the unattended sessions change engine. The option is
@@ -774,9 +890,10 @@ this order, strongest first:
 6. the CLI the driver was started from (a plain terminal, or any doubt, means `claude`).
 
 A run started without the option follows 3 to 6 exactly as before. A value other
-than `claude` or `copilot`, or none, stops with exit 2 before anything is created.
-`--engine copilot` uses `copilot_model` and `copilot_effort`, never `model` and
-`effort`, and the other way round.
+than `claude`, `copilot` or `opencode`, or none, stops with exit 2 before anything
+is created. `--engine copilot` uses `copilot_model` and `copilot_effort`, never
+`model` and `effort`, and the other way round; `--engine opencode` uses
+`opencode_model` and `opencode_effort`.
 
 Typed in Claude Code, to have Copilot execute the run:
 
@@ -790,16 +907,23 @@ Typed in Copilot CLI, to have Claude Code execute it:
 /issue-pilot:run --engine claude 12 13
 ```
 
+Typed in Claude Code, to have opencode execute it:
+
+```
+/issue-pilot:run --engine opencode 12 13
+```
+
 `/issue-pilot:status` names the engine and the model, and a later
 `issues_run.sh --resume --detach` needs no option: the run remembers.
 
 Each engine has its own model settings, and neither reads the other's, so one
-`.issue-pilot.json` serves both CLIs without being edited:
+`.issue-pilot.json` serves all the CLIs without being edited:
 
 | Engine | Model | Effort | Environment overrides |
 |---|---|---|---|
 | `claude` | `model` (default `sonnet`) | `effort` (default `high`) | `ISSUE_PILOT_MODEL`, `ISSUE_PILOT_EFFORT` |
 | `copilot` | `copilot_model` (default `claude-sonnet-5.5`) | `copilot_effort` (default `high`; `off` sends none) | `ISSUE_PILOT_COPILOT_MODEL`, `ISSUE_PILOT_COPILOT_EFFORT` |
+| `opencode` | `opencode_model` (default: opencode's own) | `opencode_effort` (default none) | `ISSUE_PILOT_OPENCODE_MODEL`, `ISSUE_PILOT_OPENCODE_EFFORT` |
 
 Copilot wants a full model id, not an alias such as `sonnet`; `copilot help
 config` lists them under `model` (`claude-sonnet-5.5`, `claude-opus-5.5`,
@@ -820,6 +944,56 @@ another Copilot model adds one key, `"copilot_model": "gpt-6.2-sol"` (or run
 If you have turned on `continueOnAutoMode` in Copilot's own settings, Copilot may
 switch models when it meets a rate limit, so the model that finishes a run is not
 always `copilot_model`.
+
+The mixed workflow works towards opencode too: run `/issue-pilot:init` and
+`/issue-pilot:plan` in Claude Code, which plans with the model you selected
+there, then run `/issue-pilot:run --engine opencode 12 13` (or open opencode in
+the same repository and type `/issue-pilot/run 12 13`, which needs no option). The
+driver reads the same file and runs `opencode` on whatever model `opencode_model`
+names, or on opencode's own default; a project that wants a particular one adds
+`"opencode_model": "claude-agent/sonnet"`.
+
+#### opencode as the engine
+
+`opencode_model` is a `provider/model` id exactly as `opencode models` prints it
+(`claude-agent/sonnet`, `ollama/qwen3:4b-instruct`, ...), and with it unset no
+`--model` is passed at all, so opencode's own default applies: there is no id
+that works for everyone, hence no default of issue-pilot's. `opencode_effort` is
+appended as the model's variant, `claude-agent/sonnet#high`, and is not
+validated, since the variants depend on the provider; a `#variant` already in
+`opencode_model` wins, and an effort without a model is ignored (with a note).
+When opencode refuses the model (`Error: Model unavailable: ...`) the run stops at
+once with a message naming `opencode_model`; that costs no attempt and
+`--resume` continues once it is fixed.
+
+Each autonomous session is `opencode run <prompt> --auto --standalone --session
+ses_<id>`: `--auto` approves what is not explicitly denied, `--standalone` gives
+the session a private server (with the shared background one, a session had its
+file-search tool looking in another directory), and the session id is the run's
+own conversation id without its dashes, which is how a retry or a dependent issue
+continues the conversation. The binary is looked up on the `PATH` and then in
+`~/.opencode/bin`, where its installer puts it, because non-interactive shells do
+not have that directory on their `PATH`.
+
+Limitations, as built:
+
+- **No usage guard, no limit recognition** (see
+  [the usage guard on opencode](#on-opencode)).
+- **The question tool is not removed.** opencode's `question` tool exists in
+  `opencode run`, and a session that calls it waits forever: no flag turns it off
+  (an environment variable that should deny it was tried and did not remove it).
+  The only protection is the rule in the prompt — never call `question` — so a
+  session that ignores it hangs until it is killed.
+- **`--standalone` and the cross-directory problem were not re-measured** when
+  the engine was written, because opencode could not run a session on the
+  development machine; the choice follows an earlier measurement. If
+  `--standalone` is found to break continuing a session, it is one word to drop
+  in `scripts/engines/opencode.sh`.
+- **The interview** (phase 1 of `/issue-pilot:run`, the only interactive step)
+  runs in opencode's TUI on opencode's own default model: the TUI has no
+  `--model`.
+- **The pull request** session is given the body of `/issue-pilot:pr` as its
+  prompt, since `opencode run` is not given the command itself.
 
 ## Commands
 

@@ -62,19 +62,21 @@ that exits 0. Every other setting has a default, listed in the
 
 ### Choosing the engine
 
-The autonomous sessions are run by Claude Code (`claude`) or by GitHub Copilot
-CLI (`copilot`). The `engine` setting (`claude` or `copilot`, in
-`.issue-pilot.json` or as `ISSUE_PILOT_ENGINE` for one run) says which. When it
-is not set, the driver uses the CLI it was started from: `/issue-pilot:run` typed
-in Copilot CLI runs on Copilot, typed in Claude Code runs on Claude, and a plain
-terminal means Claude. If both CLIs' markers are in the environment (one running
-inside the other) the driver does not guess either: in doubt it uses Claude, says
-so on stderr, and `engine` selects Copilot there. `--resume` and `--fix` stay on the engine the run was started with, and
-`/issue-pilot:status` names it for a Copilot run.
+The autonomous sessions are run by Claude Code (`claude`), by GitHub Copilot
+CLI (`copilot`) or by opencode (`opencode`). The `engine` setting (`claude`,
+`copilot` or `opencode`, in `.issue-pilot.json` or as `ISSUE_PILOT_ENGINE` for
+one run) says which. When it is not set, the driver uses the CLI it was started
+from: `/issue-pilot:run` typed in Copilot CLI runs on Copilot, typed in opencode
+(`/issue-pilot/run`) runs on opencode, typed in Claude Code runs on Claude, and a
+plain terminal means Claude. If two CLIs' markers are in the environment (one
+running inside another's shell) the driver does not guess: in doubt it uses
+Claude, says so on stderr, and `engine` selects another there. `--resume` and
+`--fix` stay on the engine the run was started with, and `/issue-pilot:status`
+names it for a Copilot or an opencode run.
 
 #### Choosing it for one run: `--engine`
 
-`/issue-pilot:run --engine <claude|copilot> <issues>` (or `issues_run.sh
+`/issue-pilot:run --engine <claude|copilot|opencode> <issues>` (or `issues_run.sh
 --engine <name> <issues>`) chooses the engine of that one run, whichever CLI you
 typed it in. The conversation that reads the issues and asks its questions runs
 in the CLI you are in; only the unattended sessions change engine. The option is
@@ -91,9 +93,10 @@ this order, strongest first:
 6. the CLI the driver was started from (a plain terminal, or any doubt, means `claude`).
 
 A run started without the option follows 3 to 6 exactly as before. A value other
-than `claude` or `copilot`, or none, stops with exit 2 before anything is created.
-`--engine copilot` uses `copilot_model` and `copilot_effort`, never `model` and
-`effort`, and the other way round.
+than `claude`, `copilot` or `opencode`, or none, stops with exit 2 before anything
+is created. `--engine copilot` uses `copilot_model` and `copilot_effort`, never
+`model` and `effort`, and the other way round; `--engine opencode` uses
+`opencode_model` and `opencode_effort`.
 
 Typed in Claude Code, to have Copilot execute the run:
 
@@ -107,16 +110,23 @@ Typed in Copilot CLI, to have Claude Code execute it:
 /issue-pilot:run --engine claude 12 13
 ```
 
+Typed in Claude Code, to have opencode execute it:
+
+```
+/issue-pilot:run --engine opencode 12 13
+```
+
 `/issue-pilot:status` names the engine and the model, and a later
 `issues_run.sh --resume --detach` needs no option: the run remembers.
 
 Each engine has its own model settings, and neither reads the other's, so one
-`.issue-pilot.json` serves both CLIs without being edited:
+`.issue-pilot.json` serves all the CLIs without being edited:
 
 | Engine | Model | Effort | Environment overrides |
 |---|---|---|---|
 | `claude` | `model` (default `sonnet`) | `effort` (default `high`) | `ISSUE_PILOT_MODEL`, `ISSUE_PILOT_EFFORT` |
 | `copilot` | `copilot_model` (default `claude-sonnet-5.5`) | `copilot_effort` (default `high`; `off` sends none) | `ISSUE_PILOT_COPILOT_MODEL`, `ISSUE_PILOT_COPILOT_EFFORT` |
+| `opencode` | `opencode_model` (default: opencode's own) | `opencode_effort` (default none) | `ISSUE_PILOT_OPENCODE_MODEL`, `ISSUE_PILOT_OPENCODE_EFFORT` |
 
 Copilot wants a full model id, not an alias such as `sonnet`; `copilot help
 config` lists them under `model` (`claude-sonnet-5.5`, `claude-opus-5.5`,
@@ -138,6 +148,18 @@ asks which model and effort to use and writes both.
 If you have turned on `continueOnAutoMode` in Copilot's own settings, Copilot may
 switch models when it meets a rate limit, so the model that finishes a run is not
 always `copilot_model`.
+
+On opencode, `opencode_model` is a `provider/model` id as `opencode models` prints
+it, and with it unset no `--model` is passed, so opencode's own default applies;
+`opencode_effort` is appended as the model's variant (`claude-agent/sonnet#high`).
+When opencode is installed, `/issue-pilot:init` asks for both and writes them only
+for a non-default answer. The mixed workflow works the same way: plan in Claude
+Code, then `/issue-pilot:run --engine opencode 12 13`. Limitations, as built: no
+usage guard and no limit recognition (below), the question tool is not removed
+(the prompt tells the session never to call it), and the interview runs on
+opencode's own default model. The
+[README](https://github.com/INGEOTEC/issue-pilot#opencode-as-the-engine) has the
+details.
 
 ## plan
 
@@ -224,6 +246,16 @@ run; any other waits and resumes the same conversation
 an attempt. Copilot's Session and Weekly limits cannot be read in advance, so
 they are only recognised once hit. Details are in the
 [README](https://github.com/INGEOTEC/issue-pilot#on-copilot-cli).
+
+### On opencode
+
+A run on opencode has no usage guard: with `ISSUE_PILOT_ENGINE=opencode` it reads
+no usage window and blocks nothing (`--check` says there is no reading), opencode
+has no hooks to run it from, and with the Claude Agent provider the usage is the
+Claude plan's, unwatched. A rate or usage limit is not recognised either: a session
+stopped by one changes nothing, the run stops after two such sessions, and
+`--resume` continues. See the
+[README](https://github.com/INGEOTEC/issue-pilot#on-opencode).
 
 ## fix
 

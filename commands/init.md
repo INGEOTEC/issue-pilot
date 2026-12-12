@@ -77,7 +77,17 @@ and `configured_model` / `configured_effort` (what the user set in Copilot CLI
 itself, `null` when nothing is set). It starts no Copilot session and spends no
 credits. Copilot does not reveal its own default model anywhere, so the model its
 interface shows when nothing is set cannot be detected. This decides whether the
-Copilot question of step 4 is asked.
+Copilot question of step 4 is asked. Then:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" opencode-models
+```
+
+prints, as JSON, what a shell can learn about opencode, whichever CLI init runs
+in: `installed` (whether `opencode` is on `PATH` or at `~/.opencode/bin/opencode`)
+and `models` (the `provider/model` ids `opencode models` lists, `[]` when they
+cannot be read). It starts no opencode session and spends nothing. This decides
+whether the opencode question of step 4 is asked.
 
 ## 3. Check the proposal against the project
 
@@ -174,6 +184,37 @@ alternative:
   On exit 2 show its message and ask again. When the question is **not** asked
   (Copilot CLI not installed, or no list of models), nothing is asked and neither
   key is written, as before: step 7 says so.
+- **`opencode_model`** and **`opencode_effort`** — **asked only if
+  `opencode-models` (step 2) printed `installed: true`**, whichever CLI init runs
+  in: which opencode model and effort the autonomous sessions use when the engine
+  is opencode. opencode has no id that works for everyone (it depends on the
+  providers the user connected), so the first option is **"opencode's own
+  default"**, recommended, which writes nothing: an unset `opencode_model`
+  already means exactly that. The options, in this order, skipping repeats:
+  1. the `opencode_model` already in `.issue-pilot.json`, marked as current;
+  2. "opencode's own default" (write nothing; on an already configured
+     repository this removes the key, `null` in the values file);
+  3. the first ids of `models`, when it is not empty, one option each;
+  4. "Other": any `provider/model` from `opencode models`, typed.
+
+  The question tool shows few options, so when `models` is not empty **print
+  the whole list** in the message and say that any of those ids can be typed.
+  Then the effort, as free text, default none (a variant such as `high` or `max`
+  that the model's provider defines, appended to the model as `#<variant>`;
+  variants depend on the provider and cannot be listed): it goes in the same
+  question when there is room, otherwise as a follow-up, and it is only asked
+  when a model other than opencode's default was chosen, because an effort alone
+  is ignored. Before writing a typed id, check it:
+
+  ```bash
+  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" opencode-models --check <id>
+  ```
+
+  On exit 2 show its message and ask again. Write `opencode_model` and
+  `opencode_effort` **only when something other than the default was chosen**.
+  When the question is **not** asked (opencode not installed), nothing is asked
+  and neither key is written, so the file is exactly what it was without this
+  question: step 7 says so.
 - Only when the configuration is to be versioned **and** the landing is
   `pull_request`: **merge the configuration pull request right away?** Step 6
   opens a pull request for the configuration, and merging it is the moment the
@@ -204,7 +245,8 @@ alternative:
   this call if there is room, otherwise as a follow-up call.
 
 The "two calls" rule stands: if the second call is already at four questions, the
-Copilot question goes in a follow-up call, like the notes question.
+Copilot question and the opencode one go in follow-up calls, like the notes
+question.
 
 Do not ask about `branch_prefix`, `max_attempts`, `pr_draft`, `watch` or
 `issue_labels` unless the user brings them up: the defaults are fine and each
@@ -250,8 +292,9 @@ even when they are the defaults — the file should say what the runs use, not l
 it to the plugin's defaults, which can change between versions —, validates the
 result as `check` does before touching anything, and writes it atomically. The
 Copilot answers go in the same values file (`copilot_model`, `copilot_effort`) and
-only when they were asked; `engine` and `copilot_max_credits` are never asked about
-nor written here. Do not
+only when they were asked, and so do the opencode ones (`opencode_model`,
+`opencode_effort`), only for a non-default answer; `engine` and
+`copilot_max_credits` are never asked about nor written here. Do not
 write `.issue-pilot.json` with the Write tool, nor copy settings across by hand: a
 file rewritten by a session keeps only what that session remembered, and a
 setting init does not ask about (`notes_marker`, `branch_prefix`, `watch`, ...)
@@ -326,7 +369,11 @@ written. When the Copilot question was not asked, say in one line that the Copil
 settings were not asked about because Copilot CLI was not found (or its list of
 models could not be read), that a Copilot run would then use `claude-sonnet-5.5` /
 `high`, and that running `/issue-pilot:init` again on a machine with Copilot CLI
-adds them.
+adds them. Likewise name `opencode_model` and `opencode_effort` when `write`'s
+output says they were written; when opencode is installed and the default was
+kept, say that an opencode run uses opencode's own model, and when opencode was
+not found, that the opencode settings were not asked about and that running
+`/issue-pilot:init` again on a machine with opencode adds them.
 Say which landing was chosen and what `/issue-pilot:pr` will therefore do
 (open a pull request; merge into the base and push it; push the branch; leave
 the branch), and then which case happened:

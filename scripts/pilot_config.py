@@ -56,12 +56,14 @@ DEFAULTS = {
     "base_branch": (None, "Branch a run starts from. Default: the repository's default branch on GitHub, when it is on GitHub."),
     "branch_prefix": ("issues", "Prefix of the run branch; the issue numbers are appended (issues-165-166)."),
     "test_command": (None, "Shell command that runs the test suite. Default: let the session infer it from the project."),
-    "engine": (None, "CLI that runs the autonomous sessions: claude or copilot. Default: the CLI the run is started from (claude in a plain terminal)."),
+    "engine": (None, "CLI that runs the autonomous sessions: claude, copilot or opencode. Default: the CLI the run is started from (claude in a plain terminal)."),
     "model": ("sonnet", "Model every autonomous session runs on when the engine is claude, independent of your interactive default."),
     "effort": ("high", "Effort level of those sessions when the engine is claude."),
     "copilot_model": ("claude-sonnet-5.5", "Model of the autonomous sessions when the engine is copilot (a full id, see `copilot help config`); model is not read there."),
     "copilot_effort": ("high", "Reasoning effort of those sessions when the engine is copilot; `off` sends none (for a model that has no effort setting); effort is not read there."),
     "copilot_max_credits": (None, "Cap, in AI credits (30 or more), on each non-interactive session when the engine is copilot (--max-ai-credits). Default: no cap."),
+    "opencode_model": (None, "Model of the autonomous sessions when the engine is opencode, as `provider/model` (`opencode models` lists them); model is not read there. Default: opencode's own."),
+    "opencode_effort": (None, "Variant (effort) appended to that model as `#<variant>` when the engine is opencode; effort is not read there. Default: none."),
     "max_attempts": (3, "Attempts on one issue before the run stops."),
     "pr_draft": (False, "Open the final pull request as a draft."),
     "issue_labels": ([], "Labels applied to issues opened by /issue-pilot:plan."),
@@ -72,7 +74,7 @@ DEFAULTS = {
     "watch": (True, "After /issue-pilot:run and /issue-pilot:fix detach the driver, wait in the background and report when it stops."),
 }
 
-ENGINES = ("claude", "copilot")
+ENGINES = ("claude", "copilot", "opencode")
 MIN_COPILOT_CREDITS = 30
 # The levels `copilot --reasoning-effort` takes, plus issue-pilot's own `off`
 # (send none, for a model that has no effort setting).
@@ -634,7 +636,7 @@ def validate_data(data, path):
             problems.append("%s: copilot_max_credits is %r; it must be a whole number of AI credits, "
                             "%d or more (the least Copilot CLI accepts), or be left out for no cap"
                             % (path, credits, MIN_COPILOT_CREDITS))
-    for key in ("copilot_model", "copilot_effort"):
+    for key in ("copilot_model", "copilot_effort", "opencode_model", "opencode_effort"):
         if key in data and (not isinstance(data[key], str) or not data[key].strip()):
             problems.append("%s: %s is %r; it must be a non-empty string"
                             % (path, key, data[key]))
@@ -830,6 +832,65 @@ def copilot_models():
     return result
 
 
+def _opencode_timeout():
+    """Seconds one `opencode` query may take; ISSUE_PILOT_OPENCODE_TIMEOUT overrides the 10."""
+    try:
+        value = float(os.environ.get("ISSUE_PILOT_OPENCODE_TIMEOUT", ""))
+    except ValueError:
+        return 10.0
+    return value if value > 0 else 10.0
+
+
+def opencode_binary():
+    """The `opencode` binary, or None: on PATH, else where opencode's installer puts it.
+
+    The same lookup as `engine_prerequisites` in scripts/engines/opencode.sh (a
+    shell function and a Python one cannot share code cheaply, so the two are
+    kept in step by tests/test_pilot_config.py and tests/test_opencode_engine.py):
+    ~/.opencode/bin is on the PATH of interactive shells only.
+    """
+    found = shutil.which("opencode")
+    if found:
+        return found
+    installed = pathlib.Path.home() / ".opencode" / "bin" / "opencode"
+    return str(installed) if os.access(installed, os.X_OK) and installed.is_file() else None
+
+
+_OPENCODE_MODEL = re.compile(r"^[^\s/#]+/\S+$")
+
+
+def parse_opencode_models(text):
+    """The `provider/model` lines of the text of `opencode models`, in order, no duplicates."""
+    models = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if _OPENCODE_MODEL.match(line) and line not in models:
+            models.append(line)
+    return models
+
+
+def opencode_models():
+    """What opencode offers, as a dict; never raises and never starts a session.
+
+    `installed`: whether the binary was found (see `opencode_binary`).  `models`:
+    the ids `opencode models` prints (it costs nothing and starts no session),
+    `[]` when it cannot be read: a non-zero exit, no answer within the timeout.
+    """
+    binary = opencode_binary()
+    result = {"installed": binary is not None, "models": []}
+    if binary is None:
+        return result
+    try:
+        out = subprocess.run([binary, "models"], capture_output=True, text=True,
+                             errors="replace", stdin=subprocess.DEVNULL,
+                             timeout=_opencode_timeout())
+    except (OSError, subprocess.SubprocessError):
+        return result
+    if out.returncode == 0:
+        result["models"] = parse_opencode_models(out.stdout)
+    return result
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -850,6 +911,12 @@ def main():
                             "and the model and effort set in it")
     p.add_argument("--check", metavar="ID",
                    help="exit 0 when ID is one of the models, 2 when it is not")
+
+    p = sub.add_parser("opencode-models",
+                       help="print as JSON whether opencode is installed and the models it lists")
+    p.add_argument("--check", metavar="ID",
+                   help="exit 0 when ID (a `#variant` suffix is ignored) is one of the models, "
+                        "2 when it is not")
 
     sub.add_parser("uses-github", help="print yes when gh is needed (tracker or landing is GitHub's), else no")
     sub.add_parser("remote", help="print origin when that remote exists, nothing otherwise")
@@ -917,6 +984,17 @@ def main():
                   "%s was not checked" % args.check, file=sys.stderr)
         elif args.check not in info["models"]:
             print("%s is not a model Copilot CLI accepts; `copilot help config` lists them"
+                  % args.check, file=sys.stderr)
+            sys.exit(2)
+    elif args.cmd == "opencode-models":
+        info = opencode_models()
+        if args.check is None:
+            print(json.dumps(info))
+        elif not info["models"]:
+            print("note: the list of opencode models is not available (see `opencode models`); "
+                  "%s was not checked" % args.check, file=sys.stderr)
+        elif args.check.split("#", 1)[0] not in info["models"]:
+            print("%s is not a model opencode lists; `opencode models` lists them"
                   % args.check, file=sys.stderr)
             sys.exit(2)
     elif args.cmd == "exclude":

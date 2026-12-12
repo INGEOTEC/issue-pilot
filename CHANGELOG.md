@@ -6,8 +6,59 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-11
+
 ### Added
 
+- **opencode as an engine.** `issues_run.sh --engine opencode` (and `engine:
+  opencode` in `.issue-pilot.json`, or `ISSUE_PILOT_ENGINE=opencode`) runs every
+  session the driver launches with `opencode run`: the per-issue sessions
+  (attempts, retries, `--resume`, `--fix`), the interview and the pull request
+  session. The code is `scripts/engines/opencode.sh`, next to the Claude and
+  Copilot ones; nothing of those changed. Each session is `opencode run <prompt>
+  --auto --standalone --session ses_<id>`, where the id is the run's conversation
+  id without its dashes (opencode creates and continues a session with the one
+  flag). With no flag for an extra system prompt in opencode, the rules travel in the
+  prompt (`scripts/prompts/one-opencode-rules.md`, built into the per-issue prompt
+  with the same `copilot_prompt.py` the Copilot engine uses), and the pull request
+  session is given the body of `commands/pr.md`. The binary is found on the
+  `PATH` or at `~/.opencode/bin/opencode`, where opencode's installer puts it.
+- Two settings only the opencode engine reads: `opencode_model` (a
+  `provider/model` id as `opencode models` prints it; default none, so opencode's
+  own default applies and no `--model` is passed) and `opencode_effort` (appended
+  to the model as `#<variant>`; ignored without a model; a variant already in the
+  model wins), with `ISSUE_PILOT_OPENCODE_MODEL` and `ISSUE_PILOT_OPENCODE_EFFORT`.
+  A model opencode does not have (`Error: Model unavailable: ...`) stops the run
+  with exit 78 naming `opencode_model`, and costs no attempt.
+- **opencode as a host.** `pilot_host.py shell` answers `opencode` for `OPENCODE=1`
+  with no other CLI's marker, and a driver started from an opencode session with
+  no `engine` set runs on opencode; two markers together stay `ambiguous`, which
+  means `claude`, as before. `hook_host` is unchanged: opencode launches no hooks.
+- `./install.sh --opencode` installs the eight commands into opencode as
+  `/issue-pilot/<name>` (`~/.config/opencode/commands/issue-pilot/`, or under
+  `XDG_CONFIG_HOME`) from the same `commands/*.md`, which are not forked: the
+  frontmatter is reduced to its `description`, the toolkit path replaces
+  `${CLAUDE_PLUGIN_ROOT}`, and a preamble says what differs there (the `/`
+  spelling, the `question` tool, no hooks). `./install.sh --opencode --uninstall`
+  removes them (and the toolkit when no Claude commands use it); `--hook` with
+  `--opencode` is refused. The default `./install.sh` is unchanged.
+- `hooks/require_request.py gate <plan|fix> [--force] [--update] [--text]` gives
+  the refusals of the prompt hook (an empty plan or fix, a plan while a run is
+  open, a fix with no run to fix) from facts alone, with the hook's own messages
+  and exit code 2, for a host with no prompt hook: the installed `plan` and `fix`
+  commands of opencode run it first. With no arguments the script is the hook it
+  was.
+- `/issue-pilot:init` asks which opencode model and effort the autonomous sessions
+  use whenever opencode is installed: "opencode's own default" first (it writes
+  nothing), then the ids `opencode models` lists, and a free-text effort; the two
+  keys are written only for a non-default answer. `pilot_config.py opencode-models`
+  prints as JSON whether `opencode` is found (on the `PATH` or in
+  `~/.opencode/bin`) and the ids it lists, never starts a session, gives the query
+  10 seconds (`ISSUE_PILOT_OPENCODE_TIMEOUT`) and always exits 0; `--check <id>`
+  exits 2 for an id that is not listed.
+- The README and the site document installing, updating and uninstalling in
+  opencode, the engine, its settings and its limitations (`On opencode` under the
+  usage guard, `opencode as the engine` under the engine choice).
 - `tests/run_parallel.py` runs the test suite in parallel with the standard
   library only: it discovers the same tests as `unittest discover -s tests -t
   tests`, runs each test class (the big ones in slices) in its own process,
@@ -20,9 +71,45 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The usage guard stands aside under `ISSUE_PILOT_ENGINE=opencode`: it takes no
+  reading, blocks nothing and makes no request, in hook mode and in `--check`
+  (which says why), and the driver does not stop an opencode run on a halt recorded
+  for another engine.
+- The unknown-engine messages of `issues_run.sh` name `opencode`, and the note
+  printed when more than one of `CLAUDECODE`, `COPILOT_CLI` and `OPENCODE` is set
+  names all three; the run still uses `claude` then.
+- `./install.sh --uninstall` (the Claude Code one) keeps the shared toolkit while
+  the opencode commands exist and says so, as `--opencode --uninstall` already
+  kept it while the Claude commands exist; with no opencode commands it removes
+  exactly what it removed before. Its `--help` lists the `--opencode` forms.
+- `/issue-pilot:run` and `/issue-pilot:init` say that `opencode` is the third
+  engine, with `opencode_model` and `opencode_effort`, and the `--engine` hint of
+  `run` lists it.
 - The test scaffolding (`tests/support.py`) builds its git repository once per
   process and copies it for every test, instead of running about ten git commands
   in each `setUp`. The change is to the tests only; nothing users install changes.
+
+### Fixed
+
+- The run state, the detached driver's pointer file and `driver.pid` are written
+  atomically (a file of their own in the same directory, then `os.replace` or
+  `mv`), instead of truncated and rewritten in place. A `report`, `wait` or
+  `/issue-pilot:status` that read them while a driver was updating them could find
+  them empty and crash with `JSONDecodeError`; it now sees the previous complete
+  file or the new one. Two writers updating at once are still not serialised.
+
+### Known limitations
+
+- opencode has no usage guard and no recognition of rate or usage limits: a
+  session stopped by one changes nothing, and the run stops after two such sessions
+  (`--resume` continues). The interview runs on opencode's own default model (its
+  TUI has no `--model`), and the `question` tool of `opencode run` cannot be
+  turned off, so only the prompt tells a session never to call it.
+- Not verified against a real opencode session, because opencode could not run one
+  on the development machine (its Claude Agent provider was not logged in):
+  `--standalone` with session creation and continuation, that opencode expands
+  `/issue-pilot/<name>` for a nested command, and the markers of its shell under
+  other providers.
 
 ## [0.10.1] - 2026-12-10
 

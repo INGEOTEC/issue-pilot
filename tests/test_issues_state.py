@@ -140,6 +140,19 @@ class RunState(PilotTestCase):
         self.assertIn("needs a decision", out)
         self.assertIn("do not touch the parser", out)
 
+    def test_status_names_opencode_for_an_opencode_run_and_the_others_as_before(self):
+        self.init()
+        self.run_script("issues_state.py", "engine", "--model", "default",
+                        "--effort", "default", "--engine", "opencode")
+        self.assertEqual(self.state()["engine"], "opencode")
+        out = self.run_script("issues_state.py", "status").stdout
+        self.assertIn("model      : default, effort default (opencode)\n", out)
+        self.assertNotIn("credits", out)          # a Copilot-only line
+        self.run_script("issues_state.py", "engine", "--model", "claude-agent/sonnet#high",
+                        "--effort", "high", "--engine", "opencode")
+        self.assertIn("model      : claude-agent/sonnet#high, effort high (opencode)\n",
+                      self.run_script("issues_state.py", "status").stdout)
+
     def test_engine_records_the_cli_only_when_it_is_not_claude(self):
         self.init()
         before = self.run_script("issues_state.py", "status").stdout
@@ -1746,6 +1759,90 @@ class Wait(QuickHelpers):
         self.assertIn("no run in progress", out.stderr)
 
 
+class AtomicWrites(RunState):
+    """The state is replaced whole, never truncated and rewritten in place.
+
+    Review fix-2: a `report` read the state file empty while a driver was
+    saving it, and crashed with a JSONDecodeError.
+    """
+
+    def run_python(self, code):
+        return subprocess.run(
+            [sys.executable, "-c",
+             "import sys; sys.path.insert(0, %r); import issues_state\n%s"
+             % (str(SCRIPTS), code)],
+            cwd=self.repo, capture_output=True, text=True, timeout=60,
+            env=self.env)
+
+    def state_file(self):
+        return pathlib.Path(self.run_script("issues_state.py", "path").stdout.strip())
+
+    def leftovers(self):
+        return [p.name for p in self.state_file().parent.iterdir()
+                if p.name.endswith(".tmp")]
+
+    def test_a_save_leaves_no_temporary_file_and_writes_what_it_always_wrote(self):
+        self.init()
+        self.run_script("issues_state.py", "next")
+        self.assertEqual(self.leftovers(), [])
+        text = self.state_file().read_text()
+        self.assertEqual(text, json.dumps(json.loads(text), indent=2, ensure_ascii=False))
+
+    def test_a_save_interrupted_before_the_replace_keeps_the_previous_state(self):
+        self.init()
+        path = self.state_file()
+        before = path.read_text()
+        out = self.run_python(
+            "import os\n"
+            "def boom(*a, **k): raise OSError('interrupted')\n"
+            "os.replace = boom\n"
+            "s = issues_state.load(); s['notes'] = 'changed'\n"
+            "try:\n    issues_state.save(s)\n"
+            "except OSError as e:\n    print('raised', e)\n")
+        self.assertIn("raised interrupted", out.stdout, out.stderr)
+        self.assertEqual(path.read_text(), before)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_the_state_is_complete_at_the_instant_of_the_replace(self):
+        self.init()
+        path = self.state_file()
+        out = self.run_python(
+            "import os, json\n"
+            "real = os.replace\n"
+            "seen = []\n"
+            "def spy(src, dst):\n"
+            "    seen.append(json.loads(open(dst).read())['notes'])\n"
+            "    seen.append(json.loads(open(src).read())['notes'])\n"
+            "    real(src, dst)\n"
+            "os.replace = spy\n"
+            "s = issues_state.load(); old = s['notes']; s['notes'] = 'changed'\n"
+            "issues_state.save(s)\n"
+            "print(json.dumps([old] + seen))\n")
+        old, at_destination, in_temporary = json.loads(out.stdout)
+        self.assertEqual(at_destination, old)
+        self.assertEqual(in_temporary, "changed")
+        self.assertEqual(json.loads(path.read_text())["notes"], "changed")
+
+    def test_the_driver_pointer_is_written_the_same_way(self):
+        self.init()
+        out = self.run_python(
+            "import os\n"
+            "def boom(*a, **k): raise OSError('interrupted')\n"
+            "issues_state.write_driver_pointer('issues-1', 1, '/tmp/x')\n"
+            "first = issues_state.driver_pointer_path().read_text()\n"
+            "os.replace = boom\n"
+            "try:\n    issues_state.write_driver_pointer('issues-2', 2, '/tmp/y')\n"
+            "except OSError:\n    pass\n"
+            "print(issues_state.driver_pointer_path().read_text() == first)\n")
+        self.assertEqual(out.stdout.strip(), "True", out.stderr)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_state_that_does_not_exist_is_still_refused(self):
+        out = self.run_script("issues_state.py", "show", check=False)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("no run in progress", out.stderr)
+
+
 class FixCommandFollowsTheGate(unittest.TestCase):
     """commands/fix.md decides nothing about the run: it runs fix-gate and obeys."""
 
@@ -2066,12 +2163,12 @@ class IssuesGoThroughTheTracker(unittest.TestCase):
     def test_the_release_is_one_section_with_unreleased_above_it(self):
         changelog = (SCRIPTS.parent / "CHANGELOG.md").read_text()
         version = json.loads((SCRIPTS.parent / ".claude-plugin" / "plugin.json").read_text())["version"]
-        self.assertEqual(version, "0.10.1")
-        self.assertEqual(changelog.count("## [0.10.1] - "), 1)
+        self.assertEqual(version, "0.11.0")
+        self.assertEqual(changelog.count("## [0.11.0] - "), 1)
         # "[Unreleased]" sits above the release. It is not required to be empty:
         # changes that do not warrant a release (the website) wait there.
-        self.assertLess(changelog.index("## [Unreleased]"), changelog.index("## [0.10.1] - "))
-        self.assertNotRegex(changelog, r"\[0\.(9\.[1-9]|10\.[2-9]|1[1-9]\.\d+)\]")
+        self.assertLess(changelog.index("## [Unreleased]"), changelog.index("## [0.11.0] - "))
+        self.assertNotRegex(changelog, r"\[0\.(9\.[1-9]|10\.[2-9]|11\.[1-9]|1[2-9]\.\d+)\]")
 
     def test_plan_commits_and_pushes_the_new_issue(self):
         text = self.text("commands/plan.md")

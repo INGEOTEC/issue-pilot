@@ -85,6 +85,39 @@ advance, so the usage guard protects a Copilot run's monthly AI-credit budget an
 recognises those limits only when they are hit (see
 [the usage guard on Copilot CLI](usage.qmd#on-copilot-cli)).
 
+## opencode
+
+[opencode](https://opencode.ai) reads no Claude Code plugin, so issue-pilot goes
+in as plain files. From a clone:
+
+```bash
+git clone https://github.com/INGEOTEC/issue-pilot
+cd issue-pilot
+./install.sh --opencode
+```
+
+That copies the toolkit to `~/.claude/issue-pilot/lib` and writes the eight
+commands to `~/.config/opencode/commands/issue-pilot/`. Open a new opencode
+session, then:
+
+```
+/issue-pilot/init
+/issue-pilot/plan <what you want built>
+```
+
+In opencode the commands are spelled with a `/`, not a `:`: `/issue-pilot/run`,
+`/issue-pilot/status`, and so on. opencode needs a provider with a model behind
+it (`opencode models` lists them); its
+[Claude Agent provider](https://opencode.ai/docs/claude-agent) runs the models
+through a Claude Code login on the same machine, and is not required. There are
+no hooks in opencode: `./install.sh --hook` and `--opencode` do not go together,
+the usage guard does not run (see
+[the usage guard on opencode](usage.qmd#on-opencode)), and the refusals of an
+empty or misplaced `/issue-pilot/plan` and `/issue-pilot/fix` are given by the
+installed commands themselves, with the same messages. The autonomous run is
+driven by `opencode run` (see
+[Choosing the engine](usage.qmd#choosing-the-engine)).
+
 ## Update
 
 Plugin install in Claude Code: refresh the marketplace before updating, since
@@ -109,7 +142,15 @@ Start a new Copilot CLI session afterwards: the commands and hooks are loaded at
 start-up. `copilot plugin list` shows the installed version as
 `issue-pilot@ingeotec (vX.Y.Z)`.
 
-Plain-files install: pull the checkout and run the installer again, with
+Install in opencode: pull the checkout and run the installer again, then open a
+new opencode session.
+
+```bash
+git pull
+./install.sh --opencode
+```
+
+Plain-files install in Claude Code: pull the checkout and run the installer again, with
 `--hook` again if you registered the hooks the first time.
 
 ```bash
@@ -142,7 +183,18 @@ Plain-files install, from the checkout:
 ./install.sh --uninstall
 ```
 
-Restart Claude Code (or start a new Copilot CLI session) afterwards. Uninstalling does not stop a run in progress, so
+Install in opencode, from the checkout:
+
+```bash
+./install.sh --opencode --uninstall
+```
+
+It removes `~/.config/opencode/commands/issue-pilot`, and the toolkit only when no
+Claude Code commands use it; the plain-files `./install.sh --uninstall` likewise
+keeps the toolkit while the opencode commands exist, so removing both takes both
+commands.
+
+Restart Claude Code (or start a new Copilot CLI or opencode session) afterwards. Uninstalling does not stop a run in progress, so
 finish or kill it first. Some things are deliberately left behind: with the
 plain-files install only, the hook entries in `~/.claude/settings.json` (a plugin
 install, in Claude Code or in Copilot CLI, takes its hooks with it); with every

@@ -48,6 +48,9 @@
 # model as the JSON a Copilot hook can use to deny a call, because exit 2 there
 # loses the explanation.  Under Claude Code none of that code is reached.
 #
+# Under opencode (ISSUE_PILOT_ENGINE=opencode) the guard stands aside: no reading,
+# nothing blocked, no request made.
+#
 # Modes:
 #   usage-guard.sh            hook mode: measure, then wait or halt
 #   usage-guard.sh --check    probe now regardless of the interval, print one JSON
@@ -95,6 +98,17 @@ esac
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >>"$LOG"; }
 
 now=$(date +%s)
+
+# A run on opencode (ISSUE_PILOT_ENGINE=opencode, even when its provider is Claude
+# Agent) takes no reading: which windows its sessions spend is not something this
+# guard can know, and measuring those of whoever is logged in to Claude Code would
+# pause or halt a run for a budget it is not spending.  Nothing is blocked and
+# nothing is requested, in hook mode and in --check, where the verdict says why in
+# the JSON that mode uses for "no reading".
+if [ "${ISSUE_PILOT_ENGINE:-}" = opencode ]; then
+  [ "$MODE" = check ] && echo '{"error":"no usage reading for the opencode engine: the guard stands aside"}'
+  exit 0
+fi
 
 # ------------------------------------------------------------- the refusals
 # What the model is told when a call is blocked.  Under Claude Code it is
