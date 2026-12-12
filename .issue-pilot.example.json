@@ -10,6 +10,7 @@
   "copilot_max_credits": 200,
   "opencode_model": "claude-agent/sonnet",
   "opencode_effort": "high",
+  "opencode_standalone": false,
   "max_attempts": 3,
   "pr_draft": false,
   "issue_labels": ["automated"],

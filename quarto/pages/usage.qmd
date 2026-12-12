@@ -157,7 +157,11 @@ for a non-default answer. The mixed workflow works the same way: plan in Claude
 Code, then `/issue-pilot:run --engine opencode 12 13`. Limitations, as built: no
 usage guard and no limit recognition (below), the question tool is not removed
 (the prompt tells the session never to call it), and the interview runs on
-opencode's own default model. The
+opencode's own default model. Sessions run on opencode's shared background
+service; `--standalone` (a private server) is passed only with
+`"opencode_standalone": true` (or `ISSUE_PILOT_OPENCODE_STANDALONE=true`), because with the
+`claude-agent` provider a private server was measured not to see the Claude login.
+The
 [README](https://github.com/INGEOTEC/issue-pilot#opencode-as-the-engine) has the
 details.
 

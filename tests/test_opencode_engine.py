@@ -204,7 +204,7 @@ class CommandLine(OpencodeCase):
         self.assertEqual(call[0], "run")
         self.assertIs(found["--auto"], True)
         self.assertRegex(found["--session"], SESSION_ID)
-        self.assertEqual(set(found), {"--auto", "--standalone", "--session"})
+        self.assertEqual(set(found), {"--auto", "--session"})
         self.assert_native(call)
 
     def test_the_session_id_is_the_run_states_uuid_without_its_dashes(self):
@@ -233,8 +233,65 @@ class CommandLine(OpencodeCase):
         issue_call, pr_call = self.opencode_calls()
         self.assertRegex(options(pr_call)["--session"], SESSION_ID)
         self.assertNotEqual(options(pr_call)["--session"], options(issue_call)["--session"])
-        self.assertEqual(set(options(pr_call)), {"--auto", "--standalone", "--session"})
+        self.assertEqual(set(options(pr_call)), {"--auto", "--session"})
         self.assert_native(pr_call)
+
+
+class Standalone(OpencodeCase):
+    """`--standalone` is opt-in (issue 73): with the claude-agent provider a private
+    server was measured not to see the Claude login."""
+
+    def every_call(self, *args, env=None):
+        self.run_driver("--no-interview", *args, env=env, check=True)
+        return self.opencode_calls()
+
+    def test_no_session_of_a_run_is_given_it_by_default(self):
+        calls = self.every_call("--pr", "1", "2", env=self.plan("touch", "done", "done"))
+        self.assertGreaterEqual(len(calls), 4)   # attempt, retry, dependent, pull request
+        for call in calls:
+            self.assertNotIn("--standalone", call)
+
+    def test_the_setting_puts_it_back_on_every_session(self):
+        self.configure({"engine": "opencode", "opencode_standalone": True})
+        calls = self.every_call("--pr", "1", "2", env=self.plan("touch", "done", "done"))
+        self.assertGreaterEqual(len(calls), 4)
+        for call in calls:
+            self.assertIs(options(call)["--standalone"], True)
+            self.assertEqual(call[0], "run")
+            self.assertRegex(options(call)["--session"], SESSION_ID)
+            self.assertIs(options(call)["--auto"], True)
+            self.assertEqual(call.count("--standalone"), 1)
+
+    def test_the_setting_set_to_false_changes_nothing(self):
+        self.configure({"engine": "opencode", "opencode_standalone": False})
+        for call in self.every_call("1"):
+            self.assertNotIn("--standalone", call)
+
+    def test_the_environment_overrides_in_both_directions(self):
+        for value in ("true", "1", "yes", "True"):
+            with self.subTest(value=value):
+                self.start_over("issues-1")
+                calls = self.every_call("1", env={"ISSUE_PILOT_OPENCODE_STANDALONE": value})
+                self.assertIn("--standalone", calls[-1])
+        self.start_over("issues-1")
+        self.configure({"engine": "opencode", "opencode_standalone": True})
+        calls = self.every_call("1", env={"ISSUE_PILOT_OPENCODE_STANDALONE": "false"})
+        self.assertNotIn("--standalone", calls[-1])
+
+    def test_the_other_flags_are_the_same_with_and_without_it(self):
+        plain = self.every_call("1")[0]
+        self.start_over("issues-1")
+        self.configure({"engine": "opencode", "opencode_standalone": True})
+        flagged = self.every_call("1")[-1]
+        drop = lambda call: [a for a in call if a != "--standalone"]
+        self.assertEqual(set(options(drop(flagged))), set(options(plain)))
+        self.assertEqual(drop(flagged)[:2][0], plain[0])
+
+    def test_the_setting_does_not_reach_the_other_engines(self):
+        self.configure({"opencode_standalone": True})
+        self.run_driver("--no-interview", "1", check=True)
+        self.assertNotIn("--standalone", self.claude_calls()[0])
+        self.assertEqual(self.opencode_calls(), [])
 
 
 class Model(OpencodeCase):
@@ -406,6 +463,17 @@ class Prompts(OpencodeCase):
         self.assertIn("--auto", call)
         self.assertNotIn("--model", call)
         self.assertNotIn("run", call)
+
+    def test_the_interview_never_gets_standalone_even_when_the_setting_is_on(self):
+        script = ('SCRIPTS="$1"; ROOT="$2"; cfg() { case "$1" in opencode_standalone) '
+                  'echo True;; esac; }; '
+                  'source "$1/engines/opencode.sh"; engine_settings; engine_prerequisites; '
+                  'engine_session_interactive "ask"')
+        out = subprocess.run(["bash", "-c", script, "x", str(SCRIPTS), str(ROOT)],
+                             capture_output=True, text=True,
+                             env={**self.env, "PATH": f"{self.bindir}:{self.env['PATH']}"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn("--standalone", self.opencode_calls()[0])
 
 
 class RefusedModel(OpencodeCase):

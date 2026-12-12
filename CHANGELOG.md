@@ -6,6 +6,21 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The opencode engine no longer passes `--standalone`.** Measured on opencode
+  v2.5.1 (2026-12-11): with the `claude-agent` provider every `opencode run
+  --standalone` failed with `Claude Code is not logged in`, while the same run on
+  opencode's shared background service works, and `--session ses_<hex>` creates a
+  session and continues it there. So the engine, as released in 0.11.0, could not
+  run a session for anyone using that provider. A new setting,
+  `opencode_standalone` (boolean, default `false`; `ISSUE_PILOT_OPENCODE_STANDALONE`),
+  puts the flag back on every `opencode run` for whoever wants a private server;
+  the interview never gets it. `pilot_config.py check` refuses a value that is not
+  a boolean. The engine's header, the README and the site say what was measured in
+  place of "not verified"; the cross-directory hazard that motivated the flag was
+  looked at again and not reproduced.
+
 ## [0.11.0] - 2026-12-11
 
 ### Added

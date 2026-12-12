@@ -28,13 +28,20 @@
 #     and the id is derived from it: `ses_` + the uuid without its dashes.
 #   * `--auto` auto-approves what is not explicitly denied: a session that cannot
 #     ask (the run state lives outside the repository) would be a dead run.
-#   * `--standalone`: `opencode run` talks to a shared background server by default,
-#     and with it a session started in one directory had its `glob` tool searching
-#     the directory the server had been used from before, while its shell ran in the
-#     right one.  A private server per session does not have that hazard.  (Not
-#     re-measured when this engine was written: opencode could not run a session
-#     on that machine because its Claude Agent provider was not logged in.  If
-#     `--standalone` is found to break continuing a session, drop it here.)
+#   * `--standalone` (a private server instead of the shared background service) is
+#     NOT passed by default; the `opencode_standalone` setting puts it back.  Measured
+#     on opencode v2.5.1 on 2026-12-11, from an interactive session: with the
+#     claude-agent provider a run on the shared service works, repeatedly, and so does
+#     `--session ses_<hex>` twice with the same id (the second turn remembers the
+#     first); the same run with `--standalone` fails every time, also under
+#     `env -i`, with "Error: Claude Code is not logged in".  Why was not
+#     established.  The hazard that made `--standalone` the first choice (a session
+#     whose file tools looked into another directory) was looked at again: a session
+#     on the shared service reported the right working directory, and what had been
+#     seen was the model wandering to other paths by itself.  Also measured there: a
+#     variable set on the `opencode run` command line reaches the session's shell tool
+#     with the shared service too, and `opencode run "/some/command args"` does not
+#     expand a command (the text reaches the model literally).
 #   * THE QUESTION TOOL IS NOT REMOVED.  `question` exists in `opencode run`, and a
 #     session that calls it hangs until something kills it.  No flag turns it off,
 #     and the one environment variable tried (OPENCODE_CONFIG_CONTENT with a deny
@@ -65,6 +72,12 @@ engine_settings() {
   local model effort
   model="$(cfg opencode_model)"
   effort="$(cfg opencode_effort)"
+  # `--standalone` only when asked for (see the header): the config prints a
+  # boolean as True/False, from the file or from the environment.
+  OPENCODE_STANDALONE_ARG=()
+  if [[ "$(cfg opencode_standalone | tr '[:upper:]' '[:lower:]')" == "true" ]]; then
+    OPENCODE_STANDALONE_ARG=(--standalone)
+  fi
   OPENCODE_MODEL_ARG=()
   if [[ -n "$model" ]]; then
     if [[ -n "$effort" && "$model" != *'#'* ]]; then model="$model#$effort"; fi
@@ -202,7 +215,7 @@ engine_session_print() {  # engine_session_print <prompt> <log> <session-args...
   local prompt="$1" log="$2"
   shift 2
   opencode_session_args "$@"
-  "$OPENCODE_BIN" run "$prompt" "${OPENCODE_MODEL_ARG[@]}" --auto --standalone \
+  "$OPENCODE_BIN" run "$prompt" "${OPENCODE_MODEL_ARG[@]}" --auto "${OPENCODE_STANDALONE_ARG[@]}" \
     "${OPENCODE_SESSION_ARGS[@]}" 2>&1 | tee "$log"
 }
 
@@ -219,7 +232,8 @@ engine_session_pr() {  # engine_session_pr <log> <session-id>
   opencode_session_args --session-id "$2"
   "$OPENCODE_BIN" run "$(engine_autonomy_rules)
 
-$body" "${OPENCODE_MODEL_ARG[@]}" --auto --standalone "${OPENCODE_SESSION_ARGS[@]}" 2>&1 | tee "$1"
+$body" "${OPENCODE_MODEL_ARG[@]}" --auto "${OPENCODE_STANDALONE_ARG[@]}" \
+    "${OPENCODE_SESSION_ARGS[@]}" 2>&1 | tee "$1"
 }
 
 # Interactive: the TUI takes --prompt and --auto, and no --model, so it runs on

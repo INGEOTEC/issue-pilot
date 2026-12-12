@@ -846,6 +846,7 @@ Every setting can be overridden for a single run by an environment variable
 | `copilot_max_credits` | none | Cap, in AI credits (30 or more), on each non-interactive session when the engine is `copilot` (`--max-ai-credits`; soft). No cap by default. |
 | `opencode_model` | opencode's own default | Model of the autonomous sessions when the engine is `opencode`, as `provider/model` (`opencode models` lists them). `model` is not read there. |
 | `opencode_effort` | none | Variant (effort) appended to that model as `#<variant>` when the engine is `opencode`. `effort` is not read there. |
+| `opencode_standalone` | `false` | Run each opencode session with a private server (`--standalone`) instead of opencode's background service. Off by default: with the `claude-agent` provider a private server was measured not to see the Claude login. Only the opencode engine reads it. |
 | `max_attempts` | `3` | Attempts on one issue before the run stops. |
 | `pr_draft` | `false` | Open the final pull request as a draft. |
 | `issue_labels` | `[]` | Labels applied to issues opened by `/issue-pilot:plan`. |
@@ -966,12 +967,21 @@ When opencode refuses the model (`Error: Model unavailable: ...`) the run stops 
 once with a message naming `opencode_model`; that costs no attempt and
 `--resume` continues once it is fixed.
 
-Each autonomous session is `opencode run <prompt> --auto --standalone --session
-ses_<id>`: `--auto` approves what is not explicitly denied, `--standalone` gives
-the session a private server (with the shared background one, a session had its
-file-search tool looking in another directory), and the session id is the run's
+Each autonomous session is `opencode run <prompt> --auto --session ses_<id>`:
+`--auto` approves what is not explicitly denied, and the session id is the run's
 own conversation id without its dashes, which is how a retry or a dependent issue
-continues the conversation. The binary is looked up on the `PATH` and then in
+continues the conversation. Sessions run on opencode's shared background service,
+not on a private server: `--standalone` is **not** passed unless
+`"opencode_standalone": true` (or `ISSUE_PILOT_OPENCODE_STANDALONE=true`) asks for
+it. It was measured (opencode v2.5.1, 2026-12-11) that with the `claude-agent`
+provider a run on the shared service works, creates a session with `--session
+ses_<hex>` and continues it when given the same id again, while the same run with
+`--standalone` fails every time with `Claude Code is not logged in`, even in a
+clean environment; why was not established. The old reason for `--standalone`, a
+session whose file tools looked into another directory, was not reproduced: a
+session on the shared service reported the right working directory. Turn the
+setting on only on another provider where you want a private server per session.
+The binary is looked up on the `PATH` and then in
 `~/.opencode/bin`, where its installer puts it, because non-interactive shells do
 not have that directory on their `PATH`.
 
@@ -984,11 +994,13 @@ Limitations, as built:
   (an environment variable that should deny it was tried and did not remove it).
   The only protection is the rule in the prompt — never call `question` — so a
   session that ignores it hangs until it is killed.
-- **`--standalone` and the cross-directory problem were not re-measured** when
-  the engine was written, because opencode could not run a session on the
-  development machine; the choice follows an earlier measurement. If
-  `--standalone` is found to break continuing a session, it is one word to drop
-  in `scripts/engines/opencode.sh`.
+- **Still not verified:** the shell markers the prompts rely on under providers
+  other than `claude-agent`, and the `question` tool, which is not denied per
+  invocation (above). What was measured on `claude-agent` (creating and continuing
+  a session, `--standalone`, a variable set on the command line reaching the
+  session's shell) is described above; `opencode run "/some/command"` does not
+  expand a command, which is why the pull request session is given the body of
+  `/issue-pilot:pr` instead.
 - **The interview** (phase 1 of `/issue-pilot:run`, the only interactive step)
   runs in opencode's TUI on opencode's own default model: the TUI has no
   `--model`.

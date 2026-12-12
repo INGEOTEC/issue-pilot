@@ -124,6 +124,30 @@ class Configuration(PilotTestCase):
                          ("sonnet", "high", "claude-sonnet-5.5"))
         self.assertEqual(self.get("model", env={"ISSUE_PILOT_OPENCODE_MODEL": "ollama/x"}), "sonnet")
 
+    def test_opencode_standalone_is_off_by_default_and_overridable(self):
+        out = self.run_script("pilot_config.py", "show", "--describe").stdout
+        self.assertRegex(out, r"(?m)^opencode_standalone\n")
+        self.write_config({"test_command": "true"})
+        self.assertEqual(self.get("opencode_standalone"), "False")
+        self.write_config({"test_command": "true", "opencode_standalone": True})
+        self.assertEqual(self.get("opencode_standalone"), "True")
+        self.assertEqual(self.get("opencode_standalone",
+                                  env={"ISSUE_PILOT_OPENCODE_STANDALONE": "false"}), "False")
+        self.write_config({"test_command": "true"})
+        for value in ("true", "1", "yes", "on"):
+            self.assertEqual(self.get("opencode_standalone",
+                                      env={"ISSUE_PILOT_OPENCODE_STANDALONE": value}), "True")
+
+    def test_check_refuses_an_opencode_standalone_that_is_not_a_boolean(self):
+        self.write_config({"test_command": "true", "opencode_standalone": True})
+        self.assertEqual(self.run_script("pilot_config.py", "check", check=False).returncode, 0)
+        for bad in ("yes", "true", 1, None):
+            with self.subTest(value=bad):
+                self.write_config({"test_command": "true", "opencode_standalone": bad})
+                out = self.run_script("pilot_config.py", "check", check=False)
+                self.assertNotEqual(out.returncode, 0)
+                self.assertIn("opencode_standalone", out.stderr + out.stdout)
+
     def test_check_accepts_opencode_and_refuses_what_is_not_an_engine(self):
         self.write_config({"test_command": "true", "engine": "opencode",
                            "opencode_model": "ollama/qwen3:4b-instruct#low", "opencode_effort": "high"})

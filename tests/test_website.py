@@ -142,9 +142,15 @@ class QuartoContentTests(unittest.TestCase):
         for name, text in (("README.md", (ROOT / "README.md").read_text()),
                            ("usage.qmd", (QUARTO / "pages" / "usage.qmd").read_text())):
             for needle in ("opencode_model", "opencode_effort", "ISSUE_PILOT_OPENCODE_MODEL",
-                           "ISSUE_PILOT_OPENCODE_EFFORT", "--engine opencode", "On opencode"):
+                           "ISSUE_PILOT_OPENCODE_EFFORT", "--engine opencode", "On opencode",
+                           "opencode_standalone", "ISSUE_PILOT_OPENCODE_STANDALONE"):
                 with self.subTest(file=name, needle=needle):
                     self.assertIn(needle, text)
+
+    def test_the_readme_no_longer_says_standalone_is_passed_by_default(self):
+        text = (ROOT / "README.md").read_text()
+        self.assertNotIn("--auto --standalone", text)
+        self.assertNotIn("were not re-measured", text)
 
     def test_the_opencode_anchors_the_pages_link_to_exist_in_the_readme(self):
         readme = (ROOT / "README.md").read_text()
