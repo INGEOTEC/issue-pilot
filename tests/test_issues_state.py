@@ -2163,12 +2163,12 @@ class IssuesGoThroughTheTracker(unittest.TestCase):
     def test_the_release_is_one_section_with_unreleased_above_it(self):
         changelog = (SCRIPTS.parent / "CHANGELOG.md").read_text()
         version = json.loads((SCRIPTS.parent / ".claude-plugin" / "plugin.json").read_text())["version"]
-        self.assertEqual(version, "0.11.0")
-        self.assertEqual(changelog.count("## [0.11.0] - "), 1)
+        self.assertEqual(version, "0.12.0")
+        self.assertEqual(changelog.count("## [0.12.0] - "), 1)
         # "[Unreleased]" sits above the release. It is not required to be empty:
         # changes that do not warrant a release (the website) wait there.
-        self.assertLess(changelog.index("## [Unreleased]"), changelog.index("## [0.11.0] - "))
-        self.assertNotRegex(changelog, r"\[0\.(9\.[1-9]|10\.[2-9]|11\.[1-9]|1[2-9]\.\d+)\]")
+        self.assertLess(changelog.index("## [Unreleased]"), changelog.index("## [0.12.0] - "))
+        self.assertNotRegex(changelog, r"\[0\.(9\.[1-9]|10\.[2-9]|11\.[1-9]|12\.[1-9]|1[3-9]\.\d+)\]")
 
     def test_plan_commits_and_pushes_the_new_issue(self):
         text = self.text("commands/plan.md")
@@ -2218,6 +2218,39 @@ class WorksWithOrWithoutGithubText(unittest.TestCase):
             text = self.read(name)
             for phrase in phrases:
                 self.assertNotIn(phrase, text, name)
+
+
+class GuardCheckOnOpencode(PilotTestCase):
+    """`guard_check` for an opencode run: read for a claude-agent model, never otherwise."""
+
+    def setUp(self):
+        super().setUp()
+        self.install_stub("curl")
+        self.home.mkdir(parents=True, exist_ok=True)
+
+    def report(self, state):
+        out = subprocess.run(
+            [sys.executable, "-c", "import issues_state; print(issues_state.guard_check(%r))" % state],
+            cwd=SCRIPTS, capture_output=True, text=True,
+            env={**self.env, "FAKE_CURL_LOG": str(self.home / "curl.log"), "USAGE_GUARD_INTERVAL": "0",
+                 "FAKE_CODE": "200", "FAKE_HEADERS": "HTTP/1.1 200 OK\r\n\r\n"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout
+
+    def test_a_claude_agent_model_is_read_as_a_claude_run(self):
+        out = self.report({"engine": "opencode", "model": "claude-agent/sonnet"})
+        self.assertNotIn("no usage reading for the opencode engine", out)
+        self.assertTrue((self.home / "curl.log").exists())
+
+    def test_any_other_model_takes_no_reading(self):
+        for model in ("ollama/x", "default", "claude-agentx/y", None):
+            with self.subTest(model=model):
+                out = self.report({"engine": "opencode", "model": model})
+                self.assertIn("no usage reading for the opencode engine", out)
+                self.assertFalse((self.home / "curl.log").exists())
+
+    def test_the_model_of_a_run_on_another_engine_is_not_looked_at(self):
+        self.assertNotIn("opencode engine", self.report({"engine": "claude", "model": "claude-agent/x"}))
 
 
 if __name__ == "__main__":

@@ -54,6 +54,16 @@ with open(os.environ["FAKE_OPENCODE_LOG"], "a") as fh:
 # ...and the engine the driver told this session it is on.
 with open(os.environ["FAKE_OPENCODE_LOG"] + ".engine", "a") as fh:
     fh.write(os.environ.get("ISSUE_PILOT_ENGINE", "") + "\n")
+# ...and what the plugin would find for the session when it started: the marker the
+# engine writes before launching (None when there is none) and the signal for the guard.
+_session = argv[argv.index("--session") + 1] if "--session" in argv else None
+_marker = os.path.join(os.environ.get("ISSUE_PILOT_HOME", ""), "opencode-sessions", _session or "-")
+with open(os.environ["FAKE_OPENCODE_LOG"] + ".marker", "a") as fh:
+    fh.write(json.dumps({
+        "session": _session,
+        "marker": open(_marker).read() if os.path.isfile(_marker) else None,
+        "provider": os.environ.get("ISSUE_PILOT_OPENCODE_PROVIDER"),
+    }) + "\n")
 # ...and the branch each one ran on, one per line next to the command lines,
 # so a test can tell where the driver had the tree at that moment.
 with open(os.environ["FAKE_OPENCODE_LOG"] + ".branch", "a") as fh:

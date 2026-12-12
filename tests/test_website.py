@@ -32,6 +32,12 @@ OPENCODE_COMMANDS = [
     "./install.sh --opencode",
     "./install.sh --opencode --uninstall",
 ]
+# The way to install the opencode plugin, and what updates and removes it (issue 74).
+OPENCODE_PLUGIN = "opencode plugin add git+https://github.com/INGEOTEC/issue-pilot"
+OPENCODE_PLUGIN_COMMANDS = [
+    "opencode plugin update",
+    "opencode plugin remove git+https://github.com/INGEOTEC/issue-pilot",
+]
 
 
 def qmd_files():
@@ -138,13 +144,58 @@ class QuartoContentTests(unittest.TestCase):
                 self.assertIn(OPENCODE_COMMANDS[0], update)
                 self.assertIn(OPENCODE_COMMANDS[1], uninstall)
 
+    def test_the_opencode_plugin_is_the_way_to_install_on_the_readme_and_the_install_page(self):
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            text = path.read_text()
+            install = re.search(r"^#+ opencode\n(.*?)^## ", text, re.M | re.S).group(1)
+            update = re.search(r"^## Update\n(.*?)^## ", text, re.M | re.S).group(1)
+            uninstall = re.search(r"^## Uninstall\n(.*?)^## ", text, re.M | re.S).group(1)
+            with self.subTest(file=path.name):
+                self.assertIn(OPENCODE_PLUGIN, install)
+                self.assertLess(install.index(OPENCODE_PLUGIN), install.index(OPENCODE_COMMANDS[0]))
+                self.assertIn("python3", install)
+                self.assertIn(OPENCODE_PLUGIN_COMMANDS[0], update)
+                self.assertIn(OPENCODE_PLUGIN_COMMANDS[1], uninstall)
+
+    def test_the_pages_say_what_the_opencode_hooks_do_and_for_which_providers(self):
+        for path in (ROOT / "README.md", QUARTO / "pages" / "usage.qmd", QUARTO / "pages" / "install.qmd"):
+            text = re.sub(r"\s+", " ", path.read_text())
+            with self.subTest(file=path.name):
+                self.assertIn("claude-agent", text)
+                self.assertIn("plain-files install", text)
+        readme = re.sub(r"\s+", " ", (ROOT / "README.md").read_text())
+        for needle in ("`question`", "ISSUE_PILOT_OPENCODE_PROVIDER", "opencode-sessions", "Every other provider"):
+            self.assertIn(needle, readme)
+        # No statement that opencode lacks hooks or a guard goes without its qualification.
+        for path in (ROOT / "README.md", ROOT / "CONTRIBUTING.md", *sorted(QUARTO.rglob("*.qmd"))):
+            text = re.sub(r"\s+", " ", path.read_text())
+            for stale in ("opencode has no hooks", "opencode has no usage guard", "No usage guard.",
+                          "has no usage guard:", "It does not run there yet"):
+                with self.subTest(file=path.name, stale=stale):
+                    self.assertNotIn(stale, text)
+
+    def test_nothing_says_opencode_has_no_plugins_or_forbids_one(self):
+        for path in (ROOT / "README.md", ROOT / "CONTRIBUTING.md", *sorted(QUARTO.rglob("*.qmd"))):
+            text = re.sub(r"\s+", " ", path.read_text())
+            with self.subTest(file=path.name):
+                for stale in ("reads no Claude Code plugin", "has no marketplace of this kind",
+                              "No TypeScript or JavaScript opencode plugin", "opencode reads no Claude plugin",
+                              "so issue-pilot goes in as plain files"):
+                    self.assertNotIn(stale, text)
+
     def test_the_settings_of_the_opencode_engine_are_in_the_readme_and_the_usage_page(self):
         for name, text in (("README.md", (ROOT / "README.md").read_text()),
                            ("usage.qmd", (QUARTO / "pages" / "usage.qmd").read_text())):
             for needle in ("opencode_model", "opencode_effort", "ISSUE_PILOT_OPENCODE_MODEL",
-                           "ISSUE_PILOT_OPENCODE_EFFORT", "--engine opencode", "On opencode"):
+                           "ISSUE_PILOT_OPENCODE_EFFORT", "--engine opencode", "On opencode",
+                           "opencode_standalone", "ISSUE_PILOT_OPENCODE_STANDALONE"):
                 with self.subTest(file=name, needle=needle):
                     self.assertIn(needle, text)
+
+    def test_the_readme_no_longer_says_standalone_is_passed_by_default(self):
+        text = (ROOT / "README.md").read_text()
+        self.assertNotIn("--auto --standalone", text)
+        self.assertNotIn("were not re-measured", text)
 
     def test_the_opencode_anchors_the_pages_link_to_exist_in_the_readme(self):
         readme = (ROOT / "README.md").read_text()

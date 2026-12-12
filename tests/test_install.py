@@ -189,6 +189,41 @@ class InstallIntoOpencode(unittest.TestCase):
             self.assertNotIn("$ARGUMENTS", gate)
             self.assertIn("Never put the text of the request", gate)
 
+    def test_the_output_is_the_one_install_sh_wrote_before_the_renderer_existed(self):
+        # tests/test_opencode_commands.py holds the reference implementation; here the
+        # real installer is held to it, file by file.
+        from test_opencode_commands import reference_install
+        self.run_install("--opencode")
+        for name in self.NAMES:
+            with self.subTest(command=name):
+                self.assertEqual(self.text(name), reference_install(ROOT / "commands" / f"{name}.md", str(self.lib)))
+
+    def test_a_note_is_printed_when_the_opencode_configuration_names_the_plugin(self):
+        config = self.xdg / "opencode"
+        config.mkdir(parents=True)
+        for name, text in (("opencode.json", '{"plugins": ["git+https://github.com/INGEOTEC/issue-pilot"]}'),
+                           ("opencode.jsonc", '{\n  // plugins\n  "plugin": ["issue-pilot@git+https://x/issue-pilot"]\n}')):
+            with self.subTest(file=name):
+                (config / name).write_text(text)
+                out = self.run_install("--opencode")
+                self.assertIn("names an issue-pilot plugin", out.stdout)
+                self.assertIn(str(config / name), out.stdout)
+                self.assertIn("--opencode --uninstall", out.stdout)
+                (config / name).unlink()
+        for text in ('{"plugins": ["other"]}', ""):
+            with self.subTest(unrelated=text):
+                (config / "opencode.json").write_text(text)
+                self.assertNotIn("names an issue-pilot plugin", self.run_install("--opencode").stdout)
+        (config / "opencode.json").unlink()
+        self.assertNotIn("names an issue-pilot plugin", self.run_install("--opencode").stdout)
+
+    def test_the_note_is_not_printed_by_the_claude_install_or_the_uninstall(self):
+        config = self.xdg / "opencode"
+        config.mkdir(parents=True)
+        (config / "opencode.json").write_text('{"plugins": ["issue-pilot"]}')
+        for args in ((), ("--opencode", "--uninstall")):
+            self.assertNotIn("names an issue-pilot plugin", self.run_install(*args).stdout)
+
     def test_the_installed_gate_runs(self):
         self.run_install("--opencode")
         repo = pathlib.Path(self.tmp.name) / "repo"

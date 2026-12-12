@@ -169,9 +169,38 @@ recognises those limits only when they are hit (see
 
 ### opencode
 
-[opencode](https://opencode.ai) reads no Claude Code plugin and has no
-marketplace of this kind, so issue-pilot goes in as plain files, the way the
-`./install.sh` route does for Claude Code. From a clone:
+[opencode](https://opencode.ai) has plugins of its own (JavaScript modules, which
+are not Claude Code's), and issue-pilot ships one: install it from this
+repository, in any terminal, with no clone:
+
+```bash
+opencode plugin add git+https://github.com/INGEOTEC/issue-pilot
+```
+
+opencode unpacks the repository, writes the plugin into its configuration
+(`~/.config/opencode/opencode.json`, or under `$XDG_CONFIG_HOME` when that is set)
+and the plugin registers the eight commands from the same `commands/*.md` as the
+other hosts, using the toolkit in the package it was unpacked from. Open a new
+opencode session, then configure the repository and plan:
+
+```
+/issue-pilot/init
+/issue-pilot/plan <what you want built>
+```
+
+The plugin needs `python3`, `git` and, for GitHub projects, `gh` on the `PATH`
+of the opencode server (opencode runs plugins in its background service, whose
+environment is not that of the terminal you typed in). Nothing is published to
+npm: the plugin is installed from the git repository.
+
+In opencode the commands are spelled **with a `/`**, not a `:` —
+`/issue-pilot/run`, `/issue-pilot/status`, and so on — because opencode names a
+command in a subdirectory that way (and has built-in `/init` and `/review` of its
+own). The messages and the documentation still write `/issue-pilot:plan`; the
+commands tell opencode to say `/issue-pilot/plan` to you.
+
+**As plain files, without the plugin system.** From a clone, the way
+`./install.sh` is the alternative to the plugin for Claude Code:
 
 ```bash
 git clone https://github.com/INGEOTEC/issue-pilot
@@ -180,22 +209,14 @@ cd issue-pilot
 ```
 
 That copies the toolkit to `~/.claude/issue-pilot/lib` (the same copy the Claude
-Code installer uses; `ISSUE_PILOT_HOME` moves it) and writes the eight commands
-to `~/.config/opencode/commands/issue-pilot/` (`$XDG_CONFIG_HOME/opencode/...`
-when that is set). Open a new opencode session, then configure the repository and
-plan:
-
-```
-/issue-pilot/init
-/issue-pilot/plan <what you want built>
-```
-
-In opencode the commands are spelled **with a `/`**, not a `:` —
-`/issue-pilot/run`, `/issue-pilot/status`, and so on — because opencode names a
-command in a subdirectory that way (and has built-in `/init` and `/review` of its
-own). The messages and the documentation still write `/issue-pilot:plan`; the
-installed commands tell opencode to say `/issue-pilot/plan` to you. `--hook` and
-`--opencode` do not go together: opencode has no hooks to register.
+Code installer uses; `ISSUE_PILOT_HOME` moves it) and writes the same eight
+commands to `~/.config/opencode/commands/issue-pilot/` (`$XDG_CONFIG_HOME/opencode/...`
+when that is set). `--hook` and `--opencode` do not go together: that route
+registers no hooks. **Do not combine the two routes**: while the commands
+directory exists the plugin registers none of its own (it says so on opencode's
+standard error), so switching means `./install.sh --opencode --uninstall` first;
+the installer prints a note when your opencode configuration already names the
+plugin.
 
 opencode needs a provider with a model behind it (`opencode models` lists what
 you have). A convenient one when Claude Code is already installed and logged in
@@ -205,26 +226,32 @@ models (`claude-agent/sonnet`, `claude-agent/haiku`, ...) through that local
 Claude Code login. It is not required: the engine works with any provider
 opencode has a model for, and a local one needs no login at all.
 
-What there is not in opencode, and what stands in for it:
+What differs in opencode, and what stands in for it:
 
-- **No hooks.** The usage guard does not run there (see
-  [the usage guard on opencode](#on-opencode)), and the refusals that the prompt
-  hook gives in Claude Code (an empty `/issue-pilot/plan`, a plan while a run is
-  open, a fix with nothing to fix) are given by the installed `plan` and `fix`
-  commands themselves: their first instruction is to run
-  `python3 ~/.claude/issue-pilot/lib/hooks/require_request.py gate <plan|fix>`,
-  which answers with the same code and the same messages as the hook, and to
-  reply with exactly that and stop on a refusal. As under Copilot, that is an
-  instruction a model could argue with; the verdict itself is computed by the
-  same code in all three hosts.
+- **The refusals** that the prompt hook gives in Claude Code (an empty
+  `/issue-pilot/plan`, a plan while a run is open, a fix with nothing to fix) are
+  given, with the plugin, before the model sees the command: the plugin asks
+  `hooks/require_request.py` about the request's real text and, on a refusal,
+  sends the model an instruction to reply with that message and stop, as under
+  Copilot. With the plain files the installed `plan` and `fix` commands run
+  `python3 ~/.claude/issue-pilot/lib/hooks/require_request.py gate <plan|fix>`
+  as their first instruction, which only knows whether there was text. Either
+  way it is an instruction a model could argue with; the verdict itself is
+  computed by the same code in every host.
+- **Hooks, with the plugin.** The plugin denies the `question` tool in the
+  sessions of an unattended run (it is the one thing a run could hang on) and runs
+  the usage guard before tool calls of sessions whose model is a `claude-agent`
+  one (see [the usage guard on opencode](#on-opencode)). With the plain-files
+  install there are no hooks at all: the guard does not run and `question` is
+  only discouraged by the prompt.
 - **The autonomous run** started from opencode is driven by `opencode run` (see
   [Choosing the engine](#choosing-the-engine)), with its own model settings.
 
-Not verified on a real opencode session when this support was written, because
-opencode could not run one on the development machine (its Claude Agent provider
-was not logged in): that opencode expands `/issue-pilot/<name>` for a command in a
-subdirectory, and which markers its shell has under other providers. Everything
-else here is covered by tests against a stand-in `opencode`.
+What was measured on opencode v2.5.1: that a plugin's command named
+`issue-pilot/<name>` is listed and runs, and sends the model exactly the text the
+plugin passes, and that a command file in a subdirectory is named the same way.
+Typing `opencode run "/issue-pilot/plan ..."` does not run a command (the model
+gets the literal text): the commands are for the interactive session.
 
 ## Update
 
@@ -252,10 +279,18 @@ Start a new Copilot CLI session afterwards: the commands and hooks are loaded at
 start-up. `copilot plugin list` shows the installed version as
 `issue-pilot@ingeotec (vX.Y.Z)`.
 
-Install in **opencode**: pull the checkout and re-run the installer. It replaces
-the commands in `~/.config/opencode/commands/issue-pilot/` and the toolkit copy,
-and starts no opencode session; open a new opencode session afterwards, since the
-commands are read at start-up.
+Plugin install in **opencode**:
+
+```bash
+opencode plugin check     # which package plugins have an update
+opencode plugin update    # updates the outdated ones; a configured target narrows it
+```
+
+Open a new opencode session afterwards, since the commands are read at start-up.
+
+Plain-files install in **opencode**: pull the checkout and re-run the installer. It
+replaces the commands in `~/.config/opencode/commands/issue-pilot/` and the toolkit
+copy, and starts no opencode session; open a new opencode session afterwards.
 
 ```bash
 git pull
@@ -308,7 +343,15 @@ which removes `~/.claude/issue-pilot/lib` and `~/.claude/commands/issue-pilot`
 (only the commands, with a note saying the toolkit was left, while the opencode
 commands in `~/.config/opencode/commands/issue-pilot` still use it).
 
-Install in opencode, from the checkout:
+Plugin install in opencode:
+
+```bash
+opencode plugin remove git+https://github.com/INGEOTEC/issue-pilot
+```
+
+(the same specifier it was added with), and a new opencode session afterwards.
+
+Plain-files install in opencode, from the checkout:
 
 ```bash
 ./install.sh --opencode --uninstall
@@ -332,7 +375,7 @@ opencode commands exist, so removing both takes both commands.
   otherwise, holding `state/` and `logs/`, also when the runs were started from
   Copilot CLI or opencode) are deliberately kept; delete them yourself once no run matters.
 - Every install: `.issue-pilot.json` in each repository is a project file that
-  none of the four paths touches.
+  none of these install paths touches.
 
 Uninstalling does not stop a run in progress — the detached driver is a
 process of its own — so finish or kill it first.
@@ -771,21 +814,47 @@ switch models on a rate limit instead of failing.
 
 ### On opencode
 
-A run on opencode (see [Choosing the engine](#choosing-the-engine)) has **no
-usage guard**, and it is better to know that up front:
+What guards a run on opencode depends on two things: whether the issue-pilot
+**plugin** is installed (see [opencode](#opencode)), and which **provider** serves
+the model (`opencode_model`, `provider/model`):
 
-- **No reading of any usage window.** With `ISSUE_PILOT_ENGINE=opencode` (the
-  driver sets it) the guard stands aside: it blocks nothing, makes no request,
-  and `--check` says there is no reading for the engine. opencode itself has no
-  hooks to run it from, and which windows a session spends depends on the
-  provider behind it. With the Claude Agent provider the usage is the Claude
-  plan's — the same windows the guard watches for a Claude Code run — and nothing
-  watches them on this engine.
-- **No pause, and no recognition of a rate or usage limit.** A session stopped by
-  a limit is a session that changed nothing: the driver's existing stop (two
-  consecutive sessions that ended without changing anything) reports it, the
-  issue stays pending, and `--resume` continues once the limit is gone. A usage
-  halt recorded by another engine does not stop an opencode run either.
+- **`claude-agent` models, with the plugin: the guard works.** Every call of a
+  `claude-agent/...` model is made by the local Claude Code on the Claude plan, so
+  the Claude usage windows are exactly what the run spends. The driver exports
+  `ISSUE_PILOT_OPENCODE_PROVIDER=claude-agent` for such a run, which is the
+  explicit signal `hooks/usage-guard.sh` needs to take the Claude reading on this
+  engine; the thresholds and settings are the ones of Claude Code
+  ([the usage guard](#the-usage-guard)). The driver's check between issues
+  stops on a recorded halt as for a Claude run, `--check` and `/issue-pilot:usage`
+  read the windows, and the plugin's permission hook asks the guard before tool
+  calls of sessions it saw on a `claude-agent` model: it waits when the guard
+  waits (asynchronously, so other sessions keep being served) and refuses the call,
+  with the guard's message, when the guard halts. A guard that cannot run lets the
+  call through, as everywhere, and an answer of "fine" is remembered for 60
+  seconds so a process is not started per tool call.
+- **Every other provider (OpenCode Zen/Go, Copilot through opencode, a local
+  model, none set): no guard**, as before. With `ISSUE_PILOT_ENGINE=opencode` and
+  no such signal the guard stands aside: it blocks nothing, makes no request, and
+  `--check` says there is no reading for the engine. Which windows those sessions
+  spend is not something the guard can know.
+- **The plain-files install has no hooks at all**, so there the guard does not
+  run in sessions whatever the provider; the driver's check between issues still
+  works for a `claude-agent` run, since it is the driver's own.
+- **No recognition of a rate or usage limit**, with or without the plugin. A
+  session stopped by a limit is a session that changed nothing: the driver's
+  existing stop (two consecutive sessions that ended without changing anything)
+  reports it, the issue stays pending, and `--resume` continues once the limit is
+  gone. A usage halt recorded by another engine does not stop a run on a model
+  that is not a `claude-agent` one.
+- **The plugin finds the sessions of a run through marker files.** Before each
+  non-interactive session the driver writes
+  `$ISSUE_PILOT_HOME/opencode-sessions/<session id>` (`~/.claude/issue-pilot/...`
+  by default), holding the provider of the run's model; the plugin runs in
+  opencode's server, which does not share the driver's environment, and the
+  session id is the one thing both know. The driver removes its own when the run
+  ends normally, and any older than 30 days is pruned when a new one is written.
+  If you move `ISSUE_PILOT_HOME`, the server needs the same variable in its
+  environment, or the plugin will not recognise the run's sessions.
 
 ## Configuration
 
@@ -846,6 +915,7 @@ Every setting can be overridden for a single run by an environment variable
 | `copilot_max_credits` | none | Cap, in AI credits (30 or more), on each non-interactive session when the engine is `copilot` (`--max-ai-credits`; soft). No cap by default. |
 | `opencode_model` | opencode's own default | Model of the autonomous sessions when the engine is `opencode`, as `provider/model` (`opencode models` lists them). `model` is not read there. |
 | `opencode_effort` | none | Variant (effort) appended to that model as `#<variant>` when the engine is `opencode`. `effort` is not read there. |
+| `opencode_standalone` | `false` | Run each opencode session with a private server (`--standalone`) instead of opencode's background service. Off by default: with the `claude-agent` provider a private server was measured not to see the Claude login. Only the opencode engine reads it. |
 | `max_attempts` | `3` | Attempts on one issue before the run stops. |
 | `pr_draft` | `false` | Open the final pull request as a draft. |
 | `issue_labels` | `[]` | Labels applied to issues opened by `/issue-pilot:plan`. |
@@ -966,29 +1036,44 @@ When opencode refuses the model (`Error: Model unavailable: ...`) the run stops 
 once with a message naming `opencode_model`; that costs no attempt and
 `--resume` continues once it is fixed.
 
-Each autonomous session is `opencode run <prompt> --auto --standalone --session
-ses_<id>`: `--auto` approves what is not explicitly denied, `--standalone` gives
-the session a private server (with the shared background one, a session had its
-file-search tool looking in another directory), and the session id is the run's
+Each autonomous session is `opencode run <prompt> --auto --session ses_<id>`:
+`--auto` approves what is not explicitly denied, and the session id is the run's
 own conversation id without its dashes, which is how a retry or a dependent issue
-continues the conversation. The binary is looked up on the `PATH` and then in
+continues the conversation. Sessions run on opencode's shared background service,
+not on a private server: `--standalone` is **not** passed unless
+`"opencode_standalone": true` (or `ISSUE_PILOT_OPENCODE_STANDALONE=true`) asks for
+it. It was measured (opencode v2.5.1, 2026-12-11) that with the `claude-agent`
+provider a run on the shared service works, creates a session with `--session
+ses_<hex>` and continues it when given the same id again, while the same run with
+`--standalone` fails every time with `Claude Code is not logged in`, even in a
+clean environment; why was not established. The old reason for `--standalone`, a
+session whose file tools looked into another directory, was not reproduced: a
+session on the shared service reported the right working directory. Turn the
+setting on only on another provider where you want a private server per session.
+The binary is looked up on the `PATH` and then in
 `~/.opencode/bin`, where its installer puts it, because non-interactive shells do
 not have that directory on their `PATH`.
 
 Limitations, as built:
 
-- **No usage guard, no limit recognition** (see
-  [the usage guard on opencode](#on-opencode)).
-- **The question tool is not removed.** opencode's `question` tool exists in
-  `opencode run`, and a session that calls it waits forever: no flag turns it off
-  (an environment variable that should deny it was tried and did not remove it).
-  The only protection is the rule in the prompt — never call `question` — so a
-  session that ignores it hangs until it is killed.
-- **`--standalone` and the cross-directory problem were not re-measured** when
-  the engine was written, because opencode could not run a session on the
-  development machine; the choice follows an earlier measurement. If
-  `--standalone` is found to break continuing a session, it is one word to drop
-  in `scripts/engines/opencode.sh`.
+- **The usage guard only for `claude-agent` models, no limit recognition** (see
+  [the usage guard on opencode](#on-opencode)): for any other provider there is no
+  reading.
+- **The question tool is removed only by the plugin.** opencode's `question` tool
+  exists in `opencode run`, and a session that calls it waits forever: no flag turns
+  it off (an environment variable that should deny it was tried and did not remove
+  it). With the issue-pilot plugin installed a permission hook denies it in the
+  sessions of a run, with a message that tells the model to decide by itself. With
+  the plain-files install the only protection is the rule in the prompt — never call
+  `question` — so a session that ignores it hangs until it is killed. (A session
+  the model starts for itself, such as a subagent's, has no marker and is not covered.)
+- **Still not verified:** the shell markers the prompts rely on under providers
+  other than `claude-agent`, and the `question` tool, which is not denied per
+  invocation (above). What was measured on `claude-agent` (creating and continuing
+  a session, `--standalone`, a variable set on the command line reaching the
+  session's shell) is described above; `opencode run "/some/command"` does not
+  expand a command, which is why the pull request session is given the body of
+  `/issue-pilot:pr` instead.
 - **The interview** (phase 1 of `/issue-pilot:run`, the only interactive step)
   runs in opencode's TUI on opencode's own default model: the TUI has no
   `--model`.

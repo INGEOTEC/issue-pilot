@@ -157,7 +157,11 @@ for a non-default answer. The mixed workflow works the same way: plan in Claude
 Code, then `/issue-pilot:run --engine opencode 12 13`. Limitations, as built: no
 usage guard and no limit recognition (below), the question tool is not removed
 (the prompt tells the session never to call it), and the interview runs on
-opencode's own default model. The
+opencode's own default model. Sessions run on opencode's shared background
+service; `--standalone` (a private server) is passed only with
+`"opencode_standalone": true` (or `ISSUE_PILOT_OPENCODE_STANDALONE=true`), because with the
+`claude-agent` provider a private server was measured not to see the Claude login.
+The
 [README](https://github.com/INGEOTEC/issue-pilot#opencode-as-the-engine) has the
 details.
 
@@ -249,11 +253,17 @@ they are only recognised once hit. Details are in the
 
 ### On opencode
 
-A run on opencode has no usage guard: with `ISSUE_PILOT_ENGINE=opencode` it reads
-no usage window and blocks nothing (`--check` says there is no reading), opencode
-has no hooks to run it from, and with the Claude Agent provider the usage is the
-Claude plan's, unwatched. A rate or usage limit is not recognised either: a session
-stopped by one changes nothing, the run stops after two such sessions, and
+On opencode the guard works for **`claude-agent` models**: every call of those is
+made by the local Claude Code on the Claude plan, so the Claude windows are what the
+run spends. The driver's check between issues stops on a halt as for a Claude run,
+`--check` and `/issue-pilot:usage` read the windows, and, **with the opencode
+plugin**, a permission hook asks the guard before tool calls of those sessions
+(waiting when it waits, refusing with its message when it halts), with the same
+thresholds and settings as on Claude Code. For **every other provider** there is no
+reading: the guard stands aside, blocks nothing and `--check` says there is no
+reading. With the **plain-files install** there are no hooks, so only the check
+between issues works. A rate or usage limit is not recognised on any of them: a
+session stopped by one changes nothing, the run stops after two such sessions, and
 `--resume` continues. See the
 [README](https://github.com/INGEOTEC/issue-pilot#on-opencode).
 

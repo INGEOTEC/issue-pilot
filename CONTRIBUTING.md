@@ -6,8 +6,18 @@ make yours easy to merge.
 ## Ground rules
 
 - **Standard library only.** The whole point of this toolkit is that it works on
-  any machine that already runs Claude Code: `git`, `gh`, `python3`, `curl`, and
-  nothing else. A pull request that adds a dependency needs a very good reason.
+  any machine that already runs Claude Code: at run time it needs `git`, `gh`,
+  `python3`, `curl`, and nothing else. In particular it never needs Node.js: a
+  Claude Code or Copilot user does not have it installed, and an opencode user has
+  opencode's own runtime. *Developing* it needs the same four plus **Node.js 22 or
+  newer**, used only by the tests of the opencode plugin (see "Running the
+  tests"). A pull request that adds a dependency needs a very good reason.
+  The toolkit is standard-library Python and shell. The one exception is
+  `opencode/index.js`, the opencode plugin: plain JavaScript (an ES module), no
+  dependency (not even opencode's plugin package), no TypeScript, no build step,
+  no `node_modules`, no lock file, nothing published to npm. It holds no
+  decision: it only connects opencode to the Python, by reading, spawning and
+  registering. Anything that decides something belongs in the Python it calls.
 - **The guard must never break a session.** Any failure inside
   `hooks/usage-guard.sh` — no network, no token, an unexpected payload — has to
   exit 0 and let the tool call through. A guard that blocks a session because it
@@ -36,6 +46,11 @@ debugger:
 python3 -m unittest discover -s tests -t tests
 python3 -m unittest discover -s tests -t tests -p 'test_pilot_config.py'
 ```
+
+The suite needs `node` on `PATH` (check with `node --version`; Node.js 22 or newer,
+which is what CI runs): the tests of the opencode plugin run `opencode/index.js`
+under it. Without it, or with a version older than 18, those tests fail by design
+with a message saying so; they are never skipped.
 
 A test has to be safe to run next to the others: its own temporary directories,
 no fixed paths, ports or files shared with other tests.
@@ -67,9 +82,10 @@ opencode as well.  Claude Code is the installed base, so the rules are:
   A hook recognises Copilot by `COPILOT_HOOK_DEPTH`, never by `COPILOT_CLI`
   alone, because a Claude session started from a Copilot shell inherits
   `COPILOT_CLI`.  opencode is recognised by `OPENCODE=1` (and no other CLI's
-  marker) in a shell, through `pilot_host.py` only; it launches no hooks, so
-  there is no hook-side detection of it and `hook_host` never answers
-  `opencode`.
+  marker) in a shell, through `pilot_host.py` only; it launches no hooks of the
+  kind `hook_host` tells apart (its plugin's hooks are JavaScript and pass what
+  they need explicitly), so there is no hook-side detection of it and `hook_host`
+  never answers `opencode`.
 - **Engine-specific driver code lives in `scripts/engines/<engine>.sh`.**  The
   driver sources one file and calls the same functions whichever engine it is
   (`engine_prerequisites`, `engine_credentials`, `engine_autonomy_rules`,
@@ -79,16 +95,46 @@ opencode as well.  Claude Code is the installed base, so the rules are:
   `engine_item_prompt`, `engine_after_session`; `copilot.sh` and `opencode.sh`
   have them, `claude.sh` none).  A new engine is a new file, not new branches
   inside the Claude one.  Each engine reads only its own model settings.
-- **opencode reads no Claude plugin and runs no hooks.**  Its commands are
-  produced by `./install.sh --opencode` from the same `commands/*.md`, which are
-  never forked or edited for it: the installer reduces the frontmatter to its
+- **opencode has its own plugin system, not Claude's.**  issue-pilot ships a
+  plugin for it, `opencode/index.js` (installed with `opencode plugin add
+  git+https://github.com/INGEOTEC/issue-pilot`; `package.json` at the root makes
+  the repository a package, `private`, with the version of
+  `.claude-plugin/plugin.json`).  It registers the commands as
+  `/issue-pilot/<name>` from the same `commands/*.md`, which are never forked or
+  edited for it: `scripts/opencode_commands.py` reduces the frontmatter to its
   `description`, bakes the toolkit path in, and adds what differs there (the
-  `/issue-pilot/<name>` spelling, the `question` tool, no hooks) from
-  `scripts/prompts/opencode-*.md`.  The refusals the prompt hook gives on the
-  other hosts are made, there, by `hooks/require_request.py gate`, which asks
-  the same `verdict` and prints the same messages, from facts (`--text`,
-  `--force`, `--update`) and never from the request's text.  No TypeScript or
-  JavaScript opencode plugin: the toolkit is standard-library Python and shell.
+  `/issue-pilot/<name>` spelling, the `question` tool, which checks no hook makes)
+  from `scripts/prompts/opencode-*.md`.  `./install.sh --opencode` is the
+  plain-files route to the same commands and calls the same script, so the two
+  cannot drift (`tests/test_opencode_commands.py` pins its output byte for byte);
+  the plugin registers nothing while that route's commands directory exists.
+  The refusals the prompt hook gives on the other hosts are made, with the
+  plugin, by `hooks/require_request.py` itself from the request's real text (its
+  hook mode, then `opencode-refusal`), before the model sees the command; with
+  the plain files, by `require_request.py gate`, from facts (`--text`, `--force`,
+  `--update`) and never from the text.
+- **The plugin's hooks decide nothing either.**  A `ctx.permission.hook("evaluate")`
+  denies the `question` tool in the sessions of an unattended run, and asks the
+  usage guard before tool calls of sessions served by `claude-agent`; a
+  `ctx.session.hook("context")` only records which provider a session is on.
+  Whether the guard waits, refuses or lets a call through is `hooks/usage-guard.sh`'s
+  (the plugin spawns it, asynchronously, and translates exit 2 into a denial; every
+  other end lets the call through; an answer of 0 is remembered for 60 seconds, a
+  refusal never).  What reads as "served by Claude" for the guard is the explicit
+  signal `ISSUE_PILOT_OPENCODE_PROVIDER=claude-agent` (with `ISSUE_PILOT_ENGINE=opencode`):
+  without it the guard keeps standing aside for opencode, for every other provider.
+  The plugin lives in opencode's server and does not share the driver's environment,
+  so a session is known to belong to a run by a **marker file**, written by
+  `scripts/engines/opencode.sh` before each non-interactive session (never the
+  interview) as `$ISSUE_PILOT_HOME/opencode-sessions/<session id>` with the
+  provider in it, removed when the run ends normally and pruned after 30 days;
+  `pilot_config.py home` tells the plugin where that directory is.  The driver's own
+  `check_usage` and `guard_check` take the same signal from the run's model.
+- **The plugin's JavaScript is tested by running it under `node`**, with a fake
+  `ctx` (`tests/test_opencode_plugin.py`).  Node.js is a development requirement:
+  without a `node` on `PATH` (18 is the lowest the code supports, 22 is what CI
+  runs) those tests fail by design, never skip.
+  Nothing in the suite starts a real opencode.
 - **`tests/test_claude_contract.py` is the list of what Claude Code users get.**
   It is changed only for a deliberate change to Claude Code's behaviour, never to
   make room for another host.  The same goes for the golden prompts it holds.
@@ -153,9 +199,10 @@ unattended session gets. Two habits pay off there:
 ## Releasing
 
 1. In the pull request, add a `## [X.Y.Z] - YYYY-MM-DD` section to
-   `CHANGELOG.md` and bump `version` in `.claude-plugin/plugin.json`. CI checks
-   that the two agree: a version without a changelog section fails the
-   `manifests` job.
+   `CHANGELOG.md` and bump `version` in `.claude-plugin/plugin.json` **and** in
+   `package.json` (the opencode plugin's package). CI checks that they agree:
+   a version without a changelog section, or a `package.json` at another version,
+   fails the `manifests` job.
 2. Merge. The `Release` workflow (`.github/workflows/release.yml`) tags `vX.Y.Z`
    on the merge commit and publishes the GitHub release, titled
    `issue-pilot X.Y.Z`, with that changelog section as its notes. Nothing is done

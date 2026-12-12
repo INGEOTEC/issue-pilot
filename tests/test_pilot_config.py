@@ -124,6 +124,30 @@ class Configuration(PilotTestCase):
                          ("sonnet", "high", "claude-sonnet-5.5"))
         self.assertEqual(self.get("model", env={"ISSUE_PILOT_OPENCODE_MODEL": "ollama/x"}), "sonnet")
 
+    def test_opencode_standalone_is_off_by_default_and_overridable(self):
+        out = self.run_script("pilot_config.py", "show", "--describe").stdout
+        self.assertRegex(out, r"(?m)^opencode_standalone\n")
+        self.write_config({"test_command": "true"})
+        self.assertEqual(self.get("opencode_standalone"), "False")
+        self.write_config({"test_command": "true", "opencode_standalone": True})
+        self.assertEqual(self.get("opencode_standalone"), "True")
+        self.assertEqual(self.get("opencode_standalone",
+                                  env={"ISSUE_PILOT_OPENCODE_STANDALONE": "false"}), "False")
+        self.write_config({"test_command": "true"})
+        for value in ("true", "1", "yes", "on"):
+            self.assertEqual(self.get("opencode_standalone",
+                                      env={"ISSUE_PILOT_OPENCODE_STANDALONE": value}), "True")
+
+    def test_check_refuses_an_opencode_standalone_that_is_not_a_boolean(self):
+        self.write_config({"test_command": "true", "opencode_standalone": True})
+        self.assertEqual(self.run_script("pilot_config.py", "check", check=False).returncode, 0)
+        for bad in ("yes", "true", 1, None):
+            with self.subTest(value=bad):
+                self.write_config({"test_command": "true", "opencode_standalone": bad})
+                out = self.run_script("pilot_config.py", "check", check=False)
+                self.assertNotEqual(out.returncode, 0)
+                self.assertIn("opencode_standalone", out.stderr + out.stdout)
+
     def test_check_accepts_opencode_and_refuses_what_is_not_an_engine(self):
         self.write_config({"test_command": "true", "engine": "opencode",
                            "opencode_model": "ollama/qwen3:4b-instruct#low", "opencode_effort": "high"})
@@ -1374,6 +1398,31 @@ class NotesFile(PilotTestCase):
         # Phase 1 needs a terminal, so it cannot be run here: check the call.
         text = (SCRIPTS / "issues_run.sh").read_text()
         self.assertIn('notes-file --fresh "${ARGS[@]}"', text)
+
+
+class PilotHome(PilotTestCase):
+    """`pilot_config.py home`: where the driver's files live, for the opencode plugin."""
+
+    def home_of(self, **env):
+        return self.run_script("pilot_config.py", "home", env=env).stdout.strip()
+
+    def test_it_is_the_explicit_home_first(self):
+        self.assertEqual(self.home_of(ISSUE_PILOT_HOME="/x/pilot", CLAUDE_CONFIG_DIR="/y"), "/x/pilot")
+
+    def test_then_the_claude_config_dir_then_the_default(self):
+        env = {k: v for k, v in self.env.items() if k != "ISSUE_PILOT_HOME"}
+        out = subprocess.run([sys.executable, str(SCRIPTS / "pilot_config.py"), "home"], cwd=self.repo,
+                             capture_output=True, text=True, env={**env, "CLAUDE_CONFIG_DIR": "/y"})
+        self.assertEqual(out.stdout.strip(), "/y/issue-pilot")
+        env.pop("CLAUDE_CONFIG_DIR", None)
+        out = subprocess.run([sys.executable, str(SCRIPTS / "pilot_config.py"), "home"], cwd=self.repo,
+                             capture_output=True, text=True, env={**env, "HOME": "/h"})
+        self.assertEqual(out.stdout.strip(), "/h/.claude/issue-pilot")
+
+    def test_it_creates_nothing_and_needs_no_configuration(self):
+        new = pathlib.Path(self.tmp.name) / "new"
+        self.assertEqual(self.home_of(ISSUE_PILOT_HOME=str(new)), str(new))
+        self.assertFalse(new.exists())
 
 
 if __name__ == "__main__":

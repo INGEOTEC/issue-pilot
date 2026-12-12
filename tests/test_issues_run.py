@@ -556,6 +556,46 @@ class Run(PilotTestCase):
                                          check=False).returncode, 1)
 
 
+class ClaudeRunIgnoresOpencode(PilotTestCase):
+    """A run on the claude engine is what it was before the opencode plugin existed, even
+    when the environment carries opencode's variables (they can be inherited).  Added by
+    the review of the run that gave opencode its plugin (review fix-1)."""
+
+    OPENCODE_ENV = {"ISSUE_PILOT_OPENCODE_PROVIDER": "claude-agent"}
+
+    def setUp(self):
+        super().setUp()
+        self.write_issues({1: issue(1, "first"), 3: issue(3, "third")})
+        self.write_config({"test_command": "true"})
+        self._git("push", "-q", "origin", "main")
+
+    def test_it_writes_no_opencode_marker_and_calls_claude_as_it_always_did(self):
+        self.run_driver("--no-interview", "1", check=True)
+        plain = self.claude_calls()
+        self.assertEqual(len(plain), 1)
+        self.assertFalse((self.home / "opencode-sessions").exists())
+        # The same run with opencode's variables inherited: the same command line.
+        self._git("checkout", "-q", "main")
+        self._git("branch", "-D", "issues-1")
+        shutil.rmtree(self.home / "state", ignore_errors=True)
+        shutil.rmtree(self.home / "logs", ignore_errors=True)
+        self.claude_log.unlink(missing_ok=True)
+        self.run_driver("--no-interview", "1", check=True, env=self.OPENCODE_ENV)
+        signalled = self.claude_calls()
+        self.assertFalse((self.home / "opencode-sessions").exists())
+        self.assertEqual(len(signalled), 1)
+        self.assertEqual(sorted(flag for flag in signalled[0] if flag.startswith("--")),
+                         sorted(flag for flag in plain[0] if flag.startswith("--")))
+
+    def test_a_recorded_halt_still_stops_it_with_the_opencode_signal_inherited(self):
+        self.home.mkdir(parents=True, exist_ok=True)
+        (self.home / "usage-guard.halt").write_text("7d window at 95%\n")
+        out = self.run_driver("--no-interview", "1", env=self.OPENCODE_ENV)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("usage guard halted", out.stderr)
+        self.assertEqual(self.claude_calls(), [])
+
+
 class FixRuns(Run):
     """--fix: applying a review finding to a run whose issues are all done."""
 

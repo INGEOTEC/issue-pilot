@@ -723,5 +723,47 @@ class CopilotPlanWhileARunIsOpen(CopilotHook):
         self.assertNotIn("STOP", text)
 
 
+class OpencodeRefusal(RequireRequest):
+    """`require_request.py opencode-refusal`: what the opencode plugin sends instead of
+    a refused command.  The message is the one hook mode printed; the wording around it
+    is Copilot's, with one line for the way the commands are typed in opencode."""
+
+    def refusal(self, message):
+        return subprocess.run([sys.executable, str(HOOK), "opencode-refusal"], input=message,
+                              capture_output=True, text=True, env=self.env)
+
+    def test_it_wraps_the_message_the_hook_gave(self):
+        hook = self.hook({"prompt": "/issue-pilot:plan"})
+        self.assertEqual(hook.returncode, 2)
+        out = self.refusal(hook.stderr)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("STOP. This issue-pilot request is refused and must not be carried out.", out.stdout)
+        self.assertIn("then stop", out.stdout)
+        self.assertIn(hook.stderr.rstrip("\n"), out.stdout)
+        self.assertIn("In opencode these commands are typed `/issue-pilot/<name>`.", out.stdout)
+
+    def test_the_message_and_the_note_sit_between_the_lines_to_repeat(self):
+        out = self.refusal("a message\n").stdout
+        lines = out.split("\n")
+        first, last = lines.index("-----"), len(lines) - 1 - lines[::-1].index("-----")
+        self.assertEqual(lines[first + 1:last],
+                         ["a message", "In opencode these commands are typed `/issue-pilot/<name>`."])
+
+    def test_it_has_the_same_text_as_the_copilot_refusal(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("require_request", HOOK)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(self.refusal("m").stdout,
+                         module.COPILOT_REFUSAL_CONTEXT.format(message="m\n" + module.OPENCODE_REFUSAL_NOTE))
+
+    def test_the_hook_mode_is_unchanged_for_the_plugin_to_call(self):
+        # What the plugin sends on stdin: the prompt as typed in Claude, and the cwd.
+        for prompt, code in (("/issue-pilot:plan ", 2), ("/issue-pilot:plan add a flag", 0),
+                             ("/issue-pilot:fix the retry is wrong", 2), ("/issue-pilot:status ", 0)):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.hook({"prompt": prompt}).returncode, code)
+
+
 if __name__ == "__main__":
     unittest.main()

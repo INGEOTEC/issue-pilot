@@ -204,7 +204,7 @@ class CommandLine(OpencodeCase):
         self.assertEqual(call[0], "run")
         self.assertIs(found["--auto"], True)
         self.assertRegex(found["--session"], SESSION_ID)
-        self.assertEqual(set(found), {"--auto", "--standalone", "--session"})
+        self.assertEqual(set(found), {"--auto", "--session"})
         self.assert_native(call)
 
     def test_the_session_id_is_the_run_states_uuid_without_its_dashes(self):
@@ -233,8 +233,65 @@ class CommandLine(OpencodeCase):
         issue_call, pr_call = self.opencode_calls()
         self.assertRegex(options(pr_call)["--session"], SESSION_ID)
         self.assertNotEqual(options(pr_call)["--session"], options(issue_call)["--session"])
-        self.assertEqual(set(options(pr_call)), {"--auto", "--standalone", "--session"})
+        self.assertEqual(set(options(pr_call)), {"--auto", "--session"})
         self.assert_native(pr_call)
+
+
+class Standalone(OpencodeCase):
+    """`--standalone` is opt-in (issue 73): with the claude-agent provider a private
+    server was measured not to see the Claude login."""
+
+    def every_call(self, *args, env=None):
+        self.run_driver("--no-interview", *args, env=env, check=True)
+        return self.opencode_calls()
+
+    def test_no_session_of_a_run_is_given_it_by_default(self):
+        calls = self.every_call("--pr", "1", "2", env=self.plan("touch", "done", "done"))
+        self.assertGreaterEqual(len(calls), 4)   # attempt, retry, dependent, pull request
+        for call in calls:
+            self.assertNotIn("--standalone", call)
+
+    def test_the_setting_puts_it_back_on_every_session(self):
+        self.configure({"engine": "opencode", "opencode_standalone": True})
+        calls = self.every_call("--pr", "1", "2", env=self.plan("touch", "done", "done"))
+        self.assertGreaterEqual(len(calls), 4)
+        for call in calls:
+            self.assertIs(options(call)["--standalone"], True)
+            self.assertEqual(call[0], "run")
+            self.assertRegex(options(call)["--session"], SESSION_ID)
+            self.assertIs(options(call)["--auto"], True)
+            self.assertEqual(call.count("--standalone"), 1)
+
+    def test_the_setting_set_to_false_changes_nothing(self):
+        self.configure({"engine": "opencode", "opencode_standalone": False})
+        for call in self.every_call("1"):
+            self.assertNotIn("--standalone", call)
+
+    def test_the_environment_overrides_in_both_directions(self):
+        for value in ("true", "1", "yes", "True"):
+            with self.subTest(value=value):
+                self.start_over("issues-1")
+                calls = self.every_call("1", env={"ISSUE_PILOT_OPENCODE_STANDALONE": value})
+                self.assertIn("--standalone", calls[-1])
+        self.start_over("issues-1")
+        self.configure({"engine": "opencode", "opencode_standalone": True})
+        calls = self.every_call("1", env={"ISSUE_PILOT_OPENCODE_STANDALONE": "false"})
+        self.assertNotIn("--standalone", calls[-1])
+
+    def test_the_other_flags_are_the_same_with_and_without_it(self):
+        plain = self.every_call("1")[0]
+        self.start_over("issues-1")
+        self.configure({"engine": "opencode", "opencode_standalone": True})
+        flagged = self.every_call("1")[-1]
+        drop = lambda call: [a for a in call if a != "--standalone"]
+        self.assertEqual(set(options(drop(flagged))), set(options(plain)))
+        self.assertEqual(drop(flagged)[:2][0], plain[0])
+
+    def test_the_setting_does_not_reach_the_other_engines(self):
+        self.configure({"opencode_standalone": True})
+        self.run_driver("--no-interview", "1", check=True)
+        self.assertNotIn("--standalone", self.claude_calls()[0])
+        self.assertEqual(self.opencode_calls(), [])
 
 
 class Model(OpencodeCase):
@@ -407,6 +464,17 @@ class Prompts(OpencodeCase):
         self.assertNotIn("--model", call)
         self.assertNotIn("run", call)
 
+    def test_the_interview_never_gets_standalone_even_when_the_setting_is_on(self):
+        script = ('SCRIPTS="$1"; ROOT="$2"; cfg() { case "$1" in opencode_standalone) '
+                  'echo True;; esac; }; '
+                  'source "$1/engines/opencode.sh"; engine_settings; engine_prerequisites; '
+                  'engine_session_interactive "ask"')
+        out = subprocess.run(["bash", "-c", script, "x", str(SCRIPTS), str(ROOT)],
+                             capture_output=True, text=True,
+                             env={**self.env, "PATH": f"{self.bindir}:{self.env['PATH']}"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn("--standalone", self.opencode_calls()[0])
+
 
 class RefusedModel(OpencodeCase):
     LINE = "Error: Model unavailable: claude-agent/nope"
@@ -477,6 +545,133 @@ class Usage(OpencodeCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("no usage reading for the opencode engine", out.stdout)
         self.assertFalse((self.home / "curl.log").exists())
+
+
+class Markers(OpencodeCase):
+    """The files that tell the plugin a session belongs to a run (issue 75): written
+    by the engine before each non-interactive session, never for the interview."""
+
+    def markers_dir(self):
+        return self.home / "opencode-sessions"
+
+    def launches(self):
+        return [json.loads(l) for l in pathlib.Path(str(self.opencode_log) + ".marker").read_text().splitlines()]
+
+    def test_each_session_has_its_marker_when_it_starts_named_as_the_session_flag(self):
+        self.run_driver("--pr", "--no-interview", "1", env=self.plan("touch", "done"), check=True)
+        calls = self.opencode_calls()
+        launches = self.launches()
+        self.assertEqual(len(launches), 3)               # attempt, retry, pull request
+        for call, launch in zip(calls, launches):
+            with self.subTest(session=launch["session"]):
+                self.assertEqual(launch["session"], options(call)["--session"])
+                self.assertRegex(launch["session"], SESSION_ID)
+                self.assertIsNotNone(launch["marker"])    # it was there before opencode started
+
+    def test_the_marker_holds_the_provider_of_the_model_or_nothing(self):
+        for model, provider in (("claude-agent/sonnet", "claude-agent"), ("ollama/x#high", "ollama"), (None, "")):
+            with self.subTest(model=model):
+                self.start_over("issues-1")
+                self.opencode_log.unlink(missing_ok=True)
+                pathlib.Path(str(self.opencode_log) + ".marker").unlink(missing_ok=True)
+                self.configure({"engine": "opencode", **({"opencode_model": model} if model else {})})
+                self.run_driver("--no-interview", "1", check=True)
+                self.assertEqual(self.launches()[0]["marker"], provider + "\n")
+
+    def test_the_interview_leaves_no_marker(self):
+        script = ('SCRIPTS="$1"; ROOT="$2"; PILOT_HOME="$3"; cfg() { case "$1" in opencode_model) '
+                  'echo claude-agent/sonnet;; esac; }; '
+                  'source "$1/engines/opencode.sh"; engine_settings; engine_prerequisites; '
+                  'engine_session_interactive "ask"')
+        out = subprocess.run(["bash", "-c", script, "x", str(SCRIPTS), str(ROOT), str(self.home)],
+                             capture_output=True, text=True,
+                             env={**self.env, "PATH": f"{self.bindir}:{self.env['PATH']}"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertFalse(self.markers_dir().exists())
+        self.assertEqual(self.launches()[0]["session"], None)
+
+    def test_a_run_that_ends_normally_removes_its_markers(self):
+        self.run_driver("--pr", "--no-interview", "1", "3", check=True)
+        self.assertEqual(len(self.opencode_calls()), 3)
+        self.assertEqual(list(self.markers_dir().iterdir()) if self.markers_dir().exists() else [], [])
+
+    def test_a_run_that_stops_leaves_them_for_the_next_one_to_prune(self):
+        self.run_driver("--no-interview", "1", env=self.plan("block"))
+        self.assertEqual(len(list(self.markers_dir().iterdir())), 1)
+
+    def test_markers_older_than_thirty_days_are_pruned_when_one_is_written(self):
+        old, recent, other = (self.markers_dir() / ("ses_" + c * 32) for c in "abc")
+        self.markers_dir().mkdir(parents=True)
+        for path in (old, recent):
+            path.write_text("\n")
+        other = self.markers_dir() / "notes.txt"
+        other.write_text("x")
+        import os, time
+        long_ago = time.time() - 31 * 86400
+        os.utime(old, (long_ago, long_ago))
+        os.utime(other, (long_ago, long_ago))
+        self.run_driver("--no-interview", "1", env=self.plan("block"))
+        self.assertFalse(old.exists())
+        self.assertTrue(recent.exists())
+        self.assertTrue(other.exists())             # only session markers are pruned
+
+
+class UsageOnClaudeAgent(OpencodeCase):
+    """The usage guard reaches an opencode run whose model is served by claude-agent."""
+
+    def halt(self):
+        self.home.mkdir(parents=True, exist_ok=True)
+        (self.home / "usage-guard.halt").write_text("the 7d window is at 95%\n")
+
+    def test_a_halt_stops_a_run_on_a_claude_agent_model_between_issues(self):
+        self.configure({"engine": "opencode", "opencode_model": "claude-agent/sonnet"})
+        self.halt()
+        out = self.run_driver("--no-interview", "1", "3")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("the usage guard halted this run", out.stderr)
+        self.assertEqual(self.opencode_calls(), [])
+
+    def test_any_other_model_or_none_is_not_stopped_as_before(self):
+        for extra in ({"opencode_model": "ollama/x"}, {"opencode_model": "opencode/big-pickle"}, {}):
+            with self.subTest(extra=extra):
+                self.start_over("issues-1-3")
+                self.opencode_log.unlink(missing_ok=True)
+                self.configure({"engine": "opencode", **extra})
+                self.halt()
+                self.run_driver("--no-interview", "1", "3", check=True)
+                self.assertEqual(len(self.opencode_calls()), 2)
+
+    def test_the_sessions_are_given_the_signal_only_for_claude_agent(self):
+        self.configure({"engine": "opencode", "opencode_model": "claude-agent/sonnet"})
+        self.run_driver("--no-interview", "1", check=True)
+        self.assertEqual(self.launches_provider(), ["claude-agent"])
+        self.start_over("issues-1")
+        pathlib.Path(str(self.opencode_log) + ".marker").unlink()
+        self.configure({"engine": "opencode", "opencode_model": "ollama/x"})
+        self.env["ISSUE_PILOT_OPENCODE_PROVIDER"] = "claude-agent"     # somebody's own: never decides
+        self.run_driver("--no-interview", "1", check=True)
+        self.assertEqual(self.launches_provider(), [None])
+
+    def launches_provider(self):
+        return [json.loads(l)["provider"]
+                for l in pathlib.Path(str(self.opencode_log) + ".marker").read_text().splitlines()]
+
+    def test_the_report_reads_the_claude_windows_for_a_claude_agent_run_and_nothing_otherwise(self):
+        self.install_stub("curl")
+        def report(state):
+            out = subprocess.run(
+                ["python3", "-c", "import issues_state; print(issues_state.guard_check(%r))" % state],
+                cwd=SCRIPTS, capture_output=True, text=True,
+                env={**self.env, "FAKE_CURL_LOG": str(self.home / "curl.log"), "USAGE_GUARD_INTERVAL": "0",
+                     "FAKE_CODE": "200", "ISSUE_PILOT_OPENCODE_PROVIDER": "claude-agent"})
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return out.stdout
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.assertIn("no usage reading for the opencode engine", report({"engine": "opencode", "model": "ollama/x"}))
+        self.assertIn("no usage reading for the opencode engine", report({"engine": "opencode", "model": "default"}))
+        self.assertFalse((self.home / "curl.log").exists())
+        self.assertNotIn("no usage reading", report({"engine": "opencode", "model": "claude-agent/sonnet#high"}))
+        self.assertTrue((self.home / "curl.log").exists())
 
 
 if __name__ == "__main__":

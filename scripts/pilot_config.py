@@ -64,6 +64,7 @@ DEFAULTS = {
     "copilot_max_credits": (None, "Cap, in AI credits (30 or more), on each non-interactive session when the engine is copilot (--max-ai-credits). Default: no cap."),
     "opencode_model": (None, "Model of the autonomous sessions when the engine is opencode, as `provider/model` (`opencode models` lists them); model is not read there. Default: opencode's own."),
     "opencode_effort": (None, "Variant (effort) appended to that model as `#<variant>` when the engine is opencode; effort is not read there. Default: none."),
+    "opencode_standalone": (False, "Run each opencode session with a private server (`--standalone`) instead of opencode's background service. Off by default: with the claude-agent provider a private server was measured not to see the Claude login."),
     "max_attempts": (3, "Attempts on one issue before the run stops."),
     "pr_draft": (False, "Open the final pull request as a draft."),
     "issue_labels": ([], "Labels applied to issues opened by /issue-pilot:plan."),
@@ -640,6 +641,9 @@ def validate_data(data, path):
         if key in data and (not isinstance(data[key], str) or not data[key].strip()):
             problems.append("%s: %s is %r; it must be a non-empty string"
                             % (path, key, data[key]))
+    if "opencode_standalone" in data and not isinstance(data["opencode_standalone"], bool):
+        problems.append("%s: opencode_standalone is %r; it must be true or false (a JSON boolean, "
+                        "not a string)" % (path, data["opencode_standalone"]))
     if (isinstance(data.get("copilot_effort"), str) and data["copilot_effort"].strip()
             and data["copilot_effort"] not in COPILOT_EFFORTS):
         problems.append("%s: copilot_effort is %r; it must be one of %s"
@@ -904,6 +908,7 @@ def main():
 
     sub.add_parser("base-branch", help="resolve the base branch, asking GitHub if needed")
     sub.add_parser("path", help="print where run state is kept")
+    sub.add_parser("home", help="print the directory run state, logs and the opencode session markers live under")
     sub.add_parser("version", help="print the running version and the path it runs from")
 
     p = sub.add_parser("copilot-models",
@@ -964,6 +969,10 @@ def main():
         print(resolve_base_branch())
     elif args.cmd == "path":
         print(state_dir())
+    elif args.cmd == "home":
+        # Creates nothing: the opencode plugin asks once, to find the session
+        # markers the driver writes under it (opencode-sessions/).
+        print(home())
     elif args.cmd == "version":
         root, version = running_copy()
         print(version or "unknown")
