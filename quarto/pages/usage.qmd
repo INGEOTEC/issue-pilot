@@ -57,16 +57,25 @@ and the base pulled. In a project with a git of its own, init asks the extra
 questions of [Without GitHub](without-github.qmd) and commits the file straight to
 the base branch, or keeps it out of git.
 
-A minimal `.issue-pilot.json`:
+A typical `.issue-pilot.json`:
 
 ```json
 {
   "base_branch": "main",
   "test_command": "python3 -m unittest discover -s tests -t tests",
   "model": "sonnet",
-  "effort": "high"
+  "effort": "high",
+  "copilot_model": "claude-sonnet-5.5",
+  "copilot_effort": "high",
+  "opencode_model": "claude-agent/sonnet",
+  "opencode_effort": "high"
 }
 ```
+
+Each engine reads only its own pair: `model` and `effort` for Claude Code,
+`copilot_model` and `copilot_effort` for Copilot CLI, `opencode_model` and
+`opencode_effort` for opencode. One file therefore serves the three, and a project
+that uses a single engine may omit the other pairs.
 
 `test_command` is the one setting with no sensible fallback: it is the suite that
 has to be green before a commit. A project with no tests can set it to a command
@@ -123,7 +132,7 @@ handed to every autonomous session.
 **The doing.** The run starts in the background and gives you the prompt back. It
 works one issue at a time on one branch, cut from the base branch as it is on
 origin: implement, test, commit, comment on the issue, mark it done. It takes
-hours, and you are not meant to sit in front of it. The conversation is told when
+hours, and it is designed to proceed unattended. The conversation is told when
 the run stops.
 
 How a run behaves (retries, blockers, resuming, logs) is in

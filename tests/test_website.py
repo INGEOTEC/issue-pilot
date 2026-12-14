@@ -267,7 +267,8 @@ class QuartoContentTests(unittest.TestCase):
             with self.subTest(command=command.stem):
                 self.assertIn("/issue-pilot:" + command.stem, text)
 
-    # The home page's comparison with Claude Code's plan mode (issue 53). These
+    # The home page's comparison with the hosts' plan modes (issue 53; reworded for the
+    # three hosts in review fix-2). These
     # pin that the content exists, not its wording.
     def plan_mode_section(self):
         text = (QUARTO / "index.qmd").read_text()
@@ -377,6 +378,35 @@ class ThreeHostsTests(unittest.TestCase):
 
 
 REFERENCE_PAGES = ("pages/configuration.qmd", "pages/run.qmd", "pages/usage-guard.qmd")
+
+
+class RegisterAndExampleTests(unittest.TestCase):
+    """Wording and example corrections of review fix-2 of issue 77."""
+
+    def test_no_page_and_not_the_readme_say_sit_in_front_of(self):
+        for path in (ROOT / "README.md", *qmd_files()):
+            text = re.sub(r"\s+", " ", path.read_text())
+            with self.subTest(file=path.name):
+                self.assertNotIn("sitting in front of", text)
+                self.assertNotIn("sit in front of", text)
+
+    def test_the_plan_mode_section_is_about_the_three_hosts(self):
+        text = (QUARTO / "index.qmd").read_text()
+        heading = re.search(r"^##\s+[^\n]*plan mode[^\n]*$", text, re.M | re.I).group(0)
+        self.assertNotIn("Claude Code's", heading)
+        section = re.sub(r"\s+", " ", re.search(r"^##\s+[^\n]*plan mode[^\n]*\n(.*?)(?=^## |\Z)",
+                                                text, re.M | re.S | re.I).group(1))
+        for host in HOST_LINKS:
+            with self.subTest(host=host):
+                self.assertIn(host, section)
+
+    def test_the_first_json_example_of_the_usage_page_has_the_three_engines_models(self):
+        import json
+        text = (QUARTO / "pages" / "usage.qmd").read_text()
+        example = json.loads(re.search(r"```json\n(.*?)\n```", text, re.S).group(1))
+        for key in ("model", "copilot_model", "opencode_model"):
+            with self.subTest(key=key):
+                self.assertIn(key, example)
 
 
 class SelfContainedSiteTests(unittest.TestCase):

@@ -130,7 +130,7 @@ review asked for changes, and not for an open pull request with nothing failing.
 That is decided by code (`issues_state.py fix-gate`, which `/issue-pilot:fix`
 runs first and obeys), never by the model reading the command. The failing
 checks and the tail of each failed log (150 lines, 5 jobs) are attached to the
-fix by code, so the unattended session has the failure in front of it. When
+fix by code, so the unattended session is given the failure. When
 `issues_run.sh --fix` has applied it, the driver pushes the run branch to
 `origin` (never forced), posts one comment on the pull request naming the fix,
 its commit and the checks it addressed, and returns to the base branch; it does

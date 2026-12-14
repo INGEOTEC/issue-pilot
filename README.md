@@ -13,9 +13,9 @@ review — on GitHub (ending in a pull request), or without it (see [Without Git
 `issue-pilot` is a plugin for [Claude Code](https://claude.com/product/claude-code),
 [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
 and [opencode](https://opencode.ai) that turns a list of issues into working,
-tested code without you sitting in front of it. You describe each change as an
-issue (on GitHub, or as a markdown file in the project) and answer the questions
-it has once, at the start. A run then implements the issues one after another — reading each one, writing the code
+tested code without requiring supervision. You describe each change as an issue
+(on GitHub, or as a markdown file in the project) and answer the questions it has
+once, at the start. A run then implements the issues one after another — reading each one, writing the code
 and the tests, committing, commenting on the issue, and moving on to the next —
 and leaves everything on a single branch, ready for you to review. Your time goes
 into deciding what should be built and into reviewing the result, not into
@@ -24,7 +24,7 @@ supervising the work in between.
 Website: https://ingeotec.github.io/issue-pilot/ — the complete documentation,
 with the same content as this file organised in pages (install, usage, configuration,
 how a run behaves, the usage guard, working without GitHub), and also use cases
-and a table comparing the plugin with Claude Code's plan mode.
+and a table comparing the plugin with the plan mode of each host.
 
 **Plan with one model, implement with another.** You write the plan with
 `/issue-pilot:plan`, in your ordinary conversation of whichever host you use, so
@@ -38,14 +38,16 @@ by default), `copilot_model` and `copilot_effort` for Copilot CLI,
 different CLI from the one you planned in (`--engine`). The most capable model is
 spent on the plan, and a more economical one on the long, unattended part.
 
-**How this differs from Claude Code's plan mode.** Claude Code already separates
-planning from doing, and a plan made in it can be carried out on a different
-model. issue-pilot extends that to work that is long, spans several issues and
-runs with nobody present: the plan is an issue that can be read, edited and
-reviewed by others and implemented days later, every question is asked before the
-run starts, each session's state is kept on disk, and what is left at the end is a
-commit per issue on one branch. For a small change that you want to watch being
-made, plan mode is the better tool. The website has the
+**How this differs from a plan mode.** Each of the three hosts already separates
+planning from doing: [Claude Code](https://code.claude.com/docs/en/permission-modes) has a plan mode, [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) has a plan mode, and [opencode](https://opencode.ai/docs/agents) has a Plan
+agent that explores and plans without editing project files, and a plan made in
+any of them can be carried out in the same conversation. issue-pilot extends that
+to work that is long, spans several issues and runs with nobody present: the plan
+is an issue that can be read, edited and reviewed by others and implemented days
+later, every question is asked before the run starts, each session's state is kept
+on disk, and what is left at the end is a commit per issue on one branch. For a
+small change that the person wishes to follow as it is made, a plan mode is the
+better tool. The website has the
 [comparison in a table](https://ingeotec.github.io/issue-pilot/#plan-mode).
 
 **It works for documents as well as code.** The only condition is a command that
@@ -509,7 +511,7 @@ That session puts the repository on the base branch again, at origin's tip,
 and reads each issue against it — including what has landed on the base branch
 since the issue was planned, when anything has. It asks you everything the run
 will need — in one batch — and then puts the run in the background and gives
-you the prompt back. It takes hours; you are not meant to sit in front of it.
+you the prompt back. It takes hours, and it is designed to proceed unattended.
 
 Check on it at any time, from any session:
 
@@ -660,7 +662,7 @@ review asked for changes, and not for an open pull request with nothing failing.
 That is decided by code (`issues_state.py fix-gate`, which `/issue-pilot:fix`
 runs first and obeys), never by the model reading the command. The failing
 checks and the tail of each failed log (150 lines, 5 jobs) are attached to the
-fix by code, so the unattended session has the failure in front of it. When
+fix by code, so the unattended session is given the failure. When
 `issues_run.sh --fix` has applied it, the driver pushes the run branch to
 `origin` (never forced), posts one comment on the pull request naming the fix,
 its commit and the checks it addressed, and returns to the base branch; it does
