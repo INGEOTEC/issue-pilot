@@ -40,8 +40,33 @@ OPENCODE_PLUGIN_COMMANDS = [
 ]
 
 
+# The three hosts, as the documentation names and links them (issue 77). Claude Code
+# has two addresses: the old one redirects to the product page and may stay.
+HOST_LINKS = {
+    "Claude Code": ("https://claude.com/claude-code", "https://claude.com/product/claude-code"),
+    "GitHub Copilot CLI": ("https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli",),
+    "opencode": ("https://opencode.ai",),
+}
+HOST_INSTALL_LINES = [
+    "/plugin install issue-pilot@ingeotec",
+    "copilot plugin install issue-pilot@ingeotec",
+    OPENCODE_PLUGIN,
+]
+
+
 def qmd_files():
     return sorted(QUARTO.rglob("*.qmd"))
+
+
+def documentation_files():
+    return [ROOT / "README.md", ROOT / "CONTRIBUTING.md", *qmd_files()]
+
+
+def github_slug(heading):
+    """GitHub's anchor for a heading: lower case, punctuation other than - removed, spaces to -."""
+    slug = heading.strip().lower()
+    slug = re.sub(r"[^\w\- ]", "", slug)
+    return slug.replace(" ", "-")
 
 
 def is_external(target):
@@ -238,6 +263,100 @@ class QuartoContentTests(unittest.TestCase):
     def test_the_unclear_block_heading_is_gone(self):
         text = (QUARTO / "index.qmd").read_text()
         self.assertNotIn("Applicability beyond", text)
+
+
+class ThreeHostsTests(unittest.TestCase):
+    """The documentation describes Claude Code, GitHub Copilot CLI and opencode alike (issue 77)."""
+
+    def test_the_home_page_and_the_readme_name_the_three_hosts_with_their_links(self):
+        for path in (QUARTO / "index.qmd", ROOT / "README.md"):
+            text = path.read_text()
+            for host, links in HOST_LINKS.items():
+                with self.subTest(file=path.name, host=host):
+                    self.assertIn(host, text)
+                    self.assertTrue(any("](" + link + ")" in text for link in links), links)
+
+    def test_the_home_page_lead_names_the_three_hosts(self):
+        lead = re.search(r"\{\.home-lead\}\n(.*?)\n:::", (QUARTO / "index.qmd").read_text(), re.S).group(1)
+        lead = re.sub(r"\s+", " ", lead)
+        for host, links in HOST_LINKS.items():
+            with self.subTest(host=host):
+                self.assertTrue(any("[%s](%s)" % (host, link) in lead for link in links), host)
+
+    def test_the_readme_introduction_names_the_three_hosts(self):
+        intro = (ROOT / "README.md").read_text().split("\n## ", 1)[0]
+        intro = re.sub(r"\s+", " ", intro)
+        for host, links in HOST_LINKS.items():
+            with self.subTest(host=host):
+                self.assertTrue(any("[%s](%s)" % (host, link) in intro for link in links), host)
+
+    def test_the_home_page_shows_the_install_line_of_each_host(self):
+        text = (QUARTO / "index.qmd").read_text()
+        quick = re.search(r"^## Quick start\n(.*?)^## ", text, re.M | re.S).group(1)
+        for line in HOST_INSTALL_LINES:
+            with self.subTest(line=line):
+                self.assertIn(line, quick)
+
+    def test_the_home_page_and_the_usage_page_give_the_opencode_spelling(self):
+        for path in (QUARTO / "index.qmd", QUARTO / "pages" / "usage.qmd"):
+            with self.subTest(file=path.name):
+                self.assertIn("/issue-pilot/", path.read_text())
+
+    def test_no_documentation_file_has_the_stale_names_or_phrases(self):
+        stale = ("about-copilot-cli",
+                 "is a [Claude Code](https://claude.com/claude-code) plugin",
+                 "the question tool is not removed")
+        for path in documentation_files():
+            text = re.sub(r"\s+", " ", path.read_text())
+            with self.subTest(file=path.name):
+                for phrase in stale:
+                    self.assertNotIn(phrase, text)
+                # opencode is lower case, except in a provider name such as "OpenCode Zen".
+                for match in re.finditer(r"\bOpen[cC]ode\b", text):
+                    self.assertTrue(text[match.start():].startswith(("OpenCode Zen", "OpenCode Go")), text[match.start():match.start() + 40])
+                for match in re.finditer(r"\bopencode\b", text, re.I):
+                    self.assertFalse(text[match.start():].startswith("Opencode"), match.group(0))
+
+    def test_every_readme_anchor_the_site_links_to_is_a_heading_of_the_readme(self):
+        headings = set()
+        in_code = False
+        for line in (ROOT / "README.md").read_text().splitlines():
+            if line.startswith("```"):
+                in_code = not in_code
+            elif not in_code and re.match(r"^#{1,6} ", line):
+                headings.add(github_slug(line.lstrip("#")))
+        checked = 0
+        for page in qmd_files():
+            for anchor in re.findall(r"https://github\.com/INGEOTEC/issue-pilot#([A-Za-z0-9_-]+)", page.read_text()):
+                if anchor == "readme":  # GitHub's own anchor for the rendered README
+                    continue
+                checked += 1
+                with self.subTest(page=page.name, anchor=anchor):
+                    self.assertIn(anchor, headings)
+        self.assertGreater(checked, 0)
+
+    def test_the_site_anchors_into_the_install_page_exist(self):
+        install = (QUARTO / "pages" / "install.qmd").read_text()
+        headings = {github_slug(h) for h in re.findall(r"^#{1,6} (.+?)(?: \{#.*\})?$", install, re.M)}
+        for page in qmd_files():
+            for anchor in re.findall(r"install\.qmd#([A-Za-z0-9_-]+)", page.read_text()):
+                with self.subTest(page=page.name, anchor=anchor):
+                    self.assertIn(anchor, headings)
+
+    def test_requirements_say_what_each_engine_needs(self):
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            text = path.read_text()
+            for engine in ("claude", "copilot", "opencode"):
+                with self.subTest(file=path.name, engine=engine):
+                    self.assertIn("- **`%s`**:" % engine, text)
+
+    def test_the_readme_gives_the_same_test_command_as_contributing(self):
+        command = "python3 tests/run_parallel.py"
+        readme = (ROOT / "README.md").read_text()
+        developing = readme.split("\n## Developing\n", 1)[1]
+        self.assertIn(command, (ROOT / "CONTRIBUTING.md").read_text())
+        self.assertIn(command, developing)
+        self.assertIn("Node.js", developing)
 
 
 LOGO = QUARTO / "logo"

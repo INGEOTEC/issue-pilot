@@ -2,7 +2,15 @@
 title: "Install"
 ---
 
+issue-pilot works in [Claude Code](https://claude.com/product/claude-code),
+[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
+and [opencode](https://opencode.ai). Install it in the one you use (each has its
+own section below), and note that opencode spells the commands `/issue-pilot/<name>` where the others use
+`/issue-pilot:<name>`. The pages of this site write `/issue-pilot:<name>`.
+
 ## Requirements
+
+What every install needs:
 
 - `git`.
 - `python3` 3.10 or newer; the standard library is all it uses.
@@ -10,8 +18,14 @@ title: "Install"
 - The [GitHub CLI](https://cli.github.com), authenticated (`gh auth login`),
   unless the project uses no GitHub at all (`tracker` `local` and a `landing`
   other than `pull_request`; see [Without GitHub](without-github.qmd)).
-- Credentials that a `claude` started by the driver can find by itself, because
-  the driver launches one per issue. The ordinary way is to log in with `claude`
+
+What the engine needs. The unattended run is executed by `claude`, `copilot` or
+`opencode` (see [Choosing the engine](usage.qmd#choosing-the-engine)), which by
+default is the CLI you typed `/issue-pilot:run` in, so the CLI of the engine has
+to be installed on the machine that runs it:
+
+- **`claude`**: credentials that a `claude` started by the driver can find by
+  itself, because the driver launches one per issue. The ordinary way is to log in with `claude`
   in a terminal on that machine (`claude login`), which stores the login in the
   macOS Keychain, or in `~/.claude/.credentials.json` elsewhere. On a machine
   where an interactive login is not practical (a remote, ssh-only one), run
@@ -20,8 +34,21 @@ title: "Install"
   enough, since the driver does not inherit that session's token. The driver
   checks this before starting and stops with a message naming these options if
   it finds none.
+- **`copilot`**: `copilot` on the `PATH`, and logged in. The driver checks that it
+  is installed, not that it is logged in: a session that cannot authenticate
+  changes nothing, and the run stops after two such sessions.
+- **`opencode`**: `opencode` on the `PATH` (or in `~/.opencode/bin`, where its
+  installer puts it), and a provider with a model behind it (`opencode models`
+  lists them). The driver checks that it is installed, not that a provider is
+  logged in. Its [Claude Agent provider](https://opencode.ai/docs/claude-agent)
+  runs the models through a Claude Code login on the same machine, and is not
+  required.
 
-## As a plugin
+## Claude Code
+
+### As a plugin
+
+A [Claude Code plugin](https://code.claude.com/docs/en/plugins/overview):
 
 ```
 /plugin marketplace add INGEOTEC/issue-pilot
@@ -42,7 +69,7 @@ Restart Claude Code, then configure the repository you want to use it on:
 That lands `.issue-pilot.json` on the repository's base branch through a pull
 request, and offers to merge it right away.
 
-## As plain files
+### As plain files
 
 Prefer plain files under `~/.claude`, or on an older Claude Code without
 `/plugin`? Clone the repository and run the installer instead. It puts the
@@ -57,9 +84,9 @@ cd issue-pilot
 
 ## GitHub Copilot CLI
 
-issue-pilot's interactive commands also load in
-[GitHub Copilot CLI](https://docs.github.com/copilot/concepts/agents/about-copilot-cli).
-To try it from a clone, without installing anything:
+issue-pilot is also a [GitHub Copilot CLI plugin](https://docs.github.com/en/copilot/concepts/customizations/plugins):
+the same repository is its marketplace, and the commands keep their
+`/issue-pilot:<name>` names. To try it from a clone, without installing anything:
 
 ```bash
 git clone https://github.com/INGEOTEC/issue-pilot
@@ -73,22 +100,22 @@ copilot plugin marketplace add INGEOTEC/issue-pilot
 copilot plugin install issue-pilot@ingeotec
 ```
 
-What works there: the interactive commands (`/issue-pilot:plan`, `init`,
-`status`, `usage`, `fix`, `close`, `pr`, and the interactive half of `run`). The
-plugin's prompt hook tells Copilot where the plugin lives and repeats the
-refusals (an empty `/issue-pilot:plan`, say) as an instruction, because Copilot
-does not block a prompt the way Claude Code does. The autonomous run started
-from Copilot CLI is driven by `copilot` itself (see
-[Choosing the engine](usage.qmd#choosing-the-engine)), with its own model settings. What
-does not work yet: Copilot's Session and Weekly rate limits cannot be read in
-advance, so the usage guard protects a Copilot run's monthly AI-credit budget and
-recognises those limits only when they are hit (see
+What it does there: all eight commands (`/issue-pilot:plan`, `init`, `status`,
+`usage`, `fix`, `close`, `pr`, and `run`, whose asking half is interactive and
+whose doing half is the unattended run). The plugin's prompt hook tells Copilot
+where the plugin lives and repeats the refusals (an empty `/issue-pilot:plan`,
+say) as an instruction, because Copilot does not block a prompt the way Claude
+Code does. The autonomous run started from Copilot CLI is driven by `copilot`
+itself (see [Choosing the engine](usage.qmd#choosing-the-engine)), with its own
+model settings. The usage guard protects a Copilot run's monthly AI-credit
+budget; what it cannot do is read Copilot's Session and Weekly rate limits in
+advance, so it recognises those only when they are hit (see
 [the usage guard on Copilot CLI](usage.qmd#on-copilot-cli)).
 
 ## opencode
 
-[opencode](https://opencode.ai) has plugins of its own (JavaScript modules, not
-Claude Code's), and issue-pilot ships one. Install it from the repository, with no
+[opencode](https://opencode.ai) has [plugins](https://opencode.ai/docs/plugins) of
+its own (JavaScript modules, not Claude Code's), and issue-pilot ships one. Install it from the repository, with no
 clone:
 
 ```bash
@@ -228,8 +255,8 @@ Claude Code commands use it; the plain-files `./install.sh --uninstall` likewise
 keeps the toolkit while the opencode commands exist, so removing both takes both
 commands.
 
-Restart Claude Code (or start a new Copilot CLI or opencode session) afterwards. Uninstalling does not stop a run in progress, so
-finish or kill it first. Some things are deliberately left behind: with the
+Restart Claude Code (or start a new Copilot CLI or opencode session) afterwards.
+Uninstalling does not stop a run in progress, so finish or kill it first. Some things are deliberately left behind: with the
 plain-files install only, the hook entries in `~/.claude/settings.json` (a plugin
 install, in Claude Code or in Copilot CLI, takes its hooks with it); with every
 install, the run state and logs under `ISSUE_PILOT_HOME` and `.issue-pilot.json`

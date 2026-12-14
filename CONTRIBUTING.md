@@ -6,8 +6,9 @@ make yours easy to merge.
 ## Ground rules
 
 - **Standard library only.** The whole point of this toolkit is that it works on
-  any machine that already runs Claude Code: at run time it needs `git`, `gh`,
-  `python3`, `curl`, and nothing else. In particular it never needs Node.js: a
+  any machine that already runs Claude Code, GitHub Copilot CLI or opencode: at
+  run time it needs `git`, `gh`, `python3`, `curl` and the CLI of the engine, and
+  nothing else. In particular it never needs Node.js: a
   Claude Code or Copilot user does not have it installed, and an opencode user has
   opencode's own runtime. *Developing* it needs the same four plus **Node.js 22 or
   newer**, used only by the tests of the opencode plugin (see "Running the
@@ -69,8 +70,11 @@ Add a test for any change to:
 
 ## Hosts and engines
 
-The plugin is written for Claude Code and works from GitHub Copilot CLI and
-opencode as well.  Claude Code is the installed base, so the rules are:
+The plugin works in three hosts, [Claude Code](https://claude.com/product/claude-code),
+[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
+and [opencode](https://opencode.ai), and each of the three can be the engine of an
+unattended run.  It was written for Claude Code first, which is the installed
+base, so the rules are:
 
 - **Host detection goes through `scripts/pilot_host.py`, and only through it.**
   Python imports `hook_host` / `shell_host`; shell scripts run
@@ -156,8 +160,16 @@ quarto preview quarto
 ```
 
 A change to the install or command text of the README has to be mirrored in the
-site: `tests/test_website.py` checks the links, the install lines and that every
-command in `commands/` is on the Usage page, but not the wording.
+site, and the two must say the same about each host (the site may be shorter,
+never different): `tests/test_website.py` checks the links, the install lines of
+the three hosts, that the home page and the README name the three hosts with
+their links, that the opencode spelling of the commands (`/issue-pilot/<name>`)
+is on the home page and the Usage page, that no file keeps a stale phrase (the old
+Copilot CLI link, a capitalised product name for opencode, a lead that makes
+issue-pilot a Claude Code plugin only, a claim about opencode's `question` tool
+that ignores the plugin), that the README anchors the site links to exist, and that every command in `commands/` is on the Usage page, but
+not the wording. Name the hosts as the rest of the documentation does: "Claude
+Code", "GitHub Copilot CLI" (then "Copilot CLI") and lower-case "opencode".
 
 GitHub Pages is enabled once, by a maintainer:
 
@@ -175,12 +187,15 @@ passes.
 claude plugin validate . --strict
 ```
 
-To exercise a change as an installed plugin, add your checkout as a marketplace
-(`/plugin marketplace add /path/to/issue-pilot`) and install
+To exercise a change as an installed plugin in Claude Code, add your checkout as a
+marketplace (`/plugin marketplace add /path/to/issue-pilot`) and install
 `issue-pilot@ingeotec` from it. The install is a copy, not a link, and
 `/plugin update` only acts on a version bump — so while iterating on the same
 version, `/plugin uninstall issue-pilot@ingeotec` and `/plugin install
-issue-pilot@ingeotec` again, then restart Claude Code.
+issue-pilot@ingeotec` again, then restart Claude Code. Copilot CLI loads a
+checkout as it is, with nothing installed: `copilot --plugin-dir
+/path/to/issue-pilot`. For opencode, `./install.sh --opencode` writes the plain
+files from a checkout.
 
 ## Changing a command file
 
@@ -211,6 +226,11 @@ unattended session gets. Two habits pay off there:
    predates the workflow), go to Actions → Release → Run workflow and tick
    "backfill": every version of `main` that has no tag is tagged on the commit
    where it first appeared.
+
+A change that only touches documentation, tests or other files that are not the
+plugin does not need a release: leave the version alone and add no changelog
+section, and merging it publishes nothing, since the workflow acts only when the
+version changes.
 
 The tool behind the workflow is `.github/scripts/release.py`. `notes`,
 `versions`, `pending` and `publish --dry-run` only read, and are safe to run in a

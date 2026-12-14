@@ -10,11 +10,12 @@
 Implements your issues one by one, unattended, on a single branch ready for
 review — on GitHub (ending in a pull request), or without it (see [Without GitHub](#without-github)).
 
-`issue-pilot` is a [Claude Code](https://claude.com/claude-code) plugin that
-turns a list of issues into working, tested code without you sitting in front of
-it. You describe each change as an issue (on GitHub, or as a markdown file in the
-project) and answer the questions it has once, at the start. A Claude Code run
-then implements the issues one after another — reading each one, writing the code
+`issue-pilot` is a plugin for [Claude Code](https://claude.com/product/claude-code),
+[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
+and [opencode](https://opencode.ai) that turns a list of issues into working,
+tested code without you sitting in front of it. You describe each change as an
+issue (on GitHub, or as a markdown file in the project) and answer the questions
+it has once, at the start. A run then implements the issues one after another — reading each one, writing the code
 and the tests, committing, commenting on the issue, and moving on to the next —
 and leaves everything on a single branch, ready for you to review. Your time goes
 into deciding what should be built and into reviewing the result, not into
@@ -24,13 +25,16 @@ Website: https://ingeotec.github.io/issue-pilot/ — a shorter introduction, wit
 use cases and a table comparing the plugin with Claude Code's plan mode.
 
 **Plan with one model, implement with another.** You write the plan with
-`/issue-pilot:plan`, in your ordinary Claude Code conversation, so it uses the
-model you have selected there — typically the most capable one, since planning is
-where the decisions are made and it is short. The implementation, started with
-`/issue-pilot:run`, does not use that model: every autonomous session always uses
-the `model` and `effort` named in `.issue-pilot.json` (`sonnet` and `high` by
-default). The most capable model is spent on the plan, and a more economical one
-on the long, unattended part.
+`/issue-pilot:plan`, in your ordinary conversation of whichever host you use, so
+it uses the model you have selected there — typically the most capable one, since
+planning is where the decisions are made and it is short. The implementation,
+started with `/issue-pilot:run`, does not use that model: every autonomous
+session always uses the model and effort that `.issue-pilot.json` names for the
+engine that runs it — `model` and `effort` for Claude Code (`sonnet` and `high`
+by default), `copilot_model` and `copilot_effort` for Copilot CLI,
+`opencode_model` and `opencode_effort` for opencode — and the engine can be a
+different CLI from the one you planned in (`--engine`). The most capable model is
+spent on the plan, and a more economical one on the long, unattended part.
 
 **How this differs from Claude Code's plan mode.** Claude Code already separates
 planning from doing, and a plan made in it can be carried out on a different
@@ -45,6 +49,21 @@ made, plan mode is the better tool. The website has the
 **It works for documents as well as code.** The only condition is a command that
 checks the work, the `test_command` in `.issue-pilot.json`: a LaTeX article that
 compiles, a Quarto book that renders, a site that builds.
+
+## Where it runs
+
+issue-pilot works in three hosts, and any of the three can also be the *engine*
+that runs the unattended sessions (see [Choosing the engine](#choosing-the-engine)).
+
+| Host | Installed with | Commands | Engine it selects by default | What guards the usage |
+|---|---|---|---|---|
+| [Claude Code](https://claude.com/product/claude-code) | [`/plugin install`](#claude-code), as a plugin, or as plain files | `/issue-pilot:plan` | `claude` | The 5-hour and weekly usage windows |
+| [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) | [`copilot plugin install`](#github-copilot-cli) | `/issue-pilot:plan` | `copilot` | The plan's monthly AI-credit budget |
+| [opencode](https://opencode.ai) | [`opencode plugin add`](#opencode), or plain files | `/issue-pilot/plan` | `opencode` | With the plugin, the Claude windows for `claude-agent` models; nothing for any other provider |
+
+This README writes the commands as `/issue-pilot:<name>`; in opencode they are
+spelled `/issue-pilot/<name>`, with a `/`. See [the usage guard](#the-usage-guard)
+for what each host measures.
 
 ## Where it works
 
@@ -74,8 +93,9 @@ about each other — a `#N` mention in either direction means they share a
 conversation, anything else starts clean. It is not a judgement the model makes
 mid-run, so it is the same every time and you can read it off the plan.
 
-**A long run has to survive its own sessions dying.** Under `claude -p`, ending
-a turn ends the process, and every background job with it. A session that ends
+**A long run has to survive its own sessions dying.** In a non-interactive
+session (`claude -p`, `copilot -p`, `opencode run`), ending a turn ends the
+process, and every background job with it. A session that ends
 its turn to "wait for the download to finish" takes finished, green,
 uncommitted work down with it. issue-pilot keeps the plan, the answers you gave up front,
 the per-issue status and the commits in a state file on disk, retries a session
@@ -83,15 +103,54 @@ that died mid-task by *continuing* it rather than restarting it, and tells apart
 a session that crashed from one that declared a real blocker — only the second
 stops the run.
 
-**A long run has to fit in your usage window.** A bundled hook measures your
-5-hour and weekly windows every few minutes. Over the 5-hour threshold it
-sleeps until the window resets, so the run pauses instead of hitting a hard
-limit mid-issue. The weekly window cannot be waited out, so over *its* threshold
-it halts the run cleanly and tells you when to come back.
+**A long run has to fit in your usage window.** A bundled hook measures what the
+run spends every few minutes. With Claude Code that is your 5-hour and weekly
+windows: over the 5-hour threshold it sleeps until the window resets, so the run
+pauses instead of hitting a hard limit mid-issue, and the weekly window cannot be
+waited out, so over *its* threshold it halts the run cleanly and tells you when
+to come back. With Copilot CLI it measures the plan's monthly AI-credit budget,
+and with opencode the same Claude windows when the model is a `claude-agent` one
+(any other provider has no reading); see [the usage guard](#the-usage-guard).
 
 ---
 
 ## Install
+
+Install it in the host you use: [Claude Code](#claude-code), [GitHub Copilot
+CLI](#github-copilot-cli) or [opencode](#opencode). The unattended run is
+executed by an engine (`claude`, `copilot` or `opencode`), which by default is the
+CLI you typed `/issue-pilot:run` in, so the requirements below say what each
+engine needs.
+
+**Requirements.** What every install needs: `git`, `python3` (3.10+, standard
+library only), `curl`, and the [GitHub CLI](https://cli.github.com) authenticated
+(`gh auth login`) unless the project uses no GitHub at all (`tracker` `local` and
+a `landing` other than `pull_request`). And the CLI of the engine that runs the
+sessions, on the machine that runs them:
+
+- **`claude`**: credentials that a `claude` started by the driver can find by
+  itself, because the driver launches one per issue. The ordinary way is to have
+  logged in with `claude` in a terminal on that machine (`claude login`), which
+  stores the login in the macOS Keychain, or in `~/.claude/.credentials.json`
+  elsewhere. On a machine where an interactive login is not practical (a remote,
+  ssh-only one), run `claude setup-token` once and export
+  `CLAUDE_CODE_OAUTH_TOKEN` (or set `ANTHROPIC_API_KEY`). A login that exists only
+  inside a running session is not enough, since the driver does not inherit that
+  session's token. The driver checks this before starting and stops with a message
+  naming these options if it finds none.
+- **`copilot`**: `copilot` on the `PATH`, and logged in. The driver checks that it
+  is installed, not that it is logged in: a session that cannot authenticate
+  changes nothing, and the run stops after two such sessions.
+- **`opencode`**: `opencode` on the `PATH` (or in `~/.opencode/bin`, where its
+  installer puts it), and a provider with a model behind it (`opencode models`
+  lists them). The driver checks that it is installed, not that a provider is
+  logged in. Its [Claude Agent provider](https://opencode.ai/docs/claude-agent)
+  runs the models through a Claude Code login on the same machine, and is not
+  required.
+
+### Claude Code
+
+A [Claude Code plugin](https://code.claude.com/docs/en/plugins/overview):
 
 ```
 /plugin marketplace add INGEOTEC/issue-pilot
@@ -123,25 +182,11 @@ cd issue-pilot
 ./install.sh --hook      # --hook also registers the usage guard
 ```
 
-**Requirements:** `git`, `python3` (3.10+, standard library only), `curl`, the
-[GitHub CLI](https://cli.github.com) authenticated (`gh auth login`) unless
-the project uses no GitHub at all (`tracker` `local` and a `landing` other than
-`pull_request`), and credentials that a `claude` started by the driver can find
-by itself, because the driver launches one per issue. The ordinary way is to
-have logged in with `claude` in a terminal on that machine (`claude login`),
-which stores the login in the macOS Keychain, or in `~/.claude/.credentials.json`
-elsewhere. On a machine where an interactive login is not practical (a remote,
-ssh-only one), run `claude setup-token` once and export
-`CLAUDE_CODE_OAUTH_TOKEN` (or set `ANTHROPIC_API_KEY`). A login that exists only
-inside a running session is not enough, since the driver does not inherit that
-session's token. The driver checks this before starting and stops with a message
-naming these options if it finds none.
-
 ### GitHub Copilot CLI
 
-issue-pilot's interactive commands also load in
-[GitHub Copilot CLI](https://docs.github.com/copilot/concepts/agents/about-copilot-cli).
-To try it from a clone, without installing anything:
+issue-pilot is also a [GitHub Copilot CLI plugin](https://docs.github.com/en/copilot/concepts/customizations/plugins):
+the same repository is its marketplace, and the commands keep their
+`/issue-pilot:<name>` names. To try it from a clone, without installing anything:
 
 ```bash
 git clone https://github.com/INGEOTEC/issue-pilot
@@ -155,22 +200,23 @@ copilot plugin marketplace add INGEOTEC/issue-pilot
 copilot plugin install issue-pilot@ingeotec
 ```
 
-What works there: the interactive commands (`/issue-pilot:plan`, `init`,
-`status`, `usage`, `fix`, `close`, `pr`, and the interactive half of `run`). The
-plugin's prompt hook tells Copilot where the plugin lives and repeats the
-refusals (an empty `/issue-pilot:plan`, say) as an instruction, because Copilot
-does not block a prompt the way Claude Code does. The autonomous run started
-from Copilot CLI is driven by `copilot` itself (see
-[Choosing the engine](#choosing-the-engine)), with its own model settings. What
-does not work yet: Copilot's Session and Weekly rate limits cannot be read in
-advance, so the usage guard protects a Copilot run's monthly AI-credit budget and
-recognises those limits only when they are hit (see
+What it does there: all eight commands (`/issue-pilot:plan`, `init`, `status`,
+`usage`, `fix`, `close`, `pr`, and `run`, whose asking half is interactive and
+whose doing half is the unattended run). The plugin's prompt hook tells Copilot
+where the plugin lives and repeats the refusals (an empty `/issue-pilot:plan`,
+say) as an instruction, because Copilot does not block a prompt the way Claude
+Code does. The autonomous run started from Copilot CLI is driven by `copilot`
+itself (see [Choosing the engine](#choosing-the-engine)), with its own model
+settings. The usage guard protects a Copilot run's monthly AI-credit budget; what
+it cannot do is read Copilot's Session and Weekly rate limits in advance, so it
+recognises those only when they are hit (see
 [the usage guard on Copilot CLI](#on-copilot-cli)).
 
 ### opencode
 
-[opencode](https://opencode.ai) has plugins of its own (JavaScript modules, which
-are not Claude Code's), and issue-pilot ships one: install it from this
+[opencode](https://opencode.ai) has [plugins](https://opencode.ai/docs/plugins) of
+its own (JavaScript modules, which are not Claude Code's), and issue-pilot ships
+one: install it from this
 repository, in any terminal, with no clone:
 
 ```bash
@@ -522,7 +568,7 @@ is harmless: `/issue-pilot:status` still answers. Set `"watch": false` in
 **Conversations are addressed by id.** Dependent issues and retries go back to
 the run's own conversation, recorded in the state — never to "the most recent
 conversation in this directory", which during a run is whichever one you opened
-last to look at the status. Opening Claude Code in the repository while a run is
+last to look at the status. Opening your CLI in the repository while a run is
 going is safe.
 
 **The branch starts from origin, always.** One branch for the whole run, named
@@ -554,10 +600,12 @@ that has moved or a behaviour another change already altered is caught in the
 one session that still has somebody to ask.
 
 **The model.** Every autonomous session runs on the model and effort level in
-`.issue-pilot.json` (`sonnet` and `high` by default), never on whatever the
-session that started the run happens to be using. With the Copilot engine the
-settings are `copilot_model` and `copilot_effort`, which `/issue-pilot:init` asks
-for when it finds Copilot CLI; see [Choosing the engine](#choosing-the-engine).
+`.issue-pilot.json` for its engine, never on whatever the session that started
+the run happens to be using: `model` and `effort` (`sonnet` and `high` by default)
+on the Claude engine, `copilot_model` and `copilot_effort` on the Copilot engine
+and `opencode_model` and `opencode_effort` on the opencode engine, which
+`/issue-pilot:init` asks for when it finds Copilot CLI or opencode; see
+[Choosing the engine](#choosing-the-engine).
 
 **Retries.** A session that ends without marking its issue done has almost never
 hit a blocker — it died mid-task. The driver resumes that same conversation, so
@@ -652,11 +700,15 @@ earlier fix of that kind is still pending or applied but not yet published
 
 **Logs.** The driver's own output goes to
 `~/.claude/issue-pilot/logs/<branch>/driver.log`, and every attempt is kept
-whole, with the exit status of `claude` at the end, in
+whole, with the exit status of the engine's CLI at the end, in
 `issue-<n>-attempt-<k>.log` next to it. Those are the first things to read when
 a run ends badly.
 
 ## The usage guard
+
+This section describes the guard as it works for Claude Code (and for the Claude
+windows wherever they are what a run spends); what differs on
+[Copilot CLI](#on-copilot-cli) and on [opencode](#on-opencode) follows it.
 
 Registered as a `PreToolUse` hook, so it is reached on every tool call, but it
 only measures once every five minutes. It reads every window the API reports,
@@ -1110,8 +1162,8 @@ scripts/issues_run.sh --fix                       # apply a pending review fix (
 The driver fast-forwards the local base branch to `origin/<base>` and cuts the
 run branch from it unless told `--from-head`; a base branch with unpushed
 commits stops it rather than being reset. Run from your own terminal
-with no `--notes`, it conducts the interview itself in an interactive `claude`
-session. `--detach` cannot: it has nobody to
+with no `--notes`, it conducts the interview itself in an interactive session of
+the engine's CLI. `--detach` cannot: it has nobody to
 ask, so it requires the answers up front or none at all.
 
 ## Closing the issues
@@ -1321,11 +1373,19 @@ run that works and one that stalls is almost always in the issue, so
 ## Developing
 
 ```bash
-python3 -m unittest discover -s tests -t tests
+python3 tests/run_parallel.py
 ```
 
-To try a working copy as a plugin, add the checkout itself as a marketplace and
-install from it:
+That runs the same tests as `python3 -m unittest discover -s tests -t tests`, in
+separate processes, one test class at a time per core; the standard-library
+command stays the one for a single file or test (see
+[CONTRIBUTING.md](CONTRIBUTING.md#running-the-tests)). The suite needs Node.js 22
+or newer on the `PATH`, because the tests of the opencode plugin run
+`opencode/index.js` under `node`; without it those tests fail, they are not
+skipped.
+
+To try a working copy as a plugin in Claude Code, add the checkout itself as a
+marketplace and install from it:
 
 ```
 /plugin marketplace add /path/to/issue-pilot
@@ -1341,11 +1401,14 @@ checkout are not live — and `/plugin update` only acts when the version in
 /plugin install issue-pilot@ingeotec
 ```
 
-and restart Claude Code.
+and restart Claude Code. In Copilot CLI, `copilot --plugin-dir /path/to/issue-pilot`
+loads the checkout as it is, with nothing installed (see
+[GitHub Copilot CLI](#github-copilot-cli)).
 
-No dependencies beyond the standard library: the tests run the real scripts
-against a throwaway git repository, a fake `gh` and a fake `curl`, so what is
-tested is the command lines that actually ship.
+The toolkit has no dependencies beyond the standard library, and Node.js is needed
+only to *develop* it, never to run it: the tests run the real scripts against a
+throwaway git repository, a fake `gh` and a fake `curl`, so what is tested is the
+command lines that actually ship.
 
 Releases are published by the `Release` workflow when a merged pull request
 changes the version; see [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
