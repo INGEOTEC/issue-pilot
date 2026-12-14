@@ -21,8 +21,10 @@ and leaves everything on a single branch, ready for you to review. Your time goe
 into deciding what should be built and into reviewing the result, not into
 supervising the work in between.
 
-Website: https://ingeotec.github.io/issue-pilot/ — a shorter introduction, with
-use cases and a table comparing the plugin with Claude Code's plan mode.
+Website: https://ingeotec.github.io/issue-pilot/ — the complete documentation,
+with the same content as this file organised in pages (install, usage, configuration,
+how a run behaves, the usage guard, working without GitHub), and also use cases
+and a table comparing the plugin with Claude Code's plan mode.
 
 **Plan with one model, implement with another.** You write the plan with
 `/issue-pilot:plan`, in your ordinary conversation of whichever host you use, so

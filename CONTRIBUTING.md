@@ -159,17 +159,30 @@ quarto render quarto     # writes quarto/_site/, which is not tracked
 quarto preview quarto
 ```
 
-A change to the install or command text of the README has to be mirrored in the
-site, and the two must say the same about each host (the site may be shorter,
-never different): `tests/test_website.py` checks the links, the install lines of
-the three hosts, that the home page and the README name the three hosts with
-their links, that the opencode spelling of the commands (`/issue-pilot/<name>`)
-is on the home page and the Usage page, that no file keeps a stale phrase (the old
-Copilot CLI link, a capitalised product name for opencode, a lead that makes
-issue-pilot a Claude Code plugin only, a claim about opencode's `question` tool
-that ignores the plugin), that the README anchors the site links to exist, and that every command in `commands/` is on the Usage page, but
-not the wording. Name the hosts as the rest of the documentation does: "Claude
-Code", "GitHub Copilot CLI" (then "Copilot CLI") and lower-case "opencode".
+The site is the complete documentation: a user must find everything on it and
+never be sent to the README. The README keeps the same content, since it is what
+GitHub shows, so a change to what the plugin does, to a setting, to an install or
+command line, or to what a host supports has to be made in both, and the two must
+say the same about each host (the site may be organised differently, never say
+something different). The reference pages are `quarto/pages/configuration.qmd`
+(settings and engines), `run.qmd` (how a run behaves, the driver's command line)
+and `usage-guard.qmd` (the guard on each host), listed under "Reference" in the
+navbar; give a heading an explicit `{#id}` when other pages link to it.
+
+`tests/test_website.py` checks: that the links between pages and their anchors
+exist; that no page or navbar entry points at the README or at a README anchor on
+GitHub, and that no page uses the word; that every setting in the README's
+Configuration table is on the configuration page and every `USAGE_GUARD_*` and
+`ISSUE_PILOT_*` variable the README names is somewhere on the site; that the
+reference pages are in the navbar; the install lines of the three hosts; that the
+home page and the README name the three hosts with their links; that the opencode
+spelling of the commands (`/issue-pilot/<name>`) is on the home page and the Usage
+page; that no file keeps a stale phrase (the old Copilot CLI link, a capitalised
+product name for opencode, a lead that makes issue-pilot a Claude Code plugin
+only, a claim about opencode's `question` tool that ignores the plugin); and that
+every command in `commands/` is on the Usage page. It does not check the wording.
+Name the hosts as the rest of the documentation does: "Claude Code", "GitHub
+Copilot CLI" (then "Copilot CLI") and lower-case "opencode".
 
 GitHub Pages is enabled once, by a maintainer:
 

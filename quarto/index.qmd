@@ -24,7 +24,7 @@ server of your own, or no remote at all works too. See
 
 issue-pilot works in three hosts, and any of the three can also be the *engine*
 that runs the unattended sessions (see [Choosing the
-engine](pages/usage.qmd#choosing-the-engine)).
+engine](pages/configuration.qmd#choosing-the-engine)).
 
 | Host | Installed with | Commands | Engine it selects by default | What guards the usage |
 |---|---|---|---|---|
@@ -34,7 +34,7 @@ engine](pages/usage.qmd#choosing-the-engine)).
 
 The pages write the commands as `/issue-pilot:<name>`; in opencode they are
 spelled `/issue-pilot/<name>`, with a `/`. See [the usage
-guard](pages/usage.qmd#usage) for what each host measures.
+guard](pages/usage-guard.qmd) for what each host measures.
 
 ## Design principles
 
@@ -87,7 +87,7 @@ resets, instead of failing in the middle of an issue; over the weekly one it hal
 the run cleanly and tells you when to come back. With Copilot CLI it is the plan's
 monthly AI-credit budget, and with opencode it is the same Claude windows when
 the model is a `claude-agent` one (any other provider has no reading). See
-[Usage](pages/usage.qmd#usage).
+[the usage guard](pages/usage-guard.qmd).
 :::
 ::: {.pillar}
 ### One branch and one pull request to review
@@ -215,5 +215,9 @@ Open a new opencode session, then, with a `/` where the others have a `:`:
 - [Without GitHub](pages/without-github.qmd): `tracker`, `landing`, issues as
   files, and notes written in the files.
 - [Use cases](pages/use-cases.qmd): how it is set up in real projects.
-- [Reference](https://github.com/INGEOTEC/issue-pilot#readme): the complete
-  README, including how a run behaves and the usage guard.
+- The reference:
+  [Configuration](pages/configuration.qmd), every setting and the choice of
+  engine;
+  [How a run behaves](pages/run.qmd), from the asking to the logs and the
+  driver's own command line;
+  [The usage guard](pages/usage-guard.qmd), what it measures on each host.

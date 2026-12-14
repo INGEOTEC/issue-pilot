@@ -1,0 +1,205 @@
+---
+title: "The usage guard"
+---
+
+A run is unattended for hours, so something has to watch what it spends. That is the usage guard: a bundled hook that measures what the run is consuming every few minutes and pauses or halts the run before a limit is hit. What it measures depends on the host and on the engine: the 5-hour and weekly usage windows on Claude Code, the plan's monthly AI-credit budget on GitHub Copilot CLI, and, on opencode, the same Claude windows when the model is a `claude-agent` one (every other provider has no reading). The guard on Claude Code is described first, since the others build on it; what differs on Copilot CLI and on opencode follows.
+
+## On Claude Code {#on-claude-code}
+
+Registered as a `PreToolUse` hook, so it is reached on every tool call, but it
+only measures once every five minutes. It reads every window the API reports,
+whatever it is called, rather than a hardcoded list, in one of two ways:
+
+- **`/api/oauth/usage`** — what the session's own `/usage` shows, and free: no
+  model request. It needs the `user:profile` scope, which a `claude login` token
+  has and a `claude setup-token` one does not.
+- **The `anthropic-ratelimit-unified-*` response headers** of one 1-token Haiku
+  request. It works with any token, which is why it stays: a setup-token (how a
+  remote, ssh-only machine is usually logged in) is refused by the endpoint
+  above.
+
+By default (`USAGE_GUARD_SOURCE=auto`) the first is tried and a 401, 403 or 429
+falls back to the second in the same run, so a machine only pays for the headers
+probe when it has to. The endpoint is then left alone: for a day after a 401/403
+(a token's scope does not change while it is the same token;
+`USAGE_GUARD_OAUTH_RETRY`), for its own `retry-after` after a 429. That record
+(`usage-guard.oauth-skip`) holds a time and a short fingerprint of the token,
+never the token, so logging in differently takes effect at once; it is kept
+apart from the backoff that a 429 from the headers probe itself causes
+(`usage-guard.backoff`), because one endpoint being refused says nothing about
+the other. Pinned to `oauth` there is no other reading, so a 429 from the usage
+endpoint is backed off in `usage-guard.backoff` like one from the headers probe.
+Both readings feed the same decision.
+
+The token comes from, in order: `CLAUDE_CODE_OAUTH_TOKEN`, an `export` of it in
+`~/.bashrc`, `~/.zshrc` or `~/.profile`, `~/.claude/.credentials.json`, and — on
+macOS only, when none of those has one — the `Claude Code-credentials` item of
+the Keychain that `claude login` writes. It uses whatever token is there and
+never refreshes or writes one back; a stale token is a 401, and the call goes
+through.
+
+What it does with a reading depends on how long the window is, decided from the
+reading itself:
+
+| Window | Over threshold |
+|---|---|
+| Resets within `USAGE_GUARD_MAX_WAIT` (the 5-hour one) | Sleeps until it resets. The session pauses; the run continues afterwards. |
+| Resets later than that (the weekly one) | Halts: blocks the call, writes a halt file, and the driver stops between issues. |
+
+Once halted, the sessions of an autonomous run are refused at their very next
+tool call rather than five minutes later; an interactive session is left alone,
+so you can still open Claude Code and look. Clear a halt with
+`usage-guard.sh --clear`.
+
+It must never break a session by accident, so any failure — no network, expired
+token, an unexpected payload — lets the tool call through.
+
+See it yourself at any time with `/issue-pilot:usage`. It takes a live reading
+and tells you, per window, how much is used, when it
+resets and what the guard would do about it. It is read-only: it never clears a
+halt, it prints the `--clear` command for you to run. The same thing outside
+Claude Code:
+
+```bash
+~/.claude/issue-pilot/lib/hooks/usage-guard.sh --check   # or the plugin's copy
+```
+
+`--check` prints exactly one JSON object, in every case, and always exits 0 —
+it never sleeps and never writes a halt:
+
+```json
+{
+  "source": "oauth_usage",
+  "thresholds": {"short": 70, "long": 90, "long_action": "halt", "max_wait": 21600},
+  "windows": [
+    {"window": "5h", "percent": 10, "seconds_until_reset": 3600,
+     "scope": "short", "verdict": "ok", "wait_seconds": 0}
+  ],
+  "halt": null,
+  "reason": null
+}
+```
+
+- `source` — `oauth_usage` or `headers`, whichever produced the reading, or
+  `null` when none did (for instance a 429).
+- `reason` — `null` when there is a reading; otherwise one sentence naming what
+  refused and the HTTP status (`usage endpoint rate limited (HTTP 429), retry in
+  2457s; headers probe answered HTTP 500`).
+- `windows` — every window the API named. From `/api/oauth/usage` they are
+  `5h`, `7d` and one `7d_<model>` per model-scoped weekly limit. `scope` is `long` for a window that
+  resets later than `max_wait`, `short` otherwise. `verdict` is `ok`, `wait`
+  (the hook would sleep `wait_seconds`), `halt`, `warn` or `ignore` (what
+  `USAGE_GUARD_LONG_ACTION` makes of a long window over its threshold).
+- `thresholds` — the limits the verdicts were reached under, following the
+  variables below.
+- `halt` — the text of a halt on record, or `null`.
+
+The verdict is produced by the same function the hook acts on, so `--check` is a
+dry run of the guard, not a second opinion about it. Without credentials it
+prints `{"error": ...}` instead, and the guard lets every call through.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `USAGE_GUARD_THRESHOLD` | `70` | Percent of a short window at which to start waiting. |
+| `USAGE_GUARD_LONG_THRESHOLD` | `90` | Percent of a long (weekly) window at which to halt. |
+| `USAGE_GUARD_LONG_ACTION` | `halt` | `halt`, `warn` or `ignore`. |
+| `USAGE_GUARD_SOURCE` | `auto` | `auto`, `headers`, `oauth` or `copilot`: which reading to take (see above). |
+| `USAGE_GUARD_GITHUB_API` | `https://api.github.com` | Base URL of the Copilot plan reading (tests, GitHub Enterprise). |
+| `ISSUE_PILOT_RATE_LIMIT_WAIT` | `1800` | Seconds the driver waits after a Copilot rate limit that is not the weekly or plan one. |
+| `ISSUE_PILOT_RATE_LIMIT_RETRIES` | `4` | Such waits on one issue before the run halts. |
+| `USAGE_GUARD_OAUTH_RETRY` | `86400` | Seconds to leave `/api/oauth/usage` alone after a 401/403 (a 429 uses its own `retry-after`). Only in `auto`. |
+| `USAGE_GUARD_INTERVAL` | `300` | Seconds between real measurements. |
+| `USAGE_GUARD_MAX_WAIT` | `21600` | Longest single sleep, and the line between a short and a long window. |
+| `USAGE_GUARD_MODEL` | `claude-haiku-4-5-20251001` | Model used for the probe. |
+
+## On Copilot CLI {#on-copilot-cli}
+
+A run on GitHub Copilot CLI (see [Choosing the engine](configuration.qmd#choosing-the-engine))
+spends the plan's AI credits, not Claude's windows, so the guard reads those
+instead: with `ISSUE_PILOT_ENGINE=copilot` (the driver sets it), or with no engine
+set and Copilot as the host (`USAGE_GUARD_SOURCE=copilot` pins it), it takes the
+plan's monthly budget as one more long window, called `plan`, from
+`GET /copilot_internal/user` — what `gh api /copilot_internal/user` reaches. The
+token is the first of `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` that
+is set, else `gh`'s own login; it is never on a command line or in the log. The
+window resets on the plan's billing date, so it is a long one: the same
+`USAGE_GUARD_LONG_THRESHOLD` (90%) and `USAGE_GUARD_LONG_ACTION` apply, and past
+the threshold the run is halted. The Claude code is not reached on this path, and
+no Claude credential is looked for. `--check` reports the source
+`copilot_plan`.
+
+A refusal reaches the model with its explanation: under Copilot exit 2 blocks the
+call but the model sees only the exit code, so the guard exits 0 and prints the
+JSON a Copilot hook can deny a call with (`permissionDecision: deny` and the
+explanation as its reason). Under Claude Code the refusal is the same exit 2 and
+stderr as before. The Copilot part lives in `hooks/usage-guard-copilot.sh`, read
+only on this path.
+
+What the driver adds on the Copilot engine:
+
+- **A cap per session**, if you want one: `copilot_max_credits` (30 or more) gives
+  every non-interactive session `--max-ai-credits`. It is soft — the response that
+  crosses it finishes, the next model call is blocked — and off by default, since
+  a cap that is too low kills a legitimate long issue.
+- **What each session spent**: every session writes `--usage-output-file` next to
+  its log, the driver prints the credits after it, and `/issue-pilot:status`
+  shows the run's total.
+- **Limits recognised when hit.** A session that ends with its issue unfinished
+  and a weekly rate limit or an exhausted plan at the end of its output (the last
+  200 lines) halts the run — a halt on record, exit 1, the issue still pending and
+  no attempt used; `--resume` continues once it is cleared. Any other rate limit
+  (the session limit, the limit for a model) waits `ISSUE_PILOT_RATE_LIMIT_WAIT`
+  seconds (1800) and resumes the same conversation, at most
+  `ISSUE_PILOT_RATE_LIMIT_RETRIES` times (4) on one issue, and then halts; a wait
+  is not an attempt.
+
+What it cannot do: Copilot's Session and Weekly rate limits cannot be read in
+advance — the CLI keeps them to itself — so they are only recognised once hit,
+by the messages above. The budget reading relies on an endpoint GitHub does not
+document; if it changes the guard has no reading and blocks nothing (`--check`
+says why). With `continueOnAutoMode` on in Copilot's own settings, Copilot may
+switch models on a rate limit instead of failing.
+
+## On opencode {#on-opencode}
+
+What guards a run on opencode depends on two things: whether the issue-pilot
+**plugin** is installed (see [opencode](install.qmd#opencode)), and which **provider** serves
+the model (`opencode_model`, `provider/model`):
+
+- **`claude-agent` models, with the plugin: the guard works.** Every call of a
+  `claude-agent/...` model is made by the local Claude Code on the Claude plan, so
+  the Claude usage windows are exactly what the run spends. The driver exports
+  `ISSUE_PILOT_OPENCODE_PROVIDER=claude-agent` for such a run, which is the
+  explicit signal `hooks/usage-guard.sh` needs to take the Claude reading on this
+  engine; the thresholds and settings are the ones of Claude Code
+  ([the usage guard](#on-claude-code)). The driver's check between issues
+  stops on a recorded halt as for a Claude run, `--check` and `/issue-pilot:usage`
+  read the windows, and the plugin's permission hook asks the guard before tool
+  calls of sessions it saw on a `claude-agent` model: it waits when the guard
+  waits (asynchronously, so other sessions keep being served) and refuses the call,
+  with the guard's message, when the guard halts. A guard that cannot run lets the
+  call through, as everywhere, and an answer of "fine" is remembered for 60
+  seconds so a process is not started per tool call.
+- **Every other provider (OpenCode Zen/Go, Copilot through opencode, a local
+  model, none set): no guard**, as before. With `ISSUE_PILOT_ENGINE=opencode` and
+  no such signal the guard stands aside: it blocks nothing, makes no request, and
+  `--check` says there is no reading for the engine. Which windows those sessions
+  spend is not something the guard can know.
+- **The plain-files install has no hooks at all**, so there the guard does not
+  run in sessions whatever the provider; the driver's check between issues still
+  works for a `claude-agent` run, since it is the driver's own.
+- **No recognition of a rate or usage limit**, with or without the plugin. A
+  session stopped by a limit is a session that changed nothing: the driver's
+  existing stop (two consecutive sessions that ended without changing anything)
+  reports it, the issue stays pending, and `--resume` continues once the limit is
+  gone. A usage halt recorded by another engine does not stop a run on a model
+  that is not a `claude-agent` one.
+- **The plugin finds the sessions of a run through marker files.** Before each
+  non-interactive session the driver writes
+  `$ISSUE_PILOT_HOME/opencode-sessions/<session id>` (`~/.claude/issue-pilot/...`
+  by default), holding the provider of the run's model; the plugin runs in
+  opencode's server, which does not share the driver's environment, and the
+  session id is the one thing both know. The driver removes its own when the run
+  ends normally, and any older than 30 days is pruned when a new one is written.
+  If you move `ISSUE_PILOT_HOME`, the server needs the same variable in its
+  environment, or the plugin will not recognise the run's sessions.

@@ -62,6 +62,25 @@ def documentation_files():
     return [ROOT / "README.md", ROOT / "CONTRIBUTING.md", *qmd_files()]
 
 
+def anchors_of(path):
+    """The anchors a .qmd page has: explicit {#id}s and the slug of every heading (code blocks skipped)."""
+    anchors, in_code = set(), False
+    for line in path.read_text().splitlines():
+        if line.startswith("```"):
+            in_code = not in_code
+            continue
+        match = re.match(r"^#{1,6} (.*)$", line)
+        if in_code or not match:
+            continue
+        title = match.group(1)
+        explicit = re.search(r"\{#([A-Za-z0-9_-]+)\}\s*$", title)
+        if explicit:
+            anchors.add(explicit.group(1))
+            title = title[:explicit.start()]
+        anchors.add(github_slug(title))
+    return anchors
+
+
 def github_slug(heading):
     """GitHub's anchor for a heading: lower case, punctuation other than - removed, spaces to -."""
     slug = heading.strip().lower()
@@ -183,7 +202,8 @@ class QuartoContentTests(unittest.TestCase):
                 self.assertIn(OPENCODE_PLUGIN_COMMANDS[1], uninstall)
 
     def test_the_pages_say_what_the_opencode_hooks_do_and_for_which_providers(self):
-        for path in (ROOT / "README.md", QUARTO / "pages" / "usage.qmd", QUARTO / "pages" / "install.qmd"):
+        # The guard's description moved from usage.qmd to usage-guard.qmd (review fix-1).
+        for path in (ROOT / "README.md", QUARTO / "pages" / "usage-guard.qmd", QUARTO / "pages" / "install.qmd"):
             text = re.sub(r"\s+", " ", path.read_text())
             with self.subTest(file=path.name):
                 self.assertIn("claude-agent", text)
@@ -208,27 +228,36 @@ class QuartoContentTests(unittest.TestCase):
                               "so issue-pilot goes in as plain files"):
                     self.assertNotIn(stale, text)
 
-    def test_the_settings_of_the_opencode_engine_are_in_the_readme_and_the_usage_page(self):
+    def test_the_settings_of_the_opencode_engine_are_in_the_readme_and_the_configuration_page(self):
+        # The engine's description moved from usage.qmd to configuration.qmd (review fix-1).
         for name, text in (("README.md", (ROOT / "README.md").read_text()),
-                           ("usage.qmd", (QUARTO / "pages" / "usage.qmd").read_text())):
+                           ("configuration.qmd", (QUARTO / "pages" / "configuration.qmd").read_text())):
             for needle in ("opencode_model", "opencode_effort", "ISSUE_PILOT_OPENCODE_MODEL",
-                           "ISSUE_PILOT_OPENCODE_EFFORT", "--engine opencode", "On opencode",
+                           "ISSUE_PILOT_OPENCODE_EFFORT", "--engine opencode",
                            "opencode_standalone", "ISSUE_PILOT_OPENCODE_STANDALONE"):
                 with self.subTest(file=name, needle=needle):
                     self.assertIn(needle, text)
+        # "On opencode" is the guard's section: the README's heading, the site's usage-guard page.
+        self.assertIn("On opencode", (ROOT / "README.md").read_text())
+        self.assertIn("## On opencode", (QUARTO / "pages" / "usage-guard.qmd").read_text())
 
     def test_the_readme_no_longer_says_standalone_is_passed_by_default(self):
         text = (ROOT / "README.md").read_text()
         self.assertNotIn("--auto --standalone", text)
         self.assertNotIn("were not re-measured", text)
 
-    def test_the_opencode_anchors_the_pages_link_to_exist_in_the_readme(self):
+    def test_the_opencode_anchors_exist_on_the_site_and_the_readme_keeps_its_headings(self):
+        # The pages used to link to the README's headings; they now link to the site's
+        # own anchors (review fix-1). The README keeps the headings, which are its content.
         readme = (ROOT / "README.md").read_text()
         for heading in ("### On opencode", "#### opencode as the engine"):
             self.assertIn(heading + "\n", readme)
-        links = (QUARTO / "pages" / "usage.qmd").read_text() + (QUARTO / "pages" / "install.qmd").read_text()
-        for anchor in ("#on-opencode", "#opencode-as-the-engine"):
-            self.assertIn(anchor, links)
+        site = {name: anchors_of(QUARTO / "pages" / name) for name in ("usage-guard.qmd", "configuration.qmd")}
+        self.assertIn("on-opencode", site["usage-guard.qmd"])
+        self.assertIn("opencode-as-the-engine", site["configuration.qmd"])
+        links = "".join(path.read_text() for path in qmd_files())
+        for target in ("usage-guard.qmd#on-opencode", "configuration.qmd#opencode-as-the-engine"):
+            self.assertIn(target, links)
 
     def test_every_command_is_on_the_usage_page(self):
         text = (QUARTO / "pages" / "usage.qmd").read_text()
@@ -317,31 +346,19 @@ class ThreeHostsTests(unittest.TestCase):
                 for match in re.finditer(r"\bopencode\b", text, re.I):
                     self.assertFalse(text[match.start():].startswith("Opencode"), match.group(0))
 
-    def test_every_readme_anchor_the_site_links_to_is_a_heading_of_the_readme(self):
-        headings = set()
-        in_code = False
-        for line in (ROOT / "README.md").read_text().splitlines():
-            if line.startswith("```"):
-                in_code = not in_code
-            elif not in_code and re.match(r"^#{1,6} ", line):
-                headings.add(github_slug(line.lstrip("#")))
+    def test_every_link_between_pages_points_at_an_anchor_that_exists(self):
         checked = 0
         for page in qmd_files():
-            for anchor in re.findall(r"https://github\.com/INGEOTEC/issue-pilot#([A-Za-z0-9_-]+)", page.read_text()):
-                if anchor == "readme":  # GitHub's own anchor for the rendered README
+            for target in re.findall(r"\]\(([^)\s]+)\)", page.read_text()):
+                if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target) or "#" not in target:
                     continue
+                path, anchor = target.split("#", 1)
+                destination = (page.parent / path) if path else page
                 checked += 1
-                with self.subTest(page=page.name, anchor=anchor):
-                    self.assertIn(anchor, headings)
+                with self.subTest(page=str(page.relative_to(ROOT)), target=target):
+                    self.assertTrue(destination.is_file(), target)
+                    self.assertIn(anchor, anchors_of(destination))
         self.assertGreater(checked, 0)
-
-    def test_the_site_anchors_into_the_install_page_exist(self):
-        install = (QUARTO / "pages" / "install.qmd").read_text()
-        headings = {github_slug(h) for h in re.findall(r"^#{1,6} (.+?)(?: \{#.*\})?$", install, re.M)}
-        for page in qmd_files():
-            for anchor in re.findall(r"install\.qmd#([A-Za-z0-9_-]+)", page.read_text()):
-                with self.subTest(page=page.name, anchor=anchor):
-                    self.assertIn(anchor, headings)
 
     def test_requirements_say_what_each_engine_needs(self):
         for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
@@ -357,6 +374,49 @@ class ThreeHostsTests(unittest.TestCase):
         self.assertIn(command, (ROOT / "CONTRIBUTING.md").read_text())
         self.assertIn(command, developing)
         self.assertIn("Node.js", developing)
+
+
+REFERENCE_PAGES = ("pages/configuration.qmd", "pages/run.qmd", "pages/usage-guard.qmd")
+
+
+class SelfContainedSiteTests(unittest.TestCase):
+    """The site is the complete documentation: nothing in it sends the reader to the README (review fix-1)."""
+
+    def test_no_page_and_no_navbar_entry_points_at_the_readme(self):
+        for path in (*qmd_files(), QUARTO / "_quarto.yml"):
+            text = path.read_text()
+            with self.subTest(file=str(path.relative_to(ROOT))):
+                self.assertNotIn("INGEOTEC/issue-pilot#", text)
+                self.assertIsNone(re.search(r"/blob/\S*README", text, re.I))
+                if path.suffix == ".qmd":
+                    self.assertIsNone(re.search(r"readme", text, re.I))
+
+    def test_the_reference_pages_exist_and_are_in_the_navbar(self):
+        config = (QUARTO / "_quarto.yml").read_text()
+        for page in REFERENCE_PAGES:
+            with self.subTest(page=page):
+                self.assertTrue((QUARTO / page).is_file())
+                self.assertRegex(config, r"href:\s*" + re.escape(page))
+        self.assertRegex(config, r"text:\s*Reference\n\s*menu:")
+
+    def test_every_setting_of_the_readme_table_is_on_the_configuration_page(self):
+        readme = (ROOT / "README.md").read_text()
+        table = re.search(r"^\| Setting \| Default \| Meaning \|\n(.*?)\n\n", readme, re.M | re.S).group(1)
+        keys = re.findall(r"^\| `([a-z_]+)` \|", table, re.M)
+        self.assertGreater(len(keys), 15)
+        page = (QUARTO / "pages" / "configuration.qmd").read_text()
+        for key in keys:
+            with self.subTest(key=key):
+                self.assertIn("`%s`" % key, page)
+
+    def test_every_variable_the_readme_names_is_somewhere_on_the_site(self):
+        readme = (ROOT / "README.md").read_text()
+        names = set(re.findall(r"\b(?:USAGE_GUARD|ISSUE_PILOT)_[A-Z0-9_]*[A-Z0-9]\b", readme))
+        self.assertGreater(len(names), 10)
+        site = "".join(path.read_text() for path in qmd_files())
+        for name in sorted(names):
+            with self.subTest(name=name):
+                self.assertIn(name, site)
 
 
 LOGO = QUARTO / "logo"
