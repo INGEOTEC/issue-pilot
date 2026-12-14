@@ -23,8 +23,14 @@ website:
         text: Without GitHub
       - href: pages/use-cases.qmd
         text: Use cases
-      - href: https://github.com/INGEOTEC/issue-pilot#readme
-        text: Reference
+      - text: Reference
+        menu:
+          - href: pages/configuration.qmd
+            text: Configuration
+          - href: pages/run.qmd
+            text: How a run behaves
+          - href: pages/usage-guard.qmd
+            text: The usage guard
     right:
       - icon: github
         href: https://github.com/INGEOTEC/issue-pilot

@@ -1,0 +1,201 @@
+---
+title: "How a run behaves"
+---
+
+What happens between `/issue-pilot:run` and the end of a run: the asking, the detached driver, the branch, retries, blockers, resuming, review fixes, notes with no run, logs, and the driver's command line for the times you want it directly.
+
+**All the asking happens before the run starts.** Everything after it has nobody
+to answer, so `/issue-pilot:run` reads every issue in the list, reads
+`CLAUDE.md` and the code, and asks all of its questions at once, in the session
+you are sitting in. The answers go to a file and are passed to every autonomous
+session as `--notes` — they are the only thing that survives the clearing between
+issues. The file is `state/notes/<slug>-<branch>.txt`, per repository (the slug is
+the one in the run state's name); `pilot_config.py notes-file --fresh <issues>`
+prints that path after emptying it, so a file left by an earlier run, in this
+repository or another, is never mistaken for this run's. `--fresh` also removes
+the old-format `state/issues-notes-*.txt` files, and nothing else.
+
+**The run itself is detached.** It is started with `--detach`, in a session of
+its own, so it outlives both the tool call that started it and the conversation
+it was started from. It returns once the driver has initialised the run (the
+state file is this run's, so a `wait` or a status started right after cannot
+read the previous run's) and fails, with the tail of the log, if the driver dies
+first; it stops waiting after `ISSUE_PILOT_DETACH_TIMEOUT` seconds (120 by
+default, `0` to not wait) and says the driver is still starting. You get the
+branch and a log path back, and follow it with `/issue-pilot:status`. The driver
+launched is recorded in `state/issues-driver-<slug>.json`, which is what `wait`,
+`quick` and `report` look at. Started from a terminal instead, the
+driver can conduct the interview itself; that is the only path that needs a TTY.
+
+**The conversation is told when the run stops.** Right after detaching,
+`/issue-pilot:run` and `/issue-pilot:fix` start `issues_state.py wait` as a
+background command. It checks once a minute whether the driver is still alive
+and costs no model turns while it is; when the driver stops, it sends a desktop
+notification (`notify-send`, or `osascript` on macOS, when either is there) and
+the conversation is woken up once, with the full report, to say what finished or
+what blocked. If the conversation is closed first, the wait dies with it, which
+is harmless: `/issue-pilot:status` still answers. Set `"watch": false` in
+`.issue-pilot.json`, or `ISSUE_PILOT_WATCH=0`, to turn it off.
+
+**Conversations are addressed by id.** Dependent issues and retries go back to
+the run's own conversation, recorded in the state — never to "the most recent
+conversation in this directory", which during a run is whichever one you opened
+last to look at the status. Opening your CLI in the repository while a run is
+going is safe.
+
+**The branch starts from origin, always.** One branch for the whole run, named
+from the issue list (`issues-165-166-170`), cut by the driver right before the
+first issue from the base branch **as it is on origin**: the base branch is
+checked out, fetched and fast-forwarded first, every time. Whatever you had
+checked out does not come into it. A local base branch with commits origin does
+not have stops the run rather than being reset — those are somebody's unpushed
+work — and the driver lists them. `--from-head` is the deliberate exception.
+Never one branch per issue, and never a pull request per issue.
+
+**And you stay on it.** When the run finishes — and after a `--resume` or a
+`--fix` — the driver leaves the run branch checked out: the next step is
+reviewing the work, and that is where it is. `/issue-pilot:pr` is what goes back
+to the base branch, after opening the pull request or landing the run (with
+`--pr`, the driver only does so once either is recorded; a failed one leaves you
+on the work),
+and `/issue-pilot:close` pulls the merge and deletes the local run branch once
+everything on it is on origin. A run that stops early — a blocker, a session
+that kept dying — stays on its branch too, where the unfinished work is.
+
+**Planning happens on the same code, and the issue remembers which.**
+`/issue-pilot:plan` puts the repository on the base branch at origin's
+tip before it reads anything — not on the feature branch you happened to be on
+— and ends the issue with the commit the plan was read against. Days later,
+`/issue-pilot:run` reads that commit back and lists what has landed on the
+base branch since, and which files it touched, so a plan that names a file
+that has moved or a behaviour another change already altered is caught in the
+one session that still has somebody to ask.
+
+**The model.** Every autonomous session runs on the model and effort level in
+`.issue-pilot.json` for its engine, never on whatever the session that started
+the run happens to be using: `model` and `effort` (`sonnet` and `high` by default)
+on the Claude engine, `copilot_model` and `copilot_effort` on the Copilot engine
+and `opencode_model` and `opencode_effort` on the opencode engine, which
+`/issue-pilot:init` asks for when it finds Copilot CLI or opencode; see
+[Choosing the engine](configuration.qmd#choosing-the-engine).
+
+**Retries.** A session that ends without marking its issue done has almost never
+hit a blocker — it died mid-task. The driver resumes that same conversation, so
+it picks up its own context and whatever is already on disk, up to
+`max_attempts` times. It gives up early if two consecutive attempts leave the
+working tree byte-identical: more sessions will not help.
+
+**Blocking is explicit.** A session that finds a real blocker calls
+`issues_state.py block`. *That* stops the run, without retries, with the commits
+of the issues that did finish left intact, nothing landed and no pull request
+opened. Ending a
+turn quietly is not a way to give up.
+
+**Resuming.** `issues_run.sh --resume` reopens the blocked issue and hands it out
+again — one retry per invocation, so a persistently failing issue still stops the
+run instead of looping. It does not ask the questions again: the answers
+are already in the state.
+
+**Review fixes.** Between a finished run and `/issue-pilot:pr` there is
+usually a review of the branch. A finding from it is not an issue of its own — it
+is not necessarily about any one of the run's issues, and pinning it on one
+arbitrarily loses the rest — so `/issue-pilot:fix <what you found>` records it
+as a plan item of its own (`fix-1`, `fix-2`, ...) directly in the run state,
+and `issues_run.sh --fix` applies it on the same branch, retried and blocked
+exactly like an issue. It names the issues it corrects when that is obvious
+from the review, and starts a clean conversation when it does not — the same
+deterministic rule `issues_plan.py` uses for issues. It lands with the run
+(in the same pull request, in its own section, with no `Closes`, when the run
+ends in one; there is no issue to close). A finished run's state refuses to be started over with the same issue
+list precisely so this is the way back in, not a rerun.
+
+**No planning while a run is open.** `/issue-pilot:plan` checks out the base
+branch and writes the plan against code that does not have the work of a run
+waiting on its own branch (or, with a driver still running, checks out another
+branch under it). So while a run has a state and has not landed — no pull
+request, merge, push or branch recorded — a hook refuses the plan, with text or
+`--update <n>`, names the run's branch and points at `/issue-pilot:fix` (to add
+to a finished run), `/issue-pilot:pr` (to land it, and plan afterwards) or
+`/issue-pilot:status` (while it is under way). `/issue-pilot:plan --force <text>`
+goes past it, for planning something unrelated on purpose or when the run was
+abandoned; `--force` alone is still an empty request. The hook reads one file,
+uses no network, and on any doubt lets the plan through; a run with an open
+pull request does not block planning, because `/issue-pilot:pr` already put the
+repository back on the base branch. Only `plan` is gated.
+
+**Fixing a pull request whose CI fails.** `/issue-pilot:fix` is also accepted
+after the pull request is open, but only when GitHub reports it open, at the
+commit the run branch is at, with at least one failing check — not because a
+review asked for changes, and not for an open pull request with nothing failing.
+That is decided by code (`issues_state.py fix-gate`, which `/issue-pilot:fix`
+runs first and obeys), never by the model reading the command. The failing
+checks and the tail of each failed log (150 lines, 5 jobs) are attached to the
+fix by code, so the unattended session is given the failure. When
+`issues_run.sh --fix` has applied it, the driver pushes the run branch to
+`origin` (never forced), posts one comment on the pull request naming the fix,
+its commit and the checks it addressed, and returns to the base branch; it does
+not wait for the new checks, and if they fail again that is another
+`/issue-pilot:fix`. A failed push or comment leaves you on the run branch;
+`issues_run.sh --fix` again retries only that. The same publishing happens when
+a blocked fix is finished with `issues_run.sh --resume`, and `status` says
+`issues_run.sh --fix` is the next step while a done fix is waiting to be
+published.
+
+**Notes with no run: standalone fix runs.** A fix with text always corrects a run,
+so there has to have been a plan and a run before it: with no run state, a run
+that landed with `merge`, `push` or `branch`, or a pull request that is merged or
+closed, `/issue-pilot:fix <text>` is refused (by the hook, or by `fix-gate`) and
+`/issue-pilot:plan` is the way to start work. The one way in with no open run is
+an empty `/issue-pilot:fix` in a project that sets `notes_marker` (see
+[Notes in the files](without-github.qmd#notes-in-the-files)): it syncs the base branch, finds the
+notes in it and starts a **standalone fix run**, a run with no issues, only
+fixes, which records the fix as `fix-1` on a new branch
+(`<branch_prefix>-fix-<UTC timestamp>`, for example `issues-fix-20261129-180255`)
+that the same driver applies. More `/issue-pilot:fix` calls accumulate on that
+branch, and `/issue-pilot:pr` lands it the way the project is configured; it does
+not land by itself, so there is a review step, and several fixes can land
+together. Nothing is created in the tracker. "A request from notes" is told to the
+code by an internal flag, `--notes`, that `commands/fix.md` passes to
+`fix-gate` and `fix-add` (you never type it); `fix-add --notes` writes nothing
+unless the marker is set and a note exists at the commit the fix starts from, and
+`fix-gate --notes` refuses a pull request with failing checks, which needs the
+finding in words.
+
+`/issue-pilot:fix` with no text is refused before the model sees it, unless the
+project sets `notes_marker`; with text and no run it is refused too. Whether a
+fix is accepted is decided by `fix-gate`, which refuses it, with the
+reason, when an issue of the run is not done, the run is blocked, or the run's
+pull request is open but has checks still running, has none failing, has none at
+all, is at another commit than the local run branch, `gh` cannot answer, or an
+earlier fix of that kind is still pending or applied but not yet published
+(`issues_run.sh --fix` publishes it; do not push by hand).
+
+**Logs.** The driver's own output goes to
+`~/.claude/issue-pilot/logs/<branch>/driver.log`, and every attempt is kept
+whole, with the exit status of the engine's CLI at the end, in
+`issue-<n>-attempt-<k>.log` next to it. Those are the first things to read when
+a run ends badly.
+
+
+## The driver's own command line {#driver}
+
+The driver underneath, for the times you want it directly:
+
+```bash
+scripts/issues_run.sh 165 166 170                 # interview here, then run
+scripts/issues_run.sh --from-head 165             # cut the branch from HEAD, not origin
+scripts/issues_run.sh --notes-file notes.txt 165  # answers gathered elsewhere
+scripts/issues_run.sh --no-interview 165          # no questions at all
+scripts/issues_run.sh --detach --no-interview 165 # run in the background
+scripts/issues_run.sh --plan-only 165 166 170     # show the plan, touch nothing
+scripts/issues_run.sh --pr 165 166                # finish the run too (pull request or landing)
+scripts/issues_run.sh --resume                    # retry the blocked issue
+scripts/issues_run.sh --fix                       # apply a pending review fix (issues_state.py fix-add); a pull-request fix is then pushed and commented
+```
+
+The driver fast-forwards the local base branch to `origin/<base>` and cuts the
+run branch from it unless told `--from-head`; a base branch with unpushed
+commits stops it rather than being reset. Run from your own terminal
+with no `--notes`, it conducts the interview itself in an interactive session of
+the engine's CLI. `--detach` cannot: it has nobody to
+ask, so it requires the answers up front or none at all.

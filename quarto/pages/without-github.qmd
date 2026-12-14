@@ -38,8 +38,8 @@ default branch to ask for, and `gh` is not needed.
 
 ## Local issues
 
-One file per issue, `issues/NNNN-<slug>.md`, the number zero-padded to four digits.
-The file is the issue's whole history, comments included:
+One file per issue, `issues/NNNN-<slug>.md`, the number zero-padded to four
+digits. The file is the issue's whole history, comments included:
 
 ```markdown
 ---
@@ -58,74 +58,111 @@ The body, in markdown.
 The first comment.
 ```
 
-The header is plain `key: value` lines, with no YAML, and the marker is an HTML
-comment so markdown renderers hide it. A file you write by hand, with no header at
-all, is accepted: its number is the leading digits of its name, its title the first
-`# ` heading, and it is open. `#N` mentions between issues decide which of them
-share a conversation exactly as on GitHub. Closed issues stay where they are with
-`state: closed`.
+The header is plain `key: value` lines (no YAML), the marker is an HTML comment
+so markdown renderers hide it. A file you write by hand, with no header at all, is
+accepted: its number is the leading digits of its name, its title the first `# `
+heading, and it is open. `#N` mentions between issues decide which of them share a
+conversation exactly as on GitHub. Closed issues stay where they are with
+`state: closed`. Issues are closed when the run lands (`/issue-pilot:close` has
+nothing to do); everything goes through `scripts/issues_tracker.py`, which you can
+also call yourself (`view`, `list`, `create`, `comment`, `close`).
 
 ## Versioned or ignored
 
 `/issue-pilot:init` asks, separately for `.issue-pilot.json` and for the issues
 directory, whether each is **versioned** in the project's git or **ignored**.
-Ignoring uses `.git/info/exclude`, the clone-local ignore file, so choosing it
-changes nothing in the repository.
+Ignoring uses `.git/info/exclude`, the clone-local ignore file: unlike
+`.gitignore` it is not a versioned file, so choosing it changes nothing in the
+repository.
 
 - **Versioned** is shared and travels with the repository, but it is a visible
-  commit on the base branch. In an Overleaf project every versioned file shows up
-  in everybody's file tree.
+  commit on the base branch: `/issue-pilot:plan` commits and pushes every new
+  issue there, and the landing commits the closed ones. In an Overleaf project
+  every versioned file shows up in everybody's file tree.
 - **Ignored** leaves no trace, but exists only in this clone and has to be
   recreated in the next. Without GitHub this is the recommendation.
+
+To switch later, by hand: to ignore something that is versioned,
+`git rm -r --cached <path>`, commit, then
+`python3 scripts/pilot_config.py exclude <path>`; to version something ignored,
+delete its line from `.git/info/exclude` and `git add` it. `pilot_config.py
+tracking <path>` says which one a path is right now.
 
 ## A walkthrough: an Overleaf project
 
 1. Clone the project from Overleaf (`git clone https://git.overleaf.com/<id>`).
 2. `/issue-pilot:init`: local issues, landing `merge`, and both the configuration
    and the issues ignored. Nothing is committed.
-3. `/issue-pilot:plan make the introduction shorter` writes `issues/0001-...md`, in
-   this clone only.
+3. `/issue-pilot:plan make the introduction shorter` writes `issues/0001-...md`,
+   in this clone only.
 4. `/issue-pilot:run 1` implements it on a branch, unattended.
-5. `/issue-pilot:pr` merges the base into the branch if someone edited the document
-   meanwhile, runs the tests, pushes the branch as the base, and closes the issue.
+5. `/issue-pilot:pr` merges the base into the branch if someone edited the
+   document meanwhile, runs the tests, pushes the branch as the base, and closes
+   the issue.
 
 What arrives in Overleaf is the commits of the run on the document's history, and
 nothing else.
 
-## Notes in the files
+With a `notes_marker` there is a shorter loop, with no issue at all: set
+`notes_marker` in `.issue-pilot.json`, leave notes in the document on Overleaf
+(`\COMMENT{...}`), run `/issue-pilot:fix` with nothing after it (it syncs the base,
+so what was edited on Overleaf comes in), review the branch, and `/issue-pilot:pr`.
+Run `/issue-pilot:fix` again to attend more notes on the same branch before
+landing. A small edit described in words, with no run, goes through
+`/issue-pilot:plan` as above. See [Notes in the files](#notes-in-the-files).
 
-A request is often already written where it applies: while editing a document, on
-Overleaf say, the author leaves `\COMMENT{separate this paragraph in two}` next to
-the text, or a programmer leaves a note in a comment of the code. A project can tell
+## Notes in the files {#notes-in-the-files}
+
+A request is often already written where it applies: while editing a document
+(on Overleaf, say) the author leaves `\COMMENT{separate this paragraph in two}`
+next to the text, or a programmer leaves a note in a comment of the code. Typing
+it again as the argument of `/issue-pilot:fix` would be redundant, and an empty
+`/issue-pilot:fix` is refused on purpose (a fix is recorded from what you say, not
+from a guess). A note in a file *is* something you said, so a project can tell
 issue-pilot what a note looks like:
 
 ```json
 { "notes_marker": "\\COMMENT{" }
 ```
 
-The marker is a **literal string**, matched line by line in every tracked text file,
-with no knowledge of LaTeX or of any other syntax, so it works the same in a LaTeX
-document, a Quarto or Markdown one, or a program. Including the opening brace is
-what keeps a LaTeX definition line (`\newcommand{\COMMENT}[1]{...}`) from counting
-as a note.
+The marker is a **literal string**, matched line by line in every tracked text
+file, with no knowledge of LaTeX or of any other syntax, so it works the same in a
+LaTeX document, a Quarto or Markdown one, or a program. A note is the marker
+followed by the request, written wherever the file's own syntax allows text. In a
+Quarto document (`report.qmd`) both of these are found:
 
-With the marker set, `/issue-pilot:fix` needs no text. The command syncs the base
-branch, so what was edited on Overleaf comes in, lists the notes, takes them as the
-request, attends each one and deletes the note's call. It stops there, saying so,
-when there is no note.
+````markdown
+The effect is small. \COMMENT{say how small, with the interval}
 
-That gives a shorter loop, with no issue at all:
+```{{r}}
+# \COMMENT{use a log scale}
+plot(x, y)
+```
+````
 
-1. Set `notes_marker` in `.issue-pilot.json`.
-2. Leave notes in the document on Overleaf (`\COMMENT{...}`).
-3. Run `/issue-pilot:fix` with nothing after it.
-4. Review the branch, and run `/issue-pilot:pr`.
-
-Run `/issue-pilot:fix` again to attend more notes on the same branch before
-landing. When there is no open run, an empty `/issue-pilot:fix` starts a **standalone
-fix run**: a run with no issues, only fixes, on a branch of its own. The details
-are in the
-[README](https://github.com/INGEOTEC/issue-pilot#notes-in-the-files).
+Including the opening brace is what keeps a LaTeX definition line
+(`\newcommand{\COMMENT}[1]{...}`) from counting as a note. With
+the marker set, an empty `/issue-pilot:fix` reaches the command without anything
+being looked for first: the notes are typically still on the remote when you type
+it, and a hook must not fetch. The command then syncs the base branch, lists the
+notes (`scripts/notes_scan.py list`, which reads the tracked files of the branch
+it will work on), takes them as the request, attends each one and deletes the
+note's call, keeping the marker's definition. It stops there, saying so, when
+there is no note. With text, the text is the request (and needs a run to correct) and the
+notes are left alone unless the text refers to them. `.issue-pilot.json` and, with
+the local tracker, everything under `issues_dir` are not scanned, because they
+quote the marker without being notes; neither are untracked or binary files. With
+no marker an empty `/issue-pilot:fix` is refused exactly as before, by the hook
+(as it is when the configuration cannot be read); with a marker and no note it is
+refused by the command, after the sync. `/issue-pilot:plan` with no text always is
+refused. `/issue-pilot:init` always asks whether to turn it on. It recommends a
+marker when it finds one: a project that defines a LaTeX note macro
+(`\newcommand{\COMMENT}`, and the same with `\TODO`, `\NOTE` or `\FIXME`, in a
+tracked `.tex`, `.sty` or `.cls` file), or else notes already in use in any
+tracked file (`\COMMENT{`, `\TODO{`, `\NOTE{` or `\FIXME{`); exactly one name
+found, else nothing is found. When it finds nothing, "No" is the recommended
+answer and `\COMMENT{` is offered as the conventional marker. For any other
+convention, set `notes_marker` by hand.
 
 ## Not supported
 

@@ -40,8 +40,52 @@ OPENCODE_PLUGIN_COMMANDS = [
 ]
 
 
+# The three hosts, as the documentation names and links them (issue 77). Claude Code
+# has two addresses: the old one redirects to the product page and may stay.
+HOST_LINKS = {
+    "Claude Code": ("https://claude.com/claude-code", "https://claude.com/product/claude-code"),
+    "GitHub Copilot CLI": ("https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli",),
+    "opencode": ("https://opencode.ai",),
+}
+HOST_INSTALL_LINES = [
+    "/plugin install issue-pilot@ingeotec",
+    "copilot plugin install issue-pilot@ingeotec",
+    OPENCODE_PLUGIN,
+]
+
+
 def qmd_files():
     return sorted(QUARTO.rglob("*.qmd"))
+
+
+def documentation_files():
+    return [ROOT / "README.md", ROOT / "CONTRIBUTING.md", *qmd_files()]
+
+
+def anchors_of(path):
+    """The anchors a .qmd page has: explicit {#id}s and the slug of every heading (code blocks skipped)."""
+    anchors, in_code = set(), False
+    for line in path.read_text().splitlines():
+        if line.startswith("```"):
+            in_code = not in_code
+            continue
+        match = re.match(r"^#{1,6} (.*)$", line)
+        if in_code or not match:
+            continue
+        title = match.group(1)
+        explicit = re.search(r"\{#([A-Za-z0-9_-]+)\}\s*$", title)
+        if explicit:
+            anchors.add(explicit.group(1))
+            title = title[:explicit.start()]
+        anchors.add(github_slug(title))
+    return anchors
+
+
+def github_slug(heading):
+    """GitHub's anchor for a heading: lower case, punctuation other than - removed, spaces to -."""
+    slug = heading.strip().lower()
+    slug = re.sub(r"[^\w\- ]", "", slug)
+    return slug.replace(" ", "-")
 
 
 def is_external(target):
@@ -158,7 +202,8 @@ class QuartoContentTests(unittest.TestCase):
                 self.assertIn(OPENCODE_PLUGIN_COMMANDS[1], uninstall)
 
     def test_the_pages_say_what_the_opencode_hooks_do_and_for_which_providers(self):
-        for path in (ROOT / "README.md", QUARTO / "pages" / "usage.qmd", QUARTO / "pages" / "install.qmd"):
+        # The guard's description moved from usage.qmd to usage-guard.qmd (review fix-1).
+        for path in (ROOT / "README.md", QUARTO / "pages" / "usage-guard.qmd", QUARTO / "pages" / "install.qmd"):
             text = re.sub(r"\s+", " ", path.read_text())
             with self.subTest(file=path.name):
                 self.assertIn("claude-agent", text)
@@ -183,27 +228,36 @@ class QuartoContentTests(unittest.TestCase):
                               "so issue-pilot goes in as plain files"):
                     self.assertNotIn(stale, text)
 
-    def test_the_settings_of_the_opencode_engine_are_in_the_readme_and_the_usage_page(self):
+    def test_the_settings_of_the_opencode_engine_are_in_the_readme_and_the_configuration_page(self):
+        # The engine's description moved from usage.qmd to configuration.qmd (review fix-1).
         for name, text in (("README.md", (ROOT / "README.md").read_text()),
-                           ("usage.qmd", (QUARTO / "pages" / "usage.qmd").read_text())):
+                           ("configuration.qmd", (QUARTO / "pages" / "configuration.qmd").read_text())):
             for needle in ("opencode_model", "opencode_effort", "ISSUE_PILOT_OPENCODE_MODEL",
-                           "ISSUE_PILOT_OPENCODE_EFFORT", "--engine opencode", "On opencode",
+                           "ISSUE_PILOT_OPENCODE_EFFORT", "--engine opencode",
                            "opencode_standalone", "ISSUE_PILOT_OPENCODE_STANDALONE"):
                 with self.subTest(file=name, needle=needle):
                     self.assertIn(needle, text)
+        # "On opencode" is the guard's section: the README's heading, the site's usage-guard page.
+        self.assertIn("On opencode", (ROOT / "README.md").read_text())
+        self.assertIn("## On opencode", (QUARTO / "pages" / "usage-guard.qmd").read_text())
 
     def test_the_readme_no_longer_says_standalone_is_passed_by_default(self):
         text = (ROOT / "README.md").read_text()
         self.assertNotIn("--auto --standalone", text)
         self.assertNotIn("were not re-measured", text)
 
-    def test_the_opencode_anchors_the_pages_link_to_exist_in_the_readme(self):
+    def test_the_opencode_anchors_exist_on_the_site_and_the_readme_keeps_its_headings(self):
+        # The pages used to link to the README's headings; they now link to the site's
+        # own anchors (review fix-1). The README keeps the headings, which are its content.
         readme = (ROOT / "README.md").read_text()
         for heading in ("### On opencode", "#### opencode as the engine"):
             self.assertIn(heading + "\n", readme)
-        links = (QUARTO / "pages" / "usage.qmd").read_text() + (QUARTO / "pages" / "install.qmd").read_text()
-        for anchor in ("#on-opencode", "#opencode-as-the-engine"):
-            self.assertIn(anchor, links)
+        site = {name: anchors_of(QUARTO / "pages" / name) for name in ("usage-guard.qmd", "configuration.qmd")}
+        self.assertIn("on-opencode", site["usage-guard.qmd"])
+        self.assertIn("opencode-as-the-engine", site["configuration.qmd"])
+        links = "".join(path.read_text() for path in qmd_files())
+        for target in ("usage-guard.qmd#on-opencode", "configuration.qmd#opencode-as-the-engine"):
+            self.assertIn(target, links)
 
     def test_every_command_is_on_the_usage_page(self):
         text = (QUARTO / "pages" / "usage.qmd").read_text()
@@ -213,7 +267,8 @@ class QuartoContentTests(unittest.TestCase):
             with self.subTest(command=command.stem):
                 self.assertIn("/issue-pilot:" + command.stem, text)
 
-    # The home page's comparison with Claude Code's plan mode (issue 53). These
+    # The home page's comparison with the hosts' plan modes (issue 53; reworded for the
+    # three hosts in review fix-2). These
     # pin that the content exists, not its wording.
     def plan_mode_section(self):
         text = (QUARTO / "index.qmd").read_text()
@@ -238,6 +293,160 @@ class QuartoContentTests(unittest.TestCase):
     def test_the_unclear_block_heading_is_gone(self):
         text = (QUARTO / "index.qmd").read_text()
         self.assertNotIn("Applicability beyond", text)
+
+
+class ThreeHostsTests(unittest.TestCase):
+    """The documentation describes Claude Code, GitHub Copilot CLI and opencode alike (issue 77)."""
+
+    def test_the_home_page_and_the_readme_name_the_three_hosts_with_their_links(self):
+        for path in (QUARTO / "index.qmd", ROOT / "README.md"):
+            text = path.read_text()
+            for host, links in HOST_LINKS.items():
+                with self.subTest(file=path.name, host=host):
+                    self.assertIn(host, text)
+                    self.assertTrue(any("](" + link + ")" in text for link in links), links)
+
+    def test_the_home_page_lead_names_the_three_hosts(self):
+        lead = re.search(r"\{\.home-lead\}\n(.*?)\n:::", (QUARTO / "index.qmd").read_text(), re.S).group(1)
+        lead = re.sub(r"\s+", " ", lead)
+        for host, links in HOST_LINKS.items():
+            with self.subTest(host=host):
+                self.assertTrue(any("[%s](%s)" % (host, link) in lead for link in links), host)
+
+    def test_the_readme_introduction_names_the_three_hosts(self):
+        intro = (ROOT / "README.md").read_text().split("\n## ", 1)[0]
+        intro = re.sub(r"\s+", " ", intro)
+        for host, links in HOST_LINKS.items():
+            with self.subTest(host=host):
+                self.assertTrue(any("[%s](%s)" % (host, link) in intro for link in links), host)
+
+    def test_the_home_page_shows_the_install_line_of_each_host(self):
+        text = (QUARTO / "index.qmd").read_text()
+        quick = re.search(r"^## Quick start\n(.*?)^## ", text, re.M | re.S).group(1)
+        for line in HOST_INSTALL_LINES:
+            with self.subTest(line=line):
+                self.assertIn(line, quick)
+
+    def test_the_home_page_and_the_usage_page_give_the_opencode_spelling(self):
+        for path in (QUARTO / "index.qmd", QUARTO / "pages" / "usage.qmd"):
+            with self.subTest(file=path.name):
+                self.assertIn("/issue-pilot/", path.read_text())
+
+    def test_no_documentation_file_has_the_stale_names_or_phrases(self):
+        stale = ("about-copilot-cli",
+                 "is a [Claude Code](https://claude.com/claude-code) plugin",
+                 "the question tool is not removed")
+        for path in documentation_files():
+            text = re.sub(r"\s+", " ", path.read_text())
+            with self.subTest(file=path.name):
+                for phrase in stale:
+                    self.assertNotIn(phrase, text)
+                # opencode is lower case, except in a provider name such as "OpenCode Zen".
+                for match in re.finditer(r"\bOpen[cC]ode\b", text):
+                    self.assertTrue(text[match.start():].startswith(("OpenCode Zen", "OpenCode Go")), text[match.start():match.start() + 40])
+                for match in re.finditer(r"\bopencode\b", text, re.I):
+                    self.assertFalse(text[match.start():].startswith("Opencode"), match.group(0))
+
+    def test_every_link_between_pages_points_at_an_anchor_that_exists(self):
+        checked = 0
+        for page in qmd_files():
+            for target in re.findall(r"\]\(([^)\s]+)\)", page.read_text()):
+                if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target) or "#" not in target:
+                    continue
+                path, anchor = target.split("#", 1)
+                destination = (page.parent / path) if path else page
+                checked += 1
+                with self.subTest(page=str(page.relative_to(ROOT)), target=target):
+                    self.assertTrue(destination.is_file(), target)
+                    self.assertIn(anchor, anchors_of(destination))
+        self.assertGreater(checked, 0)
+
+    def test_requirements_say_what_each_engine_needs(self):
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            text = path.read_text()
+            for engine in ("claude", "copilot", "opencode"):
+                with self.subTest(file=path.name, engine=engine):
+                    self.assertIn("- **`%s`**:" % engine, text)
+
+    def test_the_readme_gives_the_same_test_command_as_contributing(self):
+        command = "python3 tests/run_parallel.py"
+        readme = (ROOT / "README.md").read_text()
+        developing = readme.split("\n## Developing\n", 1)[1]
+        self.assertIn(command, (ROOT / "CONTRIBUTING.md").read_text())
+        self.assertIn(command, developing)
+        self.assertIn("Node.js", developing)
+
+
+REFERENCE_PAGES = ("pages/configuration.qmd", "pages/run.qmd", "pages/usage-guard.qmd")
+
+
+class RegisterAndExampleTests(unittest.TestCase):
+    """Wording and example corrections of review fix-2 of issue 77."""
+
+    def test_no_page_and_not_the_readme_say_sit_in_front_of(self):
+        for path in (ROOT / "README.md", *qmd_files()):
+            text = re.sub(r"\s+", " ", path.read_text())
+            with self.subTest(file=path.name):
+                self.assertNotIn("sitting in front of", text)
+                self.assertNotIn("sit in front of", text)
+
+    def test_the_plan_mode_section_is_about_the_three_hosts(self):
+        text = (QUARTO / "index.qmd").read_text()
+        heading = re.search(r"^##\s+[^\n]*plan mode[^\n]*$", text, re.M | re.I).group(0)
+        self.assertNotIn("Claude Code's", heading)
+        section = re.sub(r"\s+", " ", re.search(r"^##\s+[^\n]*plan mode[^\n]*\n(.*?)(?=^## |\Z)",
+                                                text, re.M | re.S | re.I).group(1))
+        for host in HOST_LINKS:
+            with self.subTest(host=host):
+                self.assertIn(host, section)
+
+    def test_the_first_json_example_of_the_usage_page_has_the_three_engines_models(self):
+        import json
+        text = (QUARTO / "pages" / "usage.qmd").read_text()
+        example = json.loads(re.search(r"```json\n(.*?)\n```", text, re.S).group(1))
+        for key in ("model", "copilot_model", "opencode_model"):
+            with self.subTest(key=key):
+                self.assertIn(key, example)
+
+
+class SelfContainedSiteTests(unittest.TestCase):
+    """The site is the complete documentation: nothing in it sends the reader to the README (review fix-1)."""
+
+    def test_no_page_and_no_navbar_entry_points_at_the_readme(self):
+        for path in (*qmd_files(), QUARTO / "_quarto.yml"):
+            text = path.read_text()
+            with self.subTest(file=str(path.relative_to(ROOT))):
+                self.assertNotIn("INGEOTEC/issue-pilot#", text)
+                self.assertIsNone(re.search(r"/blob/\S*README", text, re.I))
+                if path.suffix == ".qmd":
+                    self.assertIsNone(re.search(r"readme", text, re.I))
+
+    def test_the_reference_pages_exist_and_are_in_the_navbar(self):
+        config = (QUARTO / "_quarto.yml").read_text()
+        for page in REFERENCE_PAGES:
+            with self.subTest(page=page):
+                self.assertTrue((QUARTO / page).is_file())
+                self.assertRegex(config, r"href:\s*" + re.escape(page))
+        self.assertRegex(config, r"text:\s*Reference\n\s*menu:")
+
+    def test_every_setting_of_the_readme_table_is_on_the_configuration_page(self):
+        readme = (ROOT / "README.md").read_text()
+        table = re.search(r"^\| Setting \| Default \| Meaning \|\n(.*?)\n\n", readme, re.M | re.S).group(1)
+        keys = re.findall(r"^\| `([a-z_]+)` \|", table, re.M)
+        self.assertGreater(len(keys), 15)
+        page = (QUARTO / "pages" / "configuration.qmd").read_text()
+        for key in keys:
+            with self.subTest(key=key):
+                self.assertIn("`%s`" % key, page)
+
+    def test_every_variable_the_readme_names_is_somewhere_on_the_site(self):
+        readme = (ROOT / "README.md").read_text()
+        names = set(re.findall(r"\b(?:USAGE_GUARD|ISSUE_PILOT)_[A-Z0-9_]*[A-Z0-9]\b", readme))
+        self.assertGreater(len(names), 10)
+        site = "".join(path.read_text() for path in qmd_files())
+        for name in sorted(names):
+            with self.subTest(name=name):
+                self.assertIn(name, site)
 
 
 LOGO = QUARTO / "logo"

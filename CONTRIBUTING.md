@@ -6,8 +6,9 @@ make yours easy to merge.
 ## Ground rules
 
 - **Standard library only.** The whole point of this toolkit is that it works on
-  any machine that already runs Claude Code: at run time it needs `git`, `gh`,
-  `python3`, `curl`, and nothing else. In particular it never needs Node.js: a
+  any machine that already runs Claude Code, GitHub Copilot CLI or opencode: at
+  run time it needs `git`, `gh`, `python3`, `curl` and the CLI of the engine, and
+  nothing else. In particular it never needs Node.js: a
   Claude Code or Copilot user does not have it installed, and an opencode user has
   opencode's own runtime. *Developing* it needs the same four plus **Node.js 22 or
   newer**, used only by the tests of the opencode plugin (see "Running the
@@ -69,8 +70,11 @@ Add a test for any change to:
 
 ## Hosts and engines
 
-The plugin is written for Claude Code and works from GitHub Copilot CLI and
-opencode as well.  Claude Code is the installed base, so the rules are:
+The plugin works in three hosts, [Claude Code](https://claude.com/product/claude-code),
+[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
+and [opencode](https://opencode.ai), and each of the three can be the engine of an
+unattended run.  It was written for Claude Code first, which is the installed
+base, so the rules are:
 
 - **Host detection goes through `scripts/pilot_host.py`, and only through it.**
   Python imports `hook_host` / `shell_host`; shell scripts run
@@ -155,9 +159,30 @@ quarto render quarto     # writes quarto/_site/, which is not tracked
 quarto preview quarto
 ```
 
-A change to the install or command text of the README has to be mirrored in the
-site: `tests/test_website.py` checks the links, the install lines and that every
-command in `commands/` is on the Usage page, but not the wording.
+The site is the complete documentation: a user must find everything on it and
+never be sent to the README. The README keeps the same content, since it is what
+GitHub shows, so a change to what the plugin does, to a setting, to an install or
+command line, or to what a host supports has to be made in both, and the two must
+say the same about each host (the site may be organised differently, never say
+something different). The reference pages are `quarto/pages/configuration.qmd`
+(settings and engines), `run.qmd` (how a run behaves, the driver's command line)
+and `usage-guard.qmd` (the guard on each host), listed under "Reference" in the
+navbar; give a heading an explicit `{#id}` when other pages link to it.
+
+`tests/test_website.py` checks: that the links between pages and their anchors
+exist; that no page or navbar entry points at the README or at a README anchor on
+GitHub, and that no page uses the word; that every setting in the README's
+Configuration table is on the configuration page and every `USAGE_GUARD_*` and
+`ISSUE_PILOT_*` variable the README names is somewhere on the site; that the
+reference pages are in the navbar; the install lines of the three hosts; that the
+home page and the README name the three hosts with their links; that the opencode
+spelling of the commands (`/issue-pilot/<name>`) is on the home page and the Usage
+page; that no file keeps a stale phrase (the old Copilot CLI link, a capitalised
+product name for opencode, a lead that makes issue-pilot a Claude Code plugin
+only, a claim about opencode's `question` tool that ignores the plugin); and that
+every command in `commands/` is on the Usage page. It does not check the wording.
+Name the hosts as the rest of the documentation does: "Claude Code", "GitHub
+Copilot CLI" (then "Copilot CLI") and lower-case "opencode".
 
 GitHub Pages is enabled once, by a maintainer:
 
@@ -175,12 +200,15 @@ passes.
 claude plugin validate . --strict
 ```
 
-To exercise a change as an installed plugin, add your checkout as a marketplace
-(`/plugin marketplace add /path/to/issue-pilot`) and install
+To exercise a change as an installed plugin in Claude Code, add your checkout as a
+marketplace (`/plugin marketplace add /path/to/issue-pilot`) and install
 `issue-pilot@ingeotec` from it. The install is a copy, not a link, and
 `/plugin update` only acts on a version bump — so while iterating on the same
 version, `/plugin uninstall issue-pilot@ingeotec` and `/plugin install
-issue-pilot@ingeotec` again, then restart Claude Code.
+issue-pilot@ingeotec` again, then restart Claude Code. Copilot CLI loads a
+checkout as it is, with nothing installed: `copilot --plugin-dir
+/path/to/issue-pilot`. For opencode, `./install.sh --opencode` writes the plain
+files from a checkout.
 
 ## Changing a command file
 
@@ -211,6 +239,11 @@ unattended session gets. Two habits pay off there:
    predates the workflow), go to Actions → Release → Run workflow and tick
    "backfill": every version of `main` that has no tag is tagged on the commit
    where it first appeared.
+
+A change that only touches documentation, tests or other files that are not the
+plugin does not need a release: leave the version alone and add no changelog
+section, and merging it publishes nothing, since the workflow acts only when the
+version changes.
 
 The tool behind the workflow is `.github/scripts/release.py`. `notes`,
 `versions`, `pending` and `publish --dry-run` only read, and are safe to run in a
