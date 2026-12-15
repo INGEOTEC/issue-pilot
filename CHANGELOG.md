@@ -6,6 +6,32 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-15
+
+### Changed
+
+- **`/issue-pilot:init` asks by topic, in three rounds.** The questions used to
+  come in the order the features were added, and in practice in blocks: one for
+  Claude, another for Copilot, another for opencode. Now a short summary of what
+  was detected comes first, and then three rounds, each one call of the question
+  tool: where things live (tracker, landing, whether `.issue-pilot.json` is
+  versioned, the issues directory), what a run checks and starts from (test
+  command, base branch, notes marker and, when it applies, merging the
+  configuration pull request), and who does the work.
+- **The engines are asked together.** The last round has one question per engine
+  that is installed, all in one call and all with the same shape: model and
+  effort in one answer. The model lists are printed once, one line per engine.
+- **Claude's model is asked only when `claude` is installed**, like the other
+  two engines. When it is not, `model` and `effort` keep their value (or
+  `sonnet` / `high` on a new file).
+
+### Added
+
+- `pilot_config.py engines`: one JSON with whether `claude`, `copilot` and
+  `opencode` are installed and the models Copilot CLI and opencode offer, so
+  init has one detection step for the engines. `copilot-models` and
+  `opencode-models` stay, with their `--check`.
+
 ## [0.13.0] - 2026-12-14
 
 ### Changed

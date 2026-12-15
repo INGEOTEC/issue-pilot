@@ -6,6 +6,7 @@ default, and a single run's environment must beat the project.
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import unittest
@@ -998,6 +999,73 @@ class OpencodeModels(PilotTestCase):
         self.assertIn("x/y was not checked", out.stderr)
         self.env["PATH"] = self.without
         self.assertEqual(self.check_id("x/y").returncode, 0)
+
+
+class Engines(PilotTestCase):
+    """`pilot_config.py engines` (issue 81): what init sees of the three engines at once.
+
+    Fake `claude` and `copilot` executables and tests/stubs/opencode in a directory that
+    is all the PATH holds besides the system tools; HOME is an empty directory.  Nothing
+    here starts a session.
+    """
+
+    NOBODY = {"claude": {"installed": False},
+              "copilot": {"installed": False, "models": [], "configured_model": None,
+                          "configured_effort": None},
+              "opencode": {"installed": False, "models": []}}
+
+    def setUp(self):
+        super().setUp()
+        self.home_dir = self.repo.parent / "empty-home"
+        self.home_dir.mkdir()
+        self.env["HOME"] = str(self.home_dir)
+        self.fake = self.repo.parent / "fake-engines"
+        self.fake.mkdir()
+        self.env["PATH"] = self.path_without_gh().replace(str(self.bindir), str(self.fake))
+
+    def fake_claude(self):
+        exe = self.fake / "claude"
+        exe.write_text("#!/bin/sh\nexit 0\n")
+        exe.chmod(0o755)
+
+    def fake_copilot(self):
+        (self.fake / "help.txt").write_text(COPILOT_HELP_CONFIG)
+        exe = self.fake / "copilot"
+        exe.write_text('#!/bin/sh\ncase "$*" in\n'
+                       '  "help config") cat %s ;;\n'
+                       '  "config model") echo gpt-5.6-sol ;;\n'
+                       '  "config effortLevel") ;;\n'
+                       '  *) exit 64 ;;\nesac\n' % (self.fake / "help.txt"))
+        exe.chmod(0o755)
+
+    def fake_opencode(self):
+        target = self.fake / "opencode"
+        shutil.copy(STUBS / "opencode", target)
+        target.chmod(0o755)
+
+    def run_json(self, command):
+        return json.loads(self.run_script("pilot_config.py", command).stdout)
+
+    def test_with_no_engine_installed_it_says_so_and_exits_zero(self):
+        self.assertEqual(self.run_json("engines"), self.NOBODY)
+
+    def test_with_the_three_installed_it_is_what_the_two_other_commands_print(self):
+        self.fake_claude()
+        self.fake_copilot()
+        self.fake_opencode()
+        out = self.run_json("engines")
+        self.assertIs(out["claude"]["installed"], True)
+        self.assertEqual(out["claude"], {"installed": True})
+        self.assertEqual(out["copilot"], self.run_json("copilot-models"))
+        self.assertEqual(out["opencode"], self.run_json("opencode-models"))
+        self.assertIs(out["copilot"]["installed"], True)
+        self.assertTrue(out["copilot"]["models"])
+        self.assertTrue(out["opencode"]["models"])
+
+    def test_with_only_claude_installed_the_other_two_are_not(self):
+        self.fake_claude()
+        self.assertEqual(self.run_json("engines"),
+                         dict(self.NOBODY, claude={"installed": True}))
 
 
 class CopilotModels(PilotTestCase):
