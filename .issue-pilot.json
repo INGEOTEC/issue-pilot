@@ -2,5 +2,12 @@
   "base_branch": "main",
   "test_command": "python3 tests/run_parallel.py",
   "model": "sonnet",
-  "effort": "high"
+  "effort": "high",
+  "copilot_model": "claude-sonnet-5.5",
+  "copilot_effort": "high",
+  "opencode_model": "claude-agent/sonnet",
+  "opencode_effort": "high",
+  "tracker": "github",
+  "landing": "pull_request",
+  "notes_marker": "\\PILOTNOTE{"
 }
