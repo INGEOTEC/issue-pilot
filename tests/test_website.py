@@ -193,6 +193,24 @@ class QuartoContentTests(unittest.TestCase):
                 self.assertIn("uninstalls", section)
                 self.assertLess(text.index(heading), text.index("\n## Update\n"))
 
+    def test_the_uninstall_section_covers_both_catalogs_and_both_hosts(self):
+        # Issue 79, review fix-1 (found after the fact): the Uninstall section must say
+        # the commands apply to either `ingeotec` catalog, that removing the catalog
+        # also removes INGEOTEC's other plugins in Claude Code and in Copilot CLI, and
+        # why Copilot CLI needs the uninstall first; README and install page alike.
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            text = path.read_text()
+            section = re.search(r"^## Uninstall\n(.*?)^## ", text, re.M | re.S).group(1)
+            flat = re.sub(r"\s+", " ", section)
+            with self.subTest(file=path.name):
+                self.assertIn("INGEOTEC/plugins", flat)
+                start = flat.index("/plugin marketplace remove ingeotec")
+                end = flat.index("copilot plugin uninstall issue-pilot@ingeotec")
+                self.assertIn("other plugins", flat[start:end])
+                after = flat[flat.index("copilot plugin marketplace remove ingeotec"):]
+                self.assertIn("refuses", after)
+                self.assertIn("other plugins", after)
+
     def test_the_home_page_links_to_the_migration_section(self):
         self.assertIn("pages/install.qmd#moving-from-the-old-catalog",
                       (QUARTO / "index.qmd").read_text())

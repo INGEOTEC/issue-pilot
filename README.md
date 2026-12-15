@@ -407,6 +407,11 @@ problem, covered in **Developing**.
 
 ## Uninstall
 
+The plugin commands below are the same whether issue-pilot was installed from the
+`ingeotec` catalog in [INGEOTEC/plugins](https://github.com/INGEOTEC/plugins) or
+from the old one in the issue-pilot repository (before 0.13.0), since both are
+named `ingeotec`.
+
 Plugin install in Claude Code:
 
 ```
@@ -414,7 +419,10 @@ Plugin install in Claude Code:
 /plugin marketplace remove ingeotec   # only if you do not want the marketplace either
 ```
 
-Restart Claude Code afterwards.
+Removing the `ingeotec` catalog also uninstalls every plugin installed from it,
+including INGEOTEC's other plugins, so the second line is only for when you want
+none of them; on its own it also removes issue-pilot. Restart Claude Code
+afterwards.
 
 Plugin install in GitHub Copilot CLI:
 
@@ -423,8 +431,9 @@ copilot plugin uninstall issue-pilot@ingeotec
 copilot plugin marketplace remove ingeotec   # only if you do not want the marketplace either
 ```
 
-Removing the `ingeotec` catalog also removes any other INGEOTEC plugin installed
-from it. Start a new Copilot CLI session afterwards.
+Run the lines in this order: Copilot CLI refuses to remove a catalog while a
+plugin from it is installed. Removing the `ingeotec` catalog also removes
+INGEOTEC's other plugins. Start a new Copilot CLI session afterwards.
 
 Plain-files install, from the checkout:
 

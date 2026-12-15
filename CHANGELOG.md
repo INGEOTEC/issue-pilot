@@ -52,6 +52,13 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   (5) `claude --plugin-dir /path/to/issue-pilot` loads the checkout as
   `issue-pilot@inline` with the eight commands and the two hooks, and alongside an
   installed `issue-pilot@ingeotec` both are loaded.
+- **The Uninstall section covers either catalog and both hosts.** The README and
+  the install page now say that the uninstall commands are the same whether
+  issue-pilot was installed from `INGEOTEC/plugins` or from the old catalog in this
+  repository (both are named `ingeotec`), that removing the `ingeotec` catalog also
+  removes INGEOTEC's other plugins, in Claude Code as in Copilot CLI, and that in
+  Copilot CLI the plugin must be uninstalled first, because Copilot CLI refuses to
+  remove a catalog while a plugin from it is installed.
 
 ### Deprecated
 
