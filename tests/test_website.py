@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 QUARTO = ROOT / "quarto"
 INSTALL_COMMANDS = [
-    "/plugin marketplace add INGEOTEC/issue-pilot",
+    "/plugin marketplace add INGEOTEC/plugins",
     "/plugin install issue-pilot@ingeotec",
     "/issue-pilot:init",
     "./install.sh --hook",
@@ -52,6 +52,26 @@ HOST_INSTALL_LINES = [
     "copilot plugin install issue-pilot@ingeotec",
     OPENCODE_PLUGIN,
 ]
+
+
+# The catalog moved to INGEOTEC/plugins, and how a user of the old one switches (issue 79).
+CATALOG_URL = "https://github.com/INGEOTEC/plugins"
+COPILOT_INSTALL = "copilot plugin marketplace add INGEOTEC/plugins"
+CLAUDE_MIGRATION = [
+    "/plugin marketplace remove ingeotec",
+    "/plugin marketplace add INGEOTEC/plugins",
+    "/plugin install issue-pilot@ingeotec",
+]
+COPILOT_MIGRATION = [
+    "copilot plugin uninstall issue-pilot@ingeotec",
+    "copilot plugin marketplace remove ingeotec",
+    "copilot plugin marketplace add INGEOTEC/plugins",
+    "copilot plugin install issue-pilot@ingeotec",
+]
+STALE_CATALOG = ("marketplace add INGEOTEC/issue-pilot",
+                 "marketplace add /path/to/issue-pilot",
+                 "is its own marketplace",
+                 "the same repository is its marketplace")
 
 
 def qmd_files():
@@ -138,6 +158,72 @@ class QuartoLinkTests(unittest.TestCase):
 
 
 class QuartoContentTests(unittest.TestCase):
+    def test_no_documentation_file_points_at_the_old_catalog(self):
+        for path in documentation_files():
+            text = re.sub(r"\s+", " ", path.read_text())
+            for stale in STALE_CATALOG:
+                with self.subTest(path=str(path.relative_to(ROOT)), stale=stale):
+                    self.assertNotIn(stale, text)
+
+    def test_the_new_catalog_is_on_the_readme_the_install_page_and_the_home_page(self):
+        readme = ROOT / "README.md"
+        install = QUARTO / "pages" / "install.qmd"
+        for path in (readme, install, QUARTO / "index.qmd"):
+            text = path.read_text()
+            for needle in (INSTALL_COMMANDS[0], COPILOT_INSTALL):
+                with self.subTest(path=str(path.relative_to(ROOT)), needle=needle):
+                    self.assertIn(needle, text)
+        for path in (readme, install):
+            with self.subTest(path=str(path.relative_to(ROOT)), needle=CATALOG_URL):
+                self.assertIn(CATALOG_URL, path.read_text())
+
+    def test_the_migration_section_has_both_hosts_commands_in_order(self):
+        for path, heading in ((ROOT / "README.md", "### Moving from the old catalog"),
+                              (QUARTO / "pages" / "install.qmd", "## Moving from the old catalog")):
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                text = path.read_text()
+                match = re.search(r"^" + re.escape(heading) + r"\n(.*?)^## ", text, re.M | re.S)
+                self.assertIsNotNone(match)
+                section = match.group(1)
+                for commands in (CLAUDE_MIGRATION, COPILOT_MIGRATION):
+                    for command in commands:
+                        self.assertIn(command, section)
+                    positions = [section.index(command) for command in commands]
+                    self.assertEqual(positions, sorted(set(positions)))
+                self.assertIn("uninstalls", section)
+                self.assertLess(text.index(heading), text.index("\n## Update\n"))
+
+    def test_the_uninstall_section_covers_both_catalogs_and_both_hosts(self):
+        # Issue 79, review fix-1 (found after the fact): the Uninstall section must say
+        # the commands apply to either `ingeotec` catalog, that removing the catalog
+        # also removes INGEOTEC's other plugins in Claude Code and in Copilot CLI, and
+        # why Copilot CLI needs the uninstall first; README and install page alike.
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            text = path.read_text()
+            section = re.search(r"^## Uninstall\n(.*?)^## ", text, re.M | re.S).group(1)
+            flat = re.sub(r"\s+", " ", section)
+            with self.subTest(file=path.name):
+                self.assertIn("INGEOTEC/plugins", flat)
+                start = flat.index("/plugin marketplace remove ingeotec")
+                end = flat.index("copilot plugin uninstall issue-pilot@ingeotec")
+                self.assertIn("other plugins", flat[start:end])
+                after = flat[flat.index("copilot plugin marketplace remove ingeotec"):]
+                self.assertIn("refuses", after)
+                self.assertIn("other plugins", after)
+
+    def test_the_home_page_links_to_the_migration_section(self):
+        self.assertIn("pages/install.qmd#moving-from-the-old-catalog",
+                      (QUARTO / "index.qmd").read_text())
+
+    def test_a_checkout_is_tried_with_plugin_dir(self):
+        for name in ("README.md", "CONTRIBUTING.md"):
+            with self.subTest(path=name):
+                self.assertIn("claude --plugin-dir /path/to/issue-pilot", (ROOT / name).read_text())
+        text = (ROOT / "CONTRIBUTING.md").read_text()
+        match = re.search(r"^## Releasing\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+        self.assertIsNotNone(match)
+        self.assertIn("INGEOTEC/plugins", match.group(1))
+
     def test_install_page_has_the_install_commands(self):
         text = (QUARTO / "pages" / "install.qmd").read_text()
         for command in INSTALL_COMMANDS:
