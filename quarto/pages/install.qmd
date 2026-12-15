@@ -51,14 +51,17 @@ to be installed on the machine that runs it:
 A [Claude Code plugin](https://code.claude.com/docs/en/plugins/overview):
 
 ```
-/plugin marketplace add INGEOTEC/issue-pilot
+/plugin marketplace add INGEOTEC/plugins
 /plugin install issue-pilot@ingeotec
 ```
 
-The repository is its own marketplace, named `ingeotec`; the part after the `@`
-is that marketplace, not the GitHub organisation, though here they happen to read
-the same. Plain `/plugin install issue-pilot` also works as long as no other
-marketplace you have added offers a plugin of that name.
+The `ingeotec` catalog (marketplace) lives in
+[INGEOTEC/plugins](https://github.com/INGEOTEC/plugins), which also offers
+INGEOTEC's other plugins; the part after the `@` is that catalog, not the GitHub
+organisation. Plain `/plugin install issue-pilot` also works as long as no other
+marketplace you have added offers a plugin of that name. If you added
+`INGEOTEC/issue-pilot` as a marketplace before 0.13.0, see
+[Moving from the old catalog](#moving-from-the-old-catalog).
 
 Restart Claude Code, then configure the repository you want to use it on:
 
@@ -85,8 +88,9 @@ cd issue-pilot
 ## GitHub Copilot CLI
 
 issue-pilot is also a [GitHub Copilot CLI plugin](https://docs.github.com/en/copilot/concepts/customizations/plugins):
-the same repository is its marketplace, and the commands keep their
-`/issue-pilot:<name>` names. To try it from a clone, without installing anything:
+it installs from the same `ingeotec` catalog, in
+[INGEOTEC/plugins](https://github.com/INGEOTEC/plugins), and the commands keep
+their `/issue-pilot:<name>` names. To try it from a clone, without installing anything:
 
 ```bash
 git clone https://github.com/INGEOTEC/issue-pilot
@@ -96,7 +100,7 @@ copilot --plugin-dir ./issue-pilot
 To install it:
 
 ```bash
-copilot plugin marketplace add INGEOTEC/issue-pilot
+copilot plugin marketplace add INGEOTEC/plugins
 copilot plugin install issue-pilot@ingeotec
 ```
 
@@ -200,6 +204,43 @@ plugin passes, and that a command file in a subdirectory is named the same way.
 Typing `opencode run "/issue-pilot/plan ..."` does not run a command (the model
 gets the literal text): the commands are for the interactive session.
 
+## Moving from the old catalog
+
+Until 0.12.0 this repository was itself the `ingeotec` catalog; the catalog now
+lives in [INGEOTEC/plugins](https://github.com/INGEOTEC/plugins). The install id,
+`issue-pilot@ingeotec`, does not change. Since two catalogs with the same name
+cannot be added at once, whoever added `INGEOTEC/issue-pilot` as a marketplace
+switches as follows. Nothing breaks in the meantime: the old catalog is kept in
+the issue-pilot repository for a transition period, and will be removed in a
+later release.
+
+In Claude Code:
+
+```
+/plugin marketplace remove ingeotec
+/plugin marketplace add INGEOTEC/plugins
+/plugin install issue-pilot@ingeotec
+```
+
+Removing a catalog uninstalls the plugins installed from it, hence the
+reinstall. Restart Claude Code afterwards.
+
+In GitHub Copilot CLI, in a terminal:
+
+```bash
+copilot plugin uninstall issue-pilot@ingeotec
+copilot plugin marketplace remove ingeotec
+copilot plugin marketplace add INGEOTEC/plugins
+copilot plugin install issue-pilot@ingeotec
+```
+
+Copilot CLI refuses to remove a catalog while a plugin from it is installed,
+hence the uninstall first. Start a new Copilot CLI session afterwards.
+
+opencode does not use catalogs, so nothing changes there. None of this touches
+the run state and logs under `ISSUE_PILOT_HOME` or the `.issue-pilot.json` of
+each repository.
+
 ## Update
 
 Plugin install in Claude Code: refresh the marketplace before updating, since
@@ -211,6 +252,8 @@ Plugin install in Claude Code: refresh the marketplace before updating, since
 ```
 
 Restart Claude Code afterwards: the commands and hooks are loaded at start-up.
+These commands work with the old catalog too; to switch to the new one, see
+[Moving from the old catalog](#moving-from-the-old-catalog).
 
 Plugin install in GitHub Copilot CLI: the same two steps, for the same reason (the
 update only acts when the version in `plugin.json` has changed, so the marketplace
@@ -275,6 +318,9 @@ Plugin install in GitHub Copilot CLI:
 copilot plugin uninstall issue-pilot@ingeotec
 copilot plugin marketplace remove ingeotec   # only if you do not want the marketplace either
 ```
+
+Removing the `ingeotec` catalog also removes any other INGEOTEC plugin installed
+from it.
 
 Plain-files install in Claude Code, from the checkout:
 

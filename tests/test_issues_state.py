@@ -2163,12 +2163,12 @@ class IssuesGoThroughTheTracker(unittest.TestCase):
     def test_the_release_is_one_section_with_unreleased_above_it(self):
         changelog = (SCRIPTS.parent / "CHANGELOG.md").read_text()
         version = json.loads((SCRIPTS.parent / ".claude-plugin" / "plugin.json").read_text())["version"]
-        self.assertEqual(version, "0.12.0")
-        self.assertEqual(changelog.count("## [0.12.0] - "), 1)
+        self.assertEqual(version, "0.13.0")
+        self.assertEqual(changelog.count("## [0.13.0] - "), 1)
         # "[Unreleased]" sits above the release. It is not required to be empty:
         # changes that do not warrant a release (the website) wait there.
-        self.assertLess(changelog.index("## [Unreleased]"), changelog.index("## [0.12.0] - "))
-        self.assertNotRegex(changelog, r"\[0\.(9\.[1-9]|10\.[2-9]|11\.[1-9]|12\.[1-9]|1[3-9]\.\d+)\]")
+        self.assertLess(changelog.index("## [Unreleased]"), changelog.index("## [0.13.0] - "))
+        self.assertNotRegex(changelog, r"\[0\.(9\.[1-9]|10\.[2-9]|11\.[1-9]|12\.[1-9]|13\.[1-9]|1[4-9]\.\d+)\]")
 
     def test_plan_commits_and_pushes_the_new_issue(self):
         text = self.text("commands/plan.md")
@@ -2193,6 +2193,8 @@ class WorksWithOrWithoutGithubText(unittest.TestCase):
         self.assertNotIn("list of GitHub issues", plugin["description"])
         self.assertIn("without it", plugin["description"])
         self.assertNotIn("GitHub issues", market["description"])
+        # The catalog moved to INGEOTEC/plugins (issue 79).
+        self.assertIn("INGEOTEC/plugins", market["description"])
         for keyword in ("git", "local-issues", "overleaf"):
             self.assertIn(keyword, plugin["keywords"])
 

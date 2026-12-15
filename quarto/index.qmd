@@ -171,7 +171,7 @@ Each step is described on the [Usage](pages/usage.qmd) page.
 In Claude Code:
 
 ```
-/plugin marketplace add INGEOTEC/issue-pilot
+/plugin marketplace add INGEOTEC/plugins
 /plugin install issue-pilot@ingeotec
 ```
 
@@ -186,12 +186,15 @@ Restart Claude Code, then, in the repository you want to use it on:
 In GitHub Copilot CLI, in a terminal:
 
 ```bash
-copilot plugin marketplace add INGEOTEC/issue-pilot
+copilot plugin marketplace add INGEOTEC/plugins
 copilot plugin install issue-pilot@ingeotec
 ```
 
 Start a new Copilot CLI session, then use the same commands as in Claude Code:
 `/issue-pilot:init`, `/issue-pilot:plan ...`, `/issue-pilot:run ...`.
+Installed issue-pilot before 0.13.0 by adding `INGEOTEC/issue-pilot` as a
+marketplace? See
+[Moving from the old catalog](pages/install.qmd#moving-from-the-old-catalog).
 
 In opencode, in a terminal:
 

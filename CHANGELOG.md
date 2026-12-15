@@ -6,6 +6,59 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-14
+
+### Changed
+
+- **Install from the `ingeotec` catalog in INGEOTEC/plugins.** INGEOTEC now has a
+  second plugin, [bib-curator](https://github.com/INGEOTEC/bib-curator), so the
+  group's catalog (marketplace), until now this repository itself, moved to a
+  repository of its own, [INGEOTEC/plugins](https://github.com/INGEOTEC/plugins),
+  which lists both plugins. Claude Code installs with `/plugin marketplace add
+  INGEOTEC/plugins` and `/plugin install issue-pilot@ingeotec`, and GitHub Copilot
+  CLI with `copilot plugin marketplace add INGEOTEC/plugins` and `copilot plugin
+  install issue-pilot@ingeotec`. The catalog keeps the name `ingeotec`, so the
+  install id `issue-pilot@ingeotec` and existing settings stay valid, and the
+  Update and Uninstall commands are unchanged. opencode does not use catalogs:
+  `opencode plugin add git+https://github.com/INGEOTEC/issue-pilot` is unchanged.
+- **Moving from the old catalog.** Two catalogs with the same name cannot be
+  added at once, so a user who added the issue-pilot repository as a marketplace
+  switches with three commands in Claude Code (`/plugin marketplace remove
+  ingeotec`, `/plugin marketplace add INGEOTEC/plugins`, `/plugin install
+  issue-pilot@ingeotec`; removing a catalog uninstalls its plugins, hence the
+  reinstall) and four in Copilot CLI (`copilot plugin uninstall
+  issue-pilot@ingeotec` first, because Copilot CLI refuses to remove a catalog
+  while a plugin from it is installed, then `copilot plugin marketplace remove
+  ingeotec`, `copilot plugin marketplace add INGEOTEC/plugins` and `copilot plugin
+  install issue-pilot@ingeotec`). The README and the install page have a section
+  with both, and the home page links to it.
+- **A checkout is tried with `claude --plugin-dir`.** Adding a checkout as a
+  marketplace fails once `INGEOTEC/plugins` is added (it is named `ingeotec`
+  too), so the developer instructions in the README and `CONTRIBUTING.md` now use
+  `claude --plugin-dir /path/to/issue-pilot`, which loads the checkout's commands
+  and hooks for one session, with nothing installed; an installed copy is loaded
+  alongside it and is disabled while testing. `CONTRIBUTING.md` also says that a
+  change of the plugin's `description` must be made in `INGEOTEC/plugins` too.
+- **What was verified**, on Claude Code 2.1.346 and GitHub Copilot CLI 1.0.125, in
+  throwaway configuration directories: (1) in Claude Code, `marketplace add
+  INGEOTEC/plugins` and `install issue-pilot@ingeotec` succeed, and the plugin
+  carries the eight commands and the two hooks (PreToolUse, UserPromptSubmit);
+  (2) with the old catalog added, adding `INGEOTEC/plugins` fails because the name
+  is taken, and `marketplace remove ingeotec` succeeds and uninstalls the plugin,
+  after which the add and the install succeed; (3) Copilot CLI installs from the
+  new catalog's `github` source, and `copilot plugin list` shows
+  `issue-pilot@ingeotec`; (4) `copilot plugin marketplace remove ingeotec` refuses
+  while the plugin is installed, and succeeds after `copilot plugin uninstall`;
+  (5) `claude --plugin-dir /path/to/issue-pilot` loads the checkout as
+  `issue-pilot@inline` with the eight commands and the two hooks, and alongside an
+  installed `issue-pilot@ingeotec` both are loaded.
+
+### Deprecated
+
+- **The catalog inside this repository.** `.claude-plugin/marketplace.json` is
+  kept, with its `issue-pilot` entry, so that existing installs keep working; its
+  description now says the catalog moved. It will be removed in a later release.
+
 ## [0.12.0] - 2026-12-11
 
 ### Added

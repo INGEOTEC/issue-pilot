@@ -200,12 +200,18 @@ passes.
 claude plugin validate . --strict
 ```
 
-To exercise a change as an installed plugin in Claude Code, add your checkout as a
-marketplace (`/plugin marketplace add /path/to/issue-pilot`) and install
-`issue-pilot@ingeotec` from it. The install is a copy, not a link, and
-`/plugin update` only acts on a version bump — so while iterating on the same
-version, `/plugin uninstall issue-pilot@ingeotec` and `/plugin install
-issue-pilot@ingeotec` again, then restart Claude Code. Copilot CLI loads a
+To exercise a change in Claude Code, load your checkout directly, for one
+session, with nothing installed:
+
+```bash
+claude --plugin-dir /path/to/issue-pilot
+```
+
+It loads the eight commands and both hooks from the checkout as it is, so an edit
+is picked up at the next start, with no reinstall and no version bump. If
+issue-pilot is also installed from the catalog, both copies are loaded: disable
+the installed one while you test (`/plugin disable issue-pilot@ingeotec`, and
+`/plugin enable issue-pilot@ingeotec` afterwards). Copilot CLI loads a
 checkout as it is, with nothing installed: `copilot --plugin-dir
 /path/to/issue-pilot`. For opencode, `./install.sh --opencode` writes the plain
 files from a checkout.
@@ -239,6 +245,12 @@ unattended session gets. Two habits pay off there:
    predates the workflow), go to Actions → Release → Run workflow and tick
    "backfill": every version of `main` that has no tag is tagged on the commit
    where it first appeared.
+
+When the plugin's `description` in `.claude-plugin/plugin.json` changes, change
+the `description` of the `issue-pilot` entry in the same way in
+`.claude-plugin/marketplace.json` here (a test requires the two to be equal) and
+in the catalog repository, [INGEOTEC/plugins](https://github.com/INGEOTEC/plugins),
+with a pull request there (nothing here checks that one).
 
 A change that only touches documentation, tests or other files that are not the
 plugin does not need a release: leave the version alone and add no changelog
