@@ -1,6 +1,6 @@
 {
   "name": "issue-pilot",
-  "version": "0.13.1",
+  "version": "0.13.2",
   "description": "issue-pilot for opencode: the commands as /issue-pilot/<name>. Install with `opencode plugin add git+https://github.com/INGEOTEC/issue-pilot`; nothing is published to npm.",
   "private": true,
   "type": "module",

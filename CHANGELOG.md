@@ -6,6 +6,17 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-16
+
+### Changed
+
+- **In `/issue-pilot:init`, the opencode question shows the effort in every
+  option**, like the Claude and Copilot ones. A listed model is proposed with the
+  current `opencode_effort`, else `high`; "opencode's own default" carries no
+  effort and still writes nothing; "Other" takes a `provider/model` and an
+  optional effort (`none` for no effort). No separate effort question remains.
+  The default of the `opencode_effort` setting is unchanged (none).
+
 ## [0.13.1] - 2026-12-15
 
 ### Changed
