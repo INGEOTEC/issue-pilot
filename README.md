@@ -86,8 +86,9 @@ The two settings are independent, so mixed setups exist (GitHub issues with
 whenever either one is GitHub's. `/issue-pilot:init` detects the case and asks.
 The details are in [Without GitHub](#without-github).
 
-Doing that across several issues runs into three problems that no amount of
-prompting fixes. issue-pilot is the three answers.
+Implementing several issues one after another, with nobody present, runs into
+three problems that no amount of prompting fixes. issue-pilot is the three
+answers.
 
 **A long run has to forget.** Issue #170 does not need the conversation that
 implemented #165, and carrying it costs context that the actual work needs. But

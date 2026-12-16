@@ -96,8 +96,10 @@ base, so the rules are:
   `engine_retry_prompt`, `engine_session_print`, `engine_session_pr`,
   `engine_session_interactive`), plus optional hooks the driver calls only when
   the file defines them (`engine_settings`, `engine_check_item_prompt`,
-  `engine_item_prompt`, `engine_after_session`; `copilot.sh` and `opencode.sh`
-  have them, `claude.sh` none).  A new engine is a new file, not new branches
+  `engine_item_prompt`, `engine_after_session`, `engine_run_finished`;
+  `copilot.sh` and `opencode.sh` have the first four, `opencode.sh` alone
+  `engine_run_finished`, which removes its session markers when the run ends,
+  and `claude.sh` none).  A new engine is a new file, not new branches
   inside the Claude one.  Each engine reads only its own model settings.
 - **opencode has its own plugin system, not Claude's.**  issue-pilot ships a
   plugin for it, `opencode/index.js` (installed with `opencode plugin add
@@ -180,7 +182,9 @@ spelling of the commands (`/issue-pilot/<name>`) is on the home page and the Usa
 page; that no file keeps a stale phrase (the old Copilot CLI link, a capitalised
 product name for opencode, a lead that makes issue-pilot a Claude Code plugin
 only, a claim about opencode's `question` tool that ignores the plugin); and that
-every command in `commands/` is on the Usage page. It does not check the wording.
+every command in `commands/` is on the Usage page. It also checks that the Use
+cases page shows this repository's own `test_command` and that this file names
+every optional engine hook the driver calls. It does not check the wording.
 Name the hosts as the rest of the documentation does: "Claude Code", "GitHub
 Copilot CLI" (then "Copilot CLI") and lower-case "opencode".
 
