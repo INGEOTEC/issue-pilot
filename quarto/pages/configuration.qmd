@@ -29,7 +29,9 @@ was added, changed or removed.
 `/issue-pilot:init` asks by topic, in three rounds after a short summary of what it
 found: where things live (tracker, landing, whether `.issue-pilot.json` is
 versioned, the issues directory), what a run checks and starts from (test command,
-base branch, notes marker), and who does the work. The last round has one question
+base branch, notes marker and, when the configuration is versioned and the landing
+is `pull_request`, whether to merge the configuration pull request right away), and
+who does the work. The last round has one question
 per engine, all together, each answer giving a model and an effort, and each one
 asked only when that engine is installed, Claude Code included: when `claude` is
 not found, `model` and `effort` keep their value, or `sonnet` and `high` on a new

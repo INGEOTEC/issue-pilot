@@ -267,6 +267,16 @@ class InitCommandFlowsByTopic(unittest.TestCase):
                        "merge the configuration pull request right away"):
             self.assertIn(needle, round2)
 
+    def test_readme_and_website_name_the_merge_question_in_round_2_alike(self):
+        # Corrects a review finding found after the fact (review fix-1: #81): both
+        # documents had left the merge question out of their round 2.
+        needle = ("whether to merge the configuration pull request right away")
+        for name in ("README.md", "quarto/pages/configuration.qmd"):
+            with self.subTest(name=name):
+                flat = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+                paragraph = flat.split("asks by topic, in three rounds", 1)[1].split("who does the work", 1)[0]
+                self.assertIn("is `pull_request`, " + needle, paragraph)
+
 
 class PlanCommandForceOption(unittest.TestCase):
     """`/issue-pilot:plan --force` (review fix-2): documented, and the file still loads."""
