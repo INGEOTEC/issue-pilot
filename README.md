@@ -1013,8 +1013,10 @@ sessions use (`pilot_config.py engines` shows what init sees: it runs
 `copilot-models` print each part alone, with a `--check <id>`). The first answer is
 "opencode's own default", which writes nothing: an unset `opencode_model` means
 exactly that, since no model id works for everyone; any `provider/model` of the
-list can be picked or typed, and the effort is free text (a variant such as `high`
-that the provider defines, none by default). `opencode_model` and
+list can be picked or typed, and each answer gives the model and the effort
+together: a listed model is proposed with the current effort, else `high` (opencode
+cannot list the variants a provider defines, so init proposes one and cannot check
+it), and any variant, or none, can be typed. `opencode_model` and
 `opencode_effort` are written only for a non-default answer, and without opencode
 nothing is asked or written.
 

@@ -249,19 +249,27 @@ says so.
   opencode. opencode has no id that works for everyone (it depends on the
   providers the user connected), so the first option is **"opencode's own
   default"**, recommended, which writes nothing: an unset `opencode_model`
-  already means exactly that. The options, in this order, skipping repeats:
-  1. the `opencode_model` already in `.issue-pilot.json`, marked as current;
-  2. "opencode's own default" (write nothing; on an already configured
-     repository this removes the key, `null` in the values file);
-  3. the first ids of `models`, when it is not empty, one option each;
-  4. "Other": any `provider/model` from `opencode models`, typed.
+  already means exactly that. Like the other two engines, every option names the
+  model and the effort together (`<model> · <effort>`). The options, in this
+  order, skipping repeats:
+  1. the `opencode_model` already in `.issue-pilot.json`, marked as current, with
+     the current `opencode_effort`, or "no effort" when none is set;
+  2. "opencode's own default", with no effort (write nothing; on an already
+     configured repository this removes `opencode_model` and `opencode_effort`,
+     `null` in the values file). Say so in the option: an effort without a model
+     is ignored, so there is none to show;
+  3. the first ids of `models`, when it is not empty, one option each, with the
+     current `opencode_effort` if one is set, else `high`;
+  4. "Other": a `provider/model` from `opencode models`, typed, optionally
+     followed by an effort; `none`, or nothing, means no effort.
 
-  The effort is free text, default none (a variant such as `high` or `max` that
-  the model's provider defines, appended to the model as `#<variant>`; variants
-  depend on the provider and cannot be listed). It is only asked when a model
-  other than opencode's default was chosen, because an effort alone is ignored;
-  when there is no room for it in the same answer, it is the only follow-up of
-  this round. Before writing a typed id, check it:
+  The effort is a variant such as `high` or `max` that the model's provider
+  defines, appended to the model as `#<variant>`. opencode cannot list the
+  variants each provider defines, so the effort of a listed id is a proposal
+  that init cannot check: say so in the question. There is no separate effort
+  question: round 3 asks nothing more about opencode. When the chosen
+  answer has no effort, `opencode_effort` is not written on a new file, and is
+  `null` when the file had one. Before writing a typed id, check it:
 
   ```bash
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" opencode-models --check <id>
@@ -400,7 +408,8 @@ about because Copilot CLI was not found (or its list of models could not be read
 that a Copilot run would then use `claude-sonnet-5.5` / `high`, and that running
 `/issue-pilot:init` again on a machine with Copilot CLI adds them. For opencode:
 name `opencode_model` and `opencode_effort` when `write`'s output says they were
-written; when opencode is installed and the default was kept, say that an opencode
+written, and the model and the effort that a run will use (for example
+`claude-agent/sonnet#high`), or "no effort"; when opencode is installed and the default was kept, say that an opencode
 run uses opencode's own model, and when opencode was not found, that the opencode
 settings were not asked about and that running `/issue-pilot:init` again on a
 machine with opencode adds them.

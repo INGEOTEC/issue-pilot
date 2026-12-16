@@ -200,9 +200,14 @@ class InitCommandOpencodeQuestion(unittest.TestCase):
         self.assertIn("**\"opencode's own default\"**, recommended, which writes nothing", self.flat)
         self.assertIn("only when something other than the default was chosen", self.flat)
 
-    def test_the_effort_is_free_text_with_no_default(self):
-        self.assertIn("free text, default none", self.flat)
-        self.assertIn("`#<variant>`", self.flat)
+    def test_each_option_carries_the_effort(self):
+        # Issue 84: the effort is part of every option, not a separate free-text question.
+        question = self.flat.split("**opencode** (`opencode_model` and `opencode_effort`)", 1)[1]
+        question = question.split("Do not ask about", 1)[0]
+        self.assertIn("`#<variant>`", question)
+        self.assertIn("high", question)
+        self.assertNotIn("free text, default none", question)
+        self.assertNotIn("follow-up", question)
 
     def test_a_typed_id_is_checked_before_writing(self):
         self.assertIn('pilot_config.py" opencode-models --check <id>', self.text)
@@ -276,6 +281,53 @@ class InitCommandFlowsByTopic(unittest.TestCase):
                 flat = " ".join((ROOT / name).read_text(encoding="utf-8").split())
                 paragraph = flat.split("asks by topic, in three rounds", 1)[1].split("who does the work", 1)[0]
                 self.assertIn("is `pull_request`, " + needle, paragraph)
+
+
+class InitOpencodeEffortInEveryOption(unittest.TestCase):
+    """The opencode question of round 3 shows the effort in every option (issue 84)."""
+
+    def setUp(self):
+        text = (ROOT / "commands" / "init.md").read_text(encoding="utf-8")
+        step = " ".join(text.split("## 4.")[1].split("## 5.")[0].split())
+        self.round3 = step.split("### Round 3", 1)[1]
+        self.question = self.round3.split("**opencode** (`opencode_model` and `opencode_effort`)", 1)[1]
+        self.question = self.question.split("Do not ask about", 1)[0]
+
+    def test_round_3_has_no_follow_up(self):
+        self.assertNotIn("follow-up", self.round3)
+
+    def test_a_listed_model_takes_the_current_effort_else_high(self):
+        self.assertIn("with the current `opencode_effort` if one is set, else `high`", self.question)
+
+    def test_the_current_option_shows_its_effort_or_none(self):
+        self.assertIn('with the current `opencode_effort`, or "no effort" when none is set', self.question)
+
+    def test_opencodes_own_default_carries_no_effort(self):
+        self.assertIn('"opencode\'s own default", with no effort', self.question)
+        self.assertIn("an effort without a model is ignored", self.question)
+
+    def test_other_takes_an_optional_effort_and_the_variants_cannot_be_checked(self):
+        self.assertIn("optionally followed by an effort", self.question)
+        self.assertIn("`none`, or nothing, means no effort", self.question)
+        self.assertIn("cannot list the variants", self.question)
+
+    def test_the_report_names_the_effort_of_a_run(self):
+        report = " ".join((ROOT / "commands" / "init.md").read_text(encoding="utf-8")
+                          .split("## 7. Report", 1)[1].split())
+        self.assertIn("`claude-agent/sonnet#high`", report)
+        self.assertIn('or "no effort"', report)
+
+    def test_readme_and_website_propose_high_in_the_same_words(self):
+        paragraphs = []
+        for name in ("README.md", "quarto/pages/configuration.qmd"):
+            flat = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+            paragraph = flat.split("When `opencode` is installed", 1)[1].split("nothing is asked or written.", 1)[0]
+            with self.subTest(name=name):
+                self.assertIn("proposed with the current effort, else `high`", paragraph)
+                self.assertNotIn("free text", paragraph)
+                self.assertNotIn("none by default", paragraph)
+            paragraphs.append(paragraph)
+        self.assertEqual(paragraphs[0], paragraphs[1])
 
 
 class PlanCommandForceOption(unittest.TestCase):
