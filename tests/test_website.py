@@ -4,6 +4,7 @@ Standard library only, and no Quarto: CI's `tests` job does not have it. What
 is checked is structure (a link that no longer resolves, a renamed command, a
 changed install line), not prose.
 """
+import json
 import re
 import unittest
 import xml.etree.ElementTree as ET
@@ -421,7 +422,10 @@ class ThreeHostsTests(unittest.TestCase):
     def test_no_documentation_file_has_the_stale_names_or_phrases(self):
         stale = ("about-copilot-cli",
                  "is a [Claude Code](https://claude.com/claude-code) plugin",
-                 "the question tool is not removed")
+                 "the question tool is not removed",
+                 # Issue 86: "Doing that" lost its antecedent when "Where it works"
+                 # was put between the introduction and this sentence.
+                 "Doing that across several issues")
         for path in documentation_files():
             text = re.sub(r"\s+", " ", path.read_text())
             with self.subTest(file=path.name):
@@ -461,6 +465,29 @@ class ThreeHostsTests(unittest.TestCase):
         self.assertIn(command, (ROOT / "CONTRIBUTING.md").read_text())
         self.assertIn(command, developing)
         self.assertIn("Node.js", developing)
+
+    # Issue 86: the use-cases page shows issue-pilot's own configuration; it said
+    # `unittest discover` after the repository moved to the parallel runner.
+    def test_the_use_cases_page_shows_the_test_command_this_repository_uses(self):
+        own = json.loads((ROOT / ".issue-pilot.json").read_text())["test_command"]
+        page = (QUARTO / "pages" / "use-cases.qmd").read_text()
+        self.assertIn(json.dumps(own), page)
+        self.assertIn(own, (ROOT / "CONTRIBUTING.md").read_text())
+
+    # Issue 86: CONTRIBUTING listed four optional engine hooks and left out
+    # engine_run_finished, which opencode.sh defines and the driver calls.
+    def test_contributing_names_every_optional_engine_hook_the_driver_calls(self):
+        driver = (ROOT / "scripts" / "issues_run.sh").read_text()
+        optional = set(re.findall(r"declare -F (engine_\w+)", driver))
+        self.assertIn("engine_run_finished", optional)
+        contributing = (ROOT / "CONTRIBUTING.md").read_text()
+        defined = {name
+                   for path in (ROOT / "scripts" / "engines").glob("*.sh")
+                   for name in re.findall(r"^(engine_\w+)\(\)", path.read_text(), re.M)}
+        for hook in sorted(optional):
+            with self.subTest(hook=hook):
+                self.assertIn(hook, defined)
+                self.assertIn("`%s`" % hook, contributing)
 
 
 REFERENCE_PAGES = ("pages/configuration.qmd", "pages/run.qmd", "pages/usage-guard.qmd")

@@ -55,12 +55,13 @@ the tests that do not need the network, on a `develop` base branch:
 ```
 
 **issue-pilot itself** is developed with issue-pilot. Every release since 0.1.0 was
-implemented with it, and its test command is the standard-library test suite:
+implemented with it, and its test command is the standard-library test suite, run
+in parallel by `tests/run_parallel.py`:
 
 ```json
 {
   "base_branch": "main",
-  "test_command": "python3 -m unittest discover -s tests -t tests"
+  "test_command": "python3 tests/run_parallel.py"
 }
 ```
 
