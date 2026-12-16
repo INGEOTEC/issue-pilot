@@ -895,6 +895,13 @@ def opencode_models():
     return result
 
 
+def engines():
+    """What a shell can learn about the three engines, as a dict; never raises, starts no session."""
+    return {"claude": {"installed": shutil.which("claude") is not None},
+            "copilot": copilot_models(),
+            "opencode": opencode_models()}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -922,6 +929,10 @@ def main():
     p.add_argument("--check", metavar="ID",
                    help="exit 0 when ID (a `#variant` suffix is ignored) is one of the models, "
                         "2 when it is not")
+
+    sub.add_parser("engines",
+                   help="print as JSON, for claude, copilot and opencode, whether each is installed "
+                        "and the models it offers")
 
     sub.add_parser("uses-github", help="print yes when gh is needed (tracker or landing is GitHub's), else no")
     sub.add_parser("remote", help="print origin when that remote exists, nothing otherwise")
@@ -1006,6 +1017,8 @@ def main():
             print("%s is not a model opencode lists; `opencode models` lists them"
                   % args.check, file=sys.stderr)
             sys.exit(2)
+    elif args.cmd == "engines":
+        print(json.dumps(engines()))
     elif args.cmd == "exclude":
         print("\n".join(exclude(args.paths)))
     elif args.cmd == "tracking":

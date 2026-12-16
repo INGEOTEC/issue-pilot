@@ -2130,11 +2130,11 @@ class IssuesGoThroughTheTracker(unittest.TestCase):
         self.assertIn("Close the issues of a run once its work is merged, when nothing "
                       "closed them automatically", text)
 
-    def test_init_md_asks_everything_in_two_calls(self):
+    def test_init_md_asks_everything_in_three_rounds(self):
         text = " ".join(self.text("commands/init.md").split())
         for needle in ("pilot_config.py\" hosting", "pilot_config.py\" exclude .issue-pilot.json",
                        "pilot_config.py\" tracking", "config_land.sh\" --direct",
-                       "two calls", "`tracker`", "`landing`", "`.issue-pilot.json`",
+                       "three rounds", "`tracker`", "`landing`", "`.issue-pilot.json`",
                        "The issues directory", "kept out", "versioned",
                        "(GitHub or not)"):
             self.assertIn(needle, text)
@@ -2163,12 +2163,12 @@ class IssuesGoThroughTheTracker(unittest.TestCase):
     def test_the_release_is_one_section_with_unreleased_above_it(self):
         changelog = (SCRIPTS.parent / "CHANGELOG.md").read_text()
         version = json.loads((SCRIPTS.parent / ".claude-plugin" / "plugin.json").read_text())["version"]
-        self.assertEqual(version, "0.13.0")
-        self.assertEqual(changelog.count("## [0.13.0] - "), 1)
+        self.assertEqual(version, "0.13.1")
+        self.assertEqual(changelog.count("## [0.13.1] - "), 1)
         # "[Unreleased]" sits above the release. It is not required to be empty:
         # changes that do not warrant a release (the website) wait there.
-        self.assertLess(changelog.index("## [Unreleased]"), changelog.index("## [0.13.0] - "))
-        self.assertNotRegex(changelog, r"\[0\.(9\.[1-9]|10\.[2-9]|11\.[1-9]|12\.[1-9]|13\.[1-9]|1[4-9]\.\d+)\]")
+        self.assertLess(changelog.index("## [Unreleased]"), changelog.index("## [0.13.1] - "))
+        self.assertNotRegex(changelog, r"\[0\.(9\.[1-9]|10\.[2-9]|11\.[1-9]|12\.[1-9]|13\.[2-9]|1[4-9]\.\d+)\]")
 
     def test_plan_commits_and_pushes_the_new_issue(self):
         text = self.text("commands/plan.md")

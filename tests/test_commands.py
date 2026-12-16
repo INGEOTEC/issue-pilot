@@ -139,15 +139,15 @@ class InitCommandCopilotQuestion(unittest.TestCase):
     def test_the_frontmatter_still_loads(self):
         self.assertEqual(problems(self.text), [])
 
-    def test_it_runs_copilot_models_and_explains_its_output(self):
-        self.assertIn('pilot_config.py" copilot-models', self.text)
+    def test_it_runs_engines_and_explains_its_output(self):
+        self.assertIn('pilot_config.py" engines', self.text)
         for needle in ("`installed`", "`models`", "`configured_model`", "`configured_effort`",
                        "starts no Copilot session"):
             self.assertIn(needle, self.flat)
 
     def test_it_asks_only_when_copilot_and_its_list_were_found(self):
-        self.assertIn("`copilot_model`** and **`copilot_effort`", self.flat)
-        self.assertIn("`installed: true` and a `models` that is not empty", self.flat)
+        self.assertIn("(`copilot_model` and `copilot_effort`)", self.flat)
+        self.assertIn("asked only if `copilot.installed` is `true` and `copilot.models` is not empty", self.flat)
         self.assertIn("whichever CLI init runs in", self.flat)
         self.assertIn("print the whole list", self.flat)
         self.assertIn("Copilot does not reveal its own default model", self.flat)
@@ -182,25 +182,26 @@ class InitCommandOpencodeQuestion(unittest.TestCase):
     def test_the_frontmatter_still_loads(self):
         self.assertEqual(problems(self.text), [])
 
-    def test_it_runs_opencode_models_and_explains_its_output(self):
-        self.assertIn('pilot_config.py" opencode-models', self.text)
+    def test_it_runs_engines_and_explains_its_output(self):
+        self.assertIn('pilot_config.py" engines', self.text)
         for needle in ("`installed`", "`models`", "~/.opencode/bin/opencode",
                        "starts no opencode session"):
             self.assertIn(needle, self.flat)
 
     def test_it_asks_only_when_opencode_is_installed(self):
-        self.assertIn("`opencode_model`** and **`opencode_effort`", self.flat)
-        self.assertIn("asked only if `opencode-models` (step 2) printed `installed: true`", self.flat)
-        self.assertIn("nothing is asked and neither key is written", self.flat)
+        self.assertIn("(`opencode_model` and `opencode_effort`)", self.flat)
+        self.assertIn("asked only if `opencode.installed` is `true`", self.flat)
+        self.assertIn("nothing is asked about it and neither of its keys is written", self.flat)
 
     def test_it_offers_opencodes_own_default_first_and_writes_nothing_for_it(self):
-        options = self.flat.split("The options, in this order, skipping repeats:", 2)[2]
+        # The opencode question has its own text: it starts at its heading in round 3.
+        options = self.flat.split("**opencode** (`opencode_model` and `opencode_effort`)", 1)[1]
         self.assertLess(options.index("opencode's own default"), options.index("the first ids of `models`"))
         self.assertIn("**\"opencode's own default\"**, recommended, which writes nothing", self.flat)
         self.assertIn("only when something other than the default was chosen", self.flat)
 
     def test_the_effort_is_free_text_with_no_default(self):
-        self.assertIn("as free text, default none", self.flat)
+        self.assertIn("free text, default none", self.flat)
         self.assertIn("`#<variant>`", self.flat)
 
     def test_a_typed_id_is_checked_before_writing(self):
@@ -217,6 +218,64 @@ class InitCommandOpencodeQuestion(unittest.TestCase):
         run = " ".join((ROOT / "commands" / "run.md").read_text(encoding="utf-8").split())
         self.assertIn("`opencode_model` and `opencode_effort`", run)
         self.assertIn("--engine <claude|copilot|opencode>", run)
+
+
+class InitCommandFlowsByTopic(unittest.TestCase):
+    """`/issue-pilot:init` asks by topic in three rounds, the engines together (issue 81)."""
+
+    def setUp(self):
+        self.text = (ROOT / "commands" / "init.md").read_text(encoding="utf-8")
+        self.step = " ".join(self.text.split("## 4.")[1].split("## 5.")[0].split())
+        self.lower = self.step.lower()
+        self.round3 = self.step.split("### Round 3", 1)[1]
+
+    def test_the_three_rounds_come_in_order_by_topic(self):
+        positions = [self.lower.index(title) for title in
+                     ("where things live", "what a run checks", "who does the work")]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("three rounds", self.step)
+
+    def test_nothing_speaks_of_two_calls_nor_of_a_follow_up_for_the_notes(self):
+        self.assertNotIn("two calls", self.lower)
+        notes = self.step.split("Notes left in the files", 1)[1].split("### Round 3", 1)[0]
+        self.assertNotIn("follow-up", notes)
+        self.assertNotIn("follow-up", self.step.split("### Round 2", 1)[1].split("### Round 3", 1)[0])
+
+    def test_the_claude_question_is_asked_only_when_claude_is_installed(self):
+        self.assertIn("`claude.installed: true`", self.round3)
+        self.assertIn("asked only if `engines` (step 2) printed `claude.installed: true`", self.round3)
+        self.assertIn("are **not** put in the values file", self.round3)
+
+    def test_the_engines_are_asked_in_one_call_in_order_with_model_and_effort_together(self):
+        positions = [self.round3.index(name) for name in
+                     ("**Claude Code** (`model` and `effort`)",
+                      "**GitHub Copilot CLI** (`copilot_model` and `copilot_effort`)",
+                      "**opencode** (`opencode_model` and `opencode_effort`)")]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("one question per engine that is installed", self.round3)
+        self.assertIn("names the model and the effort together", self.round3)
+        self.assertIn("print the whole list", self.round3)
+
+    def test_a_summary_of_what_was_found_comes_before_round_1(self):
+        before = self.step.split("### Round 1", 1)[0]
+        self.assertIn("summary", before)
+        self.assertIn("which engines were found", before)
+
+    def test_the_merge_question_is_in_round_2_and_the_marker_too(self):
+        round2 = self.step.split("### Round 2", 1)[1].split("### Round 3", 1)[0]
+        for needle in ("`test_command`", "`base_branch`", "Notes left in the files",
+                       "merge the configuration pull request right away"):
+            self.assertIn(needle, round2)
+
+    def test_readme_and_website_name_the_merge_question_in_round_2_alike(self):
+        # Corrects a review finding found after the fact (review fix-1: #81): both
+        # documents had left the merge question out of their round 2.
+        needle = ("whether to merge the configuration pull request right away")
+        for name in ("README.md", "quarto/pages/configuration.qmd"):
+            with self.subTest(name=name):
+                flat = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+                paragraph = flat.split("asks by topic, in three rounds", 1)[1].split("who does the work", 1)[0]
+                self.assertIn("is `pull_request`, " + needle, paragraph)
 
 
 class PlanCommandForceOption(unittest.TestCase):

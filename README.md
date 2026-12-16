@@ -985,8 +985,19 @@ file holds, `detect` proposes from it, and `write --values-file` is the only thi
 that writes it, validating the result before touching the file and reporting what
 was added, changed or removed.
 
+`/issue-pilot:init` asks by topic, in three rounds after a short summary of what it
+found: where things live (tracker, landing, whether `.issue-pilot.json` is
+versioned, the issues directory), what a run checks and starts from (test command,
+base branch, notes marker and, when the configuration is versioned and the landing
+is `pull_request`, whether to merge the configuration pull request right away), and
+who does the work. The last round has one question
+per engine, all together, each answer giving a model and an effort, and each one
+asked only when that engine is installed, Claude Code included: when `claude` is
+not found, `model` and `effort` keep their value, or `sonnet` and `high` on a new
+file. `pilot_config.py engines` shows what init sees of the three engines.
+
 When `copilot` is on the `PATH` and lists its models (`pilot_config.py
-copilot-models` shows what init sees: no session is started and no AI credits
+engines` shows what init sees: no session is started and no AI credits
 are spent), `/issue-pilot:init` also asks which Copilot model and effort the
 autonomous sessions use, from whichever CLI it runs in, and writes
 `copilot_model` and `copilot_effort`. You pick a concrete id from Copilot's list:
@@ -997,8 +1008,9 @@ and `high`; running init again on a machine that has it adds the two settings.
 
 When `opencode` is installed (on the `PATH` or at `~/.opencode/bin/opencode`),
 `/issue-pilot:init` also asks which opencode model and effort the autonomous
-sessions use (`pilot_config.py opencode-models` shows what init sees: it runs
-`opencode models`, starts no session and spends nothing). The first answer is
+sessions use (`pilot_config.py engines` shows what init sees: it runs
+`opencode models`, starts no session and spends nothing; `opencode-models` and
+`copilot-models` print each part alone, with a `--check <id>`). The first answer is
 "opencode's own default", which writes nothing: an unset `opencode_model` means
 exactly that, since no model id works for everyone; any `provider/model` of the
 list can be picked or typed, and the effort is free text (a variant such as `high`
