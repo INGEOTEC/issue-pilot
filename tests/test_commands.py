@@ -398,6 +398,19 @@ class BugCommand(unittest.TestCase):
             with self.subTest(script=script):
                 self.assertIn("${CLAUDE_PLUGIN_ROOT}/scripts/" + script, self.text)
 
+    # Review fix-1 of issue 88: the smoke test on the three hosts found these two.
+    def test_the_draft_file_is_made_with_a_template_that_has_no_path_in_it(self):
+        # Copilot CLI refuses, with nobody to approve, a shell path it cannot see
+        # (`mktemp "${TMPDIR:-/tmp}/..."`), so an unattended session had no draft file.
+        self.assertIn("mktemp -t issue-pilot-bug.XXXXXX.md", self.text)
+        self.assertNotIn("${TMPDIR", self.text)
+        self.assertIn("without\na path or a shell variable in it", self.text)
+
+    def test_the_duplicate_search_runs_only_when_gh_is_authenticated(self):
+        # Claude Code ran `gh issue list` after `gh auth status` had failed.
+        self.assertIn("Only if `gh auth status` succeeded, run", self.flat)
+        self.assertIn("no duplicate search was made", self.flat)
+
     def test_it_adds_no_script(self):
         self.assertNotIn("bug", " ".join(p.name for p in (ROOT / "scripts").glob("*.py")))
 

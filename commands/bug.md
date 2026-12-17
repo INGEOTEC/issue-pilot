@@ -124,7 +124,8 @@ whole log file.
 
 ## 6. Duplicates
 
-If `gh` is available and authenticated (`gh auth status`), run:
+Only if `gh auth status` succeeded, run (when it did not, skip this step, and say
+in the report that no duplicate search was made):
 
 ```bash
 gh issue list -R INGEOTEC/issue-pilot --label bug --state all --search "<2-4 keywords from the redacted title>"
@@ -138,8 +139,12 @@ stop. Do not comment on the existing issue.
 In English, written to a temporary file **outside the repository**:
 
 ```bash
-mktemp "${TMPDIR:-/tmp}/issue-pilot-bug.XXXXXX.md"
+mktemp -t issue-pilot-bug.XXXXXX.md
 ```
+
+(`-t` puts the file in `$TMPDIR`, or `/tmp`. Write the template as shown, without
+a path or a shell variable in it: Copilot CLI asks for approval of a path it cannot
+see, and an unattended session then has no draft file to report.)
 
 - **Title:** descriptive, under ~70 characters, with no personal or project data.
 - **Body**, in these sections:
