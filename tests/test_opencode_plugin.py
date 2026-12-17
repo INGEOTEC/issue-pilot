@@ -22,7 +22,7 @@ from support import ROOT, PilotTestCase
 
 PLUGIN = ROOT / "opencode" / "index.js"
 HOOK = ROOT / "hooks" / "require_request.py"
-NAMES = ("close", "fix", "init", "plan", "pr", "run", "status", "usage")
+NAMES = ("bug", "close", "fix", "init", "plan", "pr", "run", "status", "usage")
 
 DRIVER = r"""
 import { pathToFileURL } from "node:url"
@@ -207,7 +207,7 @@ class PluginTest(PluginBase):
         self.assertEqual(out.result["setup"], "function")
         self.assertIsNone(out.result["thrown"])
 
-    def test_it_registers_exactly_the_eight_commands_with_their_descriptions(self):
+    def test_it_registers_exactly_the_nine_commands_with_their_descriptions(self):
         out = self.drive()
         registered = out.result["registered"]
         self.assertEqual([c["name"] for c in registered], ["issue-pilot/" + n for n in NAMES])
@@ -548,7 +548,7 @@ class HooksTest(PluginBase):
         shutil.copy(self.driver, self.driver_dir / "keep.mjs")
         self.driver.write_text(DRIVER.replace("permission: hook(\"permission\"),", "permission: {},"))
         out = self.drive()
-        self.assertEqual(len(out.result["registered"]), 8)
+        self.assertEqual(len(out.result["registered"]), 9)
         self.assertIn("could not register the permission evaluate hook", out.stderr)
         self.assertEqual(out.result["cleanup"], "function")
 

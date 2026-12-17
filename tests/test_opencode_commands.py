@@ -15,7 +15,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOOL = ROOT / "scripts" / "opencode_commands.py"
 PROMPTS = ROOT / "scripts" / "prompts"
-NAMES = ("close", "fix", "init", "plan", "pr", "run", "status", "usage")
+NAMES = ("bug", "close", "fix", "init", "plan", "pr", "run", "status", "usage")
 LIB = "/some/where/lib"
 
 

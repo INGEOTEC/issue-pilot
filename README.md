@@ -209,8 +209,8 @@ copilot plugin marketplace add INGEOTEC/plugins
 copilot plugin install issue-pilot@ingeotec
 ```
 
-What it does there: all eight commands (`/issue-pilot:plan`, `init`, `status`,
-`usage`, `fix`, `close`, `pr`, and `run`, whose asking half is interactive and
+What it does there: all nine commands (`/issue-pilot:plan`, `init`, `status`,
+`usage`, `fix`, `close`, `pr`, `bug`, and `run`, whose asking half is interactive and
 whose doing half is the unattended run). The plugin's prompt hook tells Copilot
 where the plugin lives and repeats the refusals (an empty `/issue-pilot:plan`,
 say) as an instruction, because Copilot does not block a prompt the way Claude
@@ -234,7 +234,7 @@ opencode plugin add git+https://github.com/INGEOTEC/issue-pilot
 
 opencode unpacks the repository, writes the plugin into its configuration
 (`~/.config/opencode/opencode.json`, or under `$XDG_CONFIG_HOME` when that is set)
-and the plugin registers the eight commands from the same `commands/*.md` as the
+and the plugin registers the nine commands from the same `commands/*.md` as the
 other hosts, using the toolkit in the package it was unpacked from. Open a new
 opencode session, then configure the repository and plan:
 
@@ -264,7 +264,7 @@ cd issue-pilot
 ```
 
 That copies the toolkit to `~/.claude/issue-pilot/lib` (the same copy the Claude
-Code installer uses; `ISSUE_PILOT_HOME` moves it) and writes the same eight
+Code installer uses; `ISSUE_PILOT_HOME` moves it) and writes the same nine
 commands to `~/.config/opencode/commands/issue-pilot/` (`$XDG_CONFIG_HOME/opencode/...`
 when that is set). `--hook` and `--opencode` do not go together: that route
 registers no hooks. **Do not combine the two routes**: while the commands
@@ -1215,6 +1215,38 @@ Limitations, as built:
 | `/issue-pilot:fix <finding>` | Records a review finding on a finished run and has the driver correct it on the same branch, and tells the conversation when it stops (`"watch": false` turns that off). Also accepted after the pull request is open when its checks fail (the driver then pushes and comments on it). With no text it attends the notes in the files, when the project sets `notes_marker`; with no open run (none, one that landed, or one whose pull request is merged or closed) that starts a run of its own with no issues, which `/issue-pilot:pr` lands. A fix with text needs a run before it, and is refused otherwise. Refuses with a reason when the pull request has no failing check. |
 | `/issue-pilot:pr` | Opens the single pull request, if every issue is done, or lands the run the way `landing` says. |
 | `/issue-pilot:close` | Closes the issues by hand once the work is merged, when nothing closed them already. |
+| `/issue-pilot:bug [what went wrong]` | Reports an issue-pilot bug to INGEOTEC/issue-pilot as a GitHub issue. It redacts personal and project data, shows you the exact report and sends it only if you agree. Works unconfigured and after any failure. |
+
+### Reporting a bug
+
+When issue-pilot itself fails (a command that refuses wrongly, a driver that
+dies, a run blocked for no good reason, a hook that misfires), run
+`/issue-pilot:bug` right after it, with a line saying what went wrong if you like
+(`/issue-pilot/bug` in opencode). It works in a repository that is not
+configured, and with or without a description. It is a prompt, with no script
+behind it.
+
+- **What it collects.** The command that failed and its error output; the
+  versions of issue-pilot, of the host (Claude Code, Copilot CLI or opencode), of
+  Python, git and `gh`, and the operating system (no hostname); and, when there is
+  a run, its state: the engine, the model, the driver, and each item's state and
+  attempts, with no titles, notes or issue numbers.
+- **What it never sends.** Absolute paths (the home directory becomes `~`, the
+  repository `<project>`), user names, the hostname, e-mail addresses, people's
+  names, tokens and keys, the git remote, repository and branch names, issue
+  titles and text, commit messages, and any code or text of your project. When in
+  doubt it leaves the thing out.
+- **The log excerpt is asked separately.** If a run is involved it offers the last
+  ~40 lines of the relevant log, redacted and without any line of project code or
+  issue text, and includes them only if you say so. It never offers a whole log.
+- **It asks before sending anything.** INGEOTEC/issue-pilot is public, so it shows
+  you the exact title and body and says so, and you choose to send it, change
+  something or cancel. Nothing is sent without your choice; an unattended
+  session never sends.
+- **How it is sent.** With `gh` authenticated it opens the issue in
+  INGEOTEC/issue-pilot with the label `bug` and prints its URL, after looking for
+  an open report of the same problem. Without `gh` it gives you a prefilled
+  `issues/new` URL, and the draft file when the text is too long for one.
 
 The driver underneath, for the times you want it directly:
 
@@ -1462,7 +1494,7 @@ session, with nothing installed:
 claude --plugin-dir /path/to/issue-pilot
 ```
 
-It loads the eight commands and both hooks from the checkout as it is, so an
+It loads the nine commands and both hooks from the checkout as it is, so an
 edit is picked up at the next start, with no reinstall and no version bump. If
 issue-pilot is also installed from the catalog, both copies are loaded: disable
 the installed one while you test (`/plugin disable issue-pilot@ingeotec`, and

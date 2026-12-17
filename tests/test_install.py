@@ -91,7 +91,7 @@ class InstallIntoOpencode(unittest.TestCase):
     which reads no Claude plugin and has no hooks.  Every path is a temporary one:
     nothing here may touch the real ~/.config/opencode or ~/.claude."""
 
-    NAMES = ("close", "fix", "init", "plan", "pr", "run", "status", "usage")
+    NAMES = ("bug", "close", "fix", "init", "plan", "pr", "run", "status", "usage")
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

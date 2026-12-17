@@ -1998,7 +1998,7 @@ class StandaloneFixText(unittest.TestCase):
 
     def test_no_new_command_file_was_added(self):
         names = sorted(p.name for p in (self.ROOT / "commands").glob("*.md"))
-        self.assertEqual(names, ["close.md", "fix.md", "init.md", "plan.md", "pr.md",
+        self.assertEqual(names, ["bug.md", "close.md", "fix.md", "init.md", "plan.md", "pr.md",
                                  "run.md", "status.md", "usage.md"])
 
 
@@ -2163,12 +2163,12 @@ class IssuesGoThroughTheTracker(unittest.TestCase):
     def test_the_release_is_one_section_with_unreleased_above_it(self):
         changelog = (SCRIPTS.parent / "CHANGELOG.md").read_text()
         version = json.loads((SCRIPTS.parent / ".claude-plugin" / "plugin.json").read_text())["version"]
-        self.assertEqual(version, "0.13.2")
-        self.assertEqual(changelog.count("## [0.13.2] - "), 1)
+        self.assertEqual(version, "0.14.0")
+        self.assertEqual(changelog.count("## [0.14.0] - "), 1)
         # "[Unreleased]" sits above the release. It is not required to be empty:
         # changes that do not warrant a release (the website) wait there.
-        self.assertLess(changelog.index("## [Unreleased]"), changelog.index("## [0.13.2] - "))
-        self.assertNotRegex(changelog, r"\[0\.(9\.[1-9]|10\.[2-9]|11\.[1-9]|12\.[1-9]|13\.[3-9]|1[4-9]\.\d+)\]")
+        self.assertLess(changelog.index("## [Unreleased]"), changelog.index("## [0.14.0] - "))
+        self.assertNotRegex(changelog, r"\[0\.(9\.[1-9]|10\.[2-9]|11\.[1-9]|12\.[1-9]|13\.[3-9]|14\.[1-9]|1[5-9]\.\d+)\]")
 
     def test_plan_commits_and_pushes_the_new_issue(self):
         text = self.text("commands/plan.md")

@@ -6,6 +6,16 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-17
+
+### Added
+
+- `/issue-pilot:bug` (`/issue-pilot/bug` in opencode) reports an issue-pilot bug to
+  INGEOTEC/issue-pilot as a GitHub issue. It redacts personal and project data,
+  asks separately before including a log excerpt, shows the exact report, and
+  sends nothing without consent; without `gh` it gives a prefilled issues/new URL.
+  It works in an unconfigured repository and with or without a description.
+
 ## [0.13.2] - 2026-12-16
 
 ### Changed
