@@ -211,7 +211,7 @@ session, with nothing installed:
 claude --plugin-dir /path/to/issue-pilot
 ```
 
-It loads the eight commands and both hooks from the checkout as it is, so an edit
+It loads the nine commands and both hooks from the checkout as it is, so an edit
 is picked up at the next start, with no reinstall and no version bump. If
 issue-pilot is also installed from the catalog, both copies are loaded: disable
 the installed one while you test (`/plugin disable issue-pilot@ingeotec`, and

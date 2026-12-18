@@ -83,7 +83,7 @@ def doc(*lines):
 
 class CommandFrontmatterTests(unittest.TestCase):
     def test_there_are_commands_to_check(self):
-        self.assertGreaterEqual(len(COMMANDS), 8)
+        self.assertGreaterEqual(len(COMMANDS), 9)
 
     def test_every_command_file_has_strict_yaml_frontmatter(self):
         for path in COMMANDS:
@@ -349,6 +349,70 @@ class PlanCommandForceOption(unittest.TestCase):
         self.assertIn("--force", flat)
         self.assertIn("is not part of the request", flat)
         self.assertIn("`--force` alone is still an empty request", flat)
+
+
+class BugCommand(unittest.TestCase):
+    """`/issue-pilot:bug` (issue 88) reports a bug to INGEOTEC/issue-pilot, with consent.
+
+    It is a prompt: these pin what the prompt promises, not what a model does with it.
+    """
+
+    def setUp(self):
+        self.text = (ROOT / "commands" / "bug.md").read_text(encoding="utf-8")
+        self.flat = " ".join(self.text.split())
+
+    def test_the_frontmatter_loads_and_has_a_description(self):
+        self.assertEqual(problems(self.text), [])
+        lines = frontmatter_lines(self.text)
+        self.assertTrue(any(l.startswith("description: ") for l in lines))
+        hint = [l for l in lines if l.startswith("argument-hint: ")][0]
+        self.assertEqual(hint.split(": ", 1)[1][0], '"')       # quoted: `[` is not a plain scalar
+
+    def test_it_files_the_issue_in_the_public_repository_with_the_bug_label(self):
+        for needle in ("INGEOTEC/issue-pilot", "--label bug", "gh issue create",
+                       "issues/new?labels=bug", "urllib.parse.quote", "public"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.flat)
+
+    def test_nothing_is_sent_before_the_user_chooses_to_send_it(self):
+        self.assertIn("AskUserQuestion", self.text)
+        self.assertIn("Nothing is sent before the user chooses", self.flat)
+        self.assertIn("Cancelling sends nothing", self.flat)
+        self.assertIn("unattended session", self.flat)
+
+    def test_it_reads_the_os_without_the_hostname(self):
+        self.assertIn("uname -sr", self.text)
+        self.assertNotIn("uname -a", self.text)
+
+    def test_the_log_excerpt_is_asked_separately_and_the_notes_and_titles_stay_out(self):
+        self.assertIn("**separately**", self.flat)
+        self.assertIn("Never offer a whole log file", self.flat)
+        self.assertIn("**Never** include the phase 1 notes, issue titles", self.flat)
+
+    def test_it_is_exempt_from_the_configuration_check(self):
+        self.assertNotIn('pilot_config.py" check', self.text)
+        self.assertIn("do **not** run the configuration check", self.flat)
+
+    def test_the_scripts_it_runs_are_found_through_the_plugin_root(self):
+        for script in ("pilot_config.py\" version", "issues_state.py\" status"):
+            with self.subTest(script=script):
+                self.assertIn("${CLAUDE_PLUGIN_ROOT}/scripts/" + script, self.text)
+
+    # Review fix-1 of issue 88: the smoke test on the three hosts found these two.
+    def test_the_draft_file_is_made_with_a_template_that_has_no_path_in_it(self):
+        # Copilot CLI refuses, with nobody to approve, a shell path it cannot see
+        # (`mktemp "${TMPDIR:-/tmp}/..."`), so an unattended session had no draft file.
+        self.assertIn("mktemp -t issue-pilot-bug.XXXXXX.md", self.text)
+        self.assertNotIn("${TMPDIR", self.text)
+        self.assertIn("without\na path or a shell variable in it", self.text)
+
+    def test_the_duplicate_search_runs_only_when_gh_is_authenticated(self):
+        # Claude Code ran `gh issue list` after `gh auth status` had failed.
+        self.assertIn("Only if `gh auth status` succeeded, run", self.flat)
+        self.assertIn("no duplicate search was made", self.flat)
+
+    def test_it_adds_no_script(self):
+        self.assertNotIn("bug", " ".join(p.name for p in (ROOT / "scripts").glob("*.py")))
 
 
 class CheckerTests(unittest.TestCase):

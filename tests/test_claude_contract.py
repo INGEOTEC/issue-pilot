@@ -519,9 +519,9 @@ class UsageGuardContract(PilotTestCase):
 
 
 class CommandsContract(unittest.TestCase):
-    NAMES = {"close", "fix", "init", "plan", "pr", "run", "status", "usage"}
+    NAMES = {"bug", "close", "fix", "init", "plan", "pr", "run", "status", "usage"}
 
-    def test_the_commands_are_the_eight_of_today(self):
+    def test_the_commands_are_the_nine_of_today(self):
         self.assertEqual({p.stem for p in COMMANDS.glob("*.md")}, self.NAMES)
 
     def test_every_command_has_a_description(self):

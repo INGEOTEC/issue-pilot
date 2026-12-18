@@ -87,7 +87,7 @@ function makeExecutable() {
   }
 }
 
-// [{name, description, body}] for the eight commands, rendered by Python.
+// [{name, description, body}] for the nine commands, rendered by Python.
 function renderCommands() {
   const done = spawnSync("python3", [RENDER, "list", "--root", ROOT, "--plugin"], {
     encoding: "utf8",
