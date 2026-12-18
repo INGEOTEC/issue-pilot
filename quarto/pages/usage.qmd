@@ -259,7 +259,8 @@ description. It is a prompt, with no script behind it.
 
 - **What it collects.** The command that failed and its error output; the
   versions of issue-pilot, of the host (Claude Code, Copilot CLI or opencode), of
-  Python, git and `gh`, and the operating system (no hostname); and, when there is
+  Python, git and `gh` (and of Node.js, when the host is opencode), and the
+  operating system (no hostname); and, when there is
   a run, its state: the engine, the model, the driver, and each item's state and
   attempts, with no titles, notes or issue numbers.
 - **What it never sends.** Absolute paths (the home directory becomes `~`, the
@@ -276,8 +277,9 @@ description. It is a prompt, with no script behind it.
   session never sends.
 - **How it is sent.** With `gh` authenticated it opens the issue in
   INGEOTEC/issue-pilot with the label `bug` and prints its URL, after looking for
-  an open report of the same problem. Without `gh` it gives you a prefilled
-  `issues/new` URL, and the draft file when the text is too long for one.
+  a report of the same problem, open or closed. When `gh` is not authenticated no
+  search is made, and the report says so; it gives you a prefilled `issues/new`
+  URL, and the draft file when the text is too long for one.
 
 ## The commands
 

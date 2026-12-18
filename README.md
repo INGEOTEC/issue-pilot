@@ -1217,37 +1217,6 @@ Limitations, as built:
 | `/issue-pilot:close` | Closes the issues by hand once the work is merged, when nothing closed them already. |
 | `/issue-pilot:bug [what went wrong]` | Reports an issue-pilot bug to INGEOTEC/issue-pilot as a GitHub issue. It redacts personal and project data, shows you the exact report and sends it only if you agree. Works unconfigured and after any failure. |
 
-### Reporting a bug
-
-When issue-pilot itself fails (a command that refuses wrongly, a driver that
-dies, a run blocked for no good reason, a hook that misfires), run
-`/issue-pilot:bug` right after it, with a line saying what went wrong if you like
-(`/issue-pilot/bug` in opencode). It works in a repository that is not
-configured, and with or without a description. It is a prompt, with no script
-behind it.
-
-- **What it collects.** The command that failed and its error output; the
-  versions of issue-pilot, of the host (Claude Code, Copilot CLI or opencode), of
-  Python, git and `gh`, and the operating system (no hostname); and, when there is
-  a run, its state: the engine, the model, the driver, and each item's state and
-  attempts, with no titles, notes or issue numbers.
-- **What it never sends.** Absolute paths (the home directory becomes `~`, the
-  repository `<project>`), user names, the hostname, e-mail addresses, people's
-  names, tokens and keys, the git remote, repository and branch names, issue
-  titles and text, commit messages, and any code or text of your project. When in
-  doubt it leaves the thing out.
-- **The log excerpt is asked separately.** If a run is involved it offers the last
-  ~40 lines of the relevant log, redacted and without any line of project code or
-  issue text, and includes them only if you say so. It never offers a whole log.
-- **It asks before sending anything.** INGEOTEC/issue-pilot is public, so it shows
-  you the exact title and body and says so, and you choose to send it, change
-  something or cancel. Nothing is sent without your choice; an unattended
-  session never sends.
-- **How it is sent.** With `gh` authenticated it opens the issue in
-  INGEOTEC/issue-pilot with the label `bug` and prints its URL, after looking for
-  an open report of the same problem. Without `gh` it gives you a prefilled
-  `issues/new` URL, and the draft file when the text is too long for one.
-
 The driver underneath, for the times you want it directly:
 
 ```bash
@@ -1268,6 +1237,39 @@ commits stops it rather than being reset. Run from your own terminal
 with no `--notes`, it conducts the interview itself in an interactive session of
 the engine's CLI. `--detach` cannot: it has nobody to
 ask, so it requires the answers up front or none at all.
+
+### Reporting a bug
+
+When issue-pilot itself fails (a command that refuses wrongly, a driver that
+dies, a run blocked for no good reason, a hook that misfires), run
+`/issue-pilot:bug` right after it, with a line saying what went wrong if you like
+(`/issue-pilot/bug` in opencode). It works in a repository that is not
+configured, and with or without a description. It is a prompt, with no script
+behind it.
+
+- **What it collects.** The command that failed and its error output; the
+  versions of issue-pilot, of the host (Claude Code, Copilot CLI or opencode), of
+  Python, git and `gh` (and of Node.js, when the host is opencode), and the
+  operating system (no hostname); and, when there is
+  a run, its state: the engine, the model, the driver, and each item's state and
+  attempts, with no titles, notes or issue numbers.
+- **What it never sends.** Absolute paths (the home directory becomes `~`, the
+  repository `<project>`), user names, the hostname, e-mail addresses, people's
+  names, tokens and keys, the git remote, repository and branch names, issue
+  titles and text, commit messages, and any code or text of your project. When in
+  doubt it leaves the thing out.
+- **The log excerpt is asked separately.** If a run is involved it offers the last
+  ~40 lines of the relevant log, redacted and without any line of project code or
+  issue text, and includes them only if you say so. It never offers a whole log.
+- **It asks before sending anything.** INGEOTEC/issue-pilot is public, so it shows
+  you the exact title and body and says so, and you choose to send it, change
+  something or cancel. Nothing is sent without your choice; an unattended
+  session never sends.
+- **How it is sent.** With `gh` authenticated it opens the issue in
+  INGEOTEC/issue-pilot with the label `bug` and prints its URL, after looking for
+  a report of the same problem, open or closed. When `gh` is not authenticated no
+  search is made, and the report says so; it gives you a prefilled `issues/new`
+  URL, and the draft file when the text is too long for one.
 
 ## Closing the issues
 
