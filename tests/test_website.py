@@ -354,6 +354,59 @@ class QuartoContentTests(unittest.TestCase):
             with self.subTest(command=command.stem):
                 self.assertIn("/issue-pilot:" + command.stem, text)
 
+    # The audit of the documentation at 0.14.0 (issue 90), after /issue-pilot:bug landed.
+    def bug_sections(self):
+        readme = (ROOT / "README.md").read_text()
+        usage = (QUARTO / "pages" / "usage.qmd").read_text()
+        out = {}
+        for name, text, heading in (("README.md", readme, "### Reporting a bug"),
+                                    ("usage.qmd", usage, "## bug")):
+            start = text.index(heading)
+            match = re.search(r"^#{2,3} ", text[start + len(heading):], re.M)
+            end = start + len(heading) + match.start() if match else len(text)
+            out[name] = re.sub(r"\s+", " ", text[start:end])
+        return out
+
+    def test_the_driver_sentence_follows_the_commands_table_not_reporting_a_bug(self):
+        # The "Reporting a bug" subsection had been inserted between the table and
+        # "The driver underneath", which then read as part of reporting a bug.
+        text = (ROOT / "README.md").read_text()
+        commands = text[text.index("\n## Commands\n"):]
+        self.assertLess(commands.index("The driver underneath"),
+                        commands.index("### Reporting a bug"))
+        table_end = commands.index("| `/issue-pilot:bug")
+        between = commands[table_end:commands.index("The driver underneath")]
+        self.assertEqual(between.split("\n", 1)[1].strip(), "")
+
+    def test_the_duplicate_search_is_described_as_it_is_implemented(self):
+        # commands/bug.md searches `--state all`, and only when `gh auth status` succeeds.
+        for name, section in self.bug_sections().items():
+            with self.subTest(file=name):
+                self.assertIn("a report of the same problem, open or closed", section)
+                self.assertIn("When `gh` is not authenticated no search is made, "
+                              "and the report says so", section)
+                self.assertNotIn("an open report", section)
+
+    def test_the_versions_it_collects_include_node_on_opencode(self):
+        # bug.md runs `node --version` when the host is opencode.
+        for name, section in self.bug_sections().items():
+            with self.subTest(file=name):
+                self.assertIn("(and of Node.js, when the host is opencode)", section)
+
+    def test_every_command_is_in_the_readme_and_usage_command_tables(self):
+        readme = (ROOT / "README.md").read_text()
+        usage = (QUARTO / "pages" / "usage.qmd").read_text()
+        tables = {
+            "README.md": readme[readme.index("\n## Commands\n"):],
+            "usage.qmd": usage[usage.index("## The commands"):],
+        }
+        for name, text in tables.items():
+            rows = [l for l in text.splitlines() if l.startswith("| `/issue-pilot:")]
+            for command in sorted((ROOT / "commands").glob("*.md")):
+                with self.subTest(file=name, command=command.stem):
+                    self.assertTrue(any(r.startswith("| `/issue-pilot:" + command.stem)
+                                        for r in rows))
+
     # The home page's comparison with the hosts' plan modes (issue 53; reworded for the
     # three hosts in review fix-2). These
     # pin that the content exists, not its wording.
