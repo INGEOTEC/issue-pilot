@@ -435,6 +435,37 @@ class QuartoContentTests(unittest.TestCase):
         self.assertNotIn("Applicability beyond", text)
 
 
+class ConfigurationRecommendationTests(unittest.TestCase):
+    """Issue 92: `.issue-pilot.json` is recommended kept out of git, on every hosting,
+    and the README and the site say it in the same words."""
+
+    KEY_PHRASE = "`.issue-pilot.json` is recommended kept out of git, on every hosting, GitHub included"
+
+    def test_the_readme_and_the_configuration_page_state_the_recommendation(self):
+        for path in (ROOT / "README.md", QUARTO / "pages" / "configuration.qmd",
+                     QUARTO / "pages" / "without-github.qmd"):
+            with self.subTest(file=path.name):
+                self.assertIn(self.KEY_PHRASE, re.sub(r"\s+", " ", path.read_text()))
+
+    def test_the_issues_directory_is_recommended_versioned_everywhere(self):
+        for path in (ROOT / "README.md", QUARTO / "pages" / "configuration.qmd"):
+            with self.subTest(file=path.name):
+                self.assertIn("recommended versioned", re.sub(r"\s+", " ", path.read_text()))
+
+    def test_the_versioned_pull_request_is_no_longer_presented_as_the_default(self):
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            with self.subTest(file=path.name):
+                text = re.sub(r"\s+", " ", path.read_text())
+                self.assertNotIn("That lands `.issue-pilot.json` on the repository's base branch through a pull request", text)
+                self.assertIn("By default init keeps `.issue-pilot.json` out of git", text)
+
+    def test_the_refusal_until_merged_applies_only_when_the_file_is_versioned(self):
+        for path in (ROOT / "README.md", QUARTO / "pages" / "usage.qmd"):
+            with self.subTest(file=path.name):
+                text = re.sub(r"\s+", " ", path.read_text())
+                self.assertIn("If you choose to version it, on GitHub init opens a pull request", text)
+
+
 class ThreeHostsTests(unittest.TestCase):
     """The documentation describes Claude Code, GitHub Copilot CLI and opencode alike (issue 77)."""
 
@@ -478,7 +509,10 @@ class ThreeHostsTests(unittest.TestCase):
                  "the question tool is not removed",
                  # Issue 86: "Doing that" lost its antecedent when "Where it works"
                  # was put between the introduction and this sentence.
-                 "Doing that across several issues")
+                 "Doing that across several issues",
+                 # Issue 92: the versioned pull request is not the default any more.
+                 "That lands `.issue-pilot.json` on the repository's base branch through a pull request",
+                 "Without GitHub this is the recommendation")
         for path in documentation_files():
             text = re.sub(r"\s+", " ", path.read_text())
             with self.subTest(file=path.name):

@@ -49,13 +49,15 @@ to ask what "green" means. Init inspects the project, proposes a configuration a
 asks you to confirm it. The proposal is often nearly right and occasionally wrong
 in a way only a person notices: a repository whose tests live in `tests/test_*.py`
 but are written with `unittest` gets offered `pytest -q`. Everything else starts
-from the base branch as it is on origin, so init does not commit the file
-locally: on GitHub it opens a pull request against the base branch with the
-configuration and offers to merge it right away. If you decline, or GitHub wants a
-review first, `/issue-pilot:plan` and `/issue-pilot:run` refuse until it is merged
-and the base pulled. In a project with a git of its own, init asks the extra
-questions of [Without GitHub](without-github.qmd) and commits the file straight to
-the base branch, or keeps it out of git.
+from the base branch as it is on origin, so init never commits the file locally.
+It recommends keeping the file out of git, on GitHub too, and then there is
+nothing to land. If you choose to version it, on GitHub init opens a pull request
+against the base branch with the configuration and offers to merge it right away;
+if you decline, or GitHub wants a review first, `/issue-pilot:plan` and
+`/issue-pilot:run` refuse until it is merged and the base pulled. In a project
+with a git of its own, init asks the extra questions of
+[Without GitHub](without-github.qmd) and, if you version the file, commits it
+straight to the base branch.
 
 A typical `.issue-pilot.json`:
 

@@ -26,6 +26,16 @@ file holds, `detect` proposes from it, and `write --values-file` is the only thi
 that writes it, validating the result before touching the file and reporting what
 was added, changed or removed.
 
+`.issue-pilot.json` is recommended kept out of git, on every hosting, GitHub
+included: it holds the models and effort each engine runs on, and those are
+personal, since each person uses the models of the subscription they pay for.
+Versioning it makes everybody's runs use the models chosen by whoever versioned
+it; kept out, each person runs `/issue-pilot:init` in their own clone and chooses
+their own. Versioning still makes sense when one team shares the same models on
+purpose. The issues directory is the opposite, and is recommended versioned: issues
+are shared work, not personal preferences. See
+[Without GitHub](without-github.qmd#versioned-or-ignored) for the two choices.
+
 `/issue-pilot:init` asks by topic, in three rounds after a short summary of what it
 found: where things live (tracker, landing, whether `.issue-pilot.json` is
 versioned, the issues directory), what a run checks and starts from (test command,

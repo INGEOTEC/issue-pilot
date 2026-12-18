@@ -6,6 +6,16 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-18
+
+### Changed
+
+- `/issue-pilot:init` recommends keeping `.issue-pilot.json` out of git, on GitHub
+  too, because it holds each person's models and effort and versioning it imposes
+  them on everyone; it recommends versioning the issues directory, which is shared
+  work. Existing projects keep their choice, and the current state is still offered
+  first.
+
 ## [0.14.0] - 2026-12-17
 
 ### Added
