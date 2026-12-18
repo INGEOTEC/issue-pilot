@@ -176,8 +176,10 @@ Restart Claude Code, then configure the repository you want to use it on:
 /issue-pilot:init
 ```
 
-That lands `.issue-pilot.json` on the repository's base branch through a pull
-request, and offers to merge it right away.
+By default init keeps `.issue-pilot.json` out of git, in this clone only, because
+it holds the models each person runs on. If you choose to version it, it lands on
+the repository's base branch through a pull request, and init offers to merge it
+right away.
 
 Prefer plain files under `~/.claude`, or on an older Claude Code without
 `/plugin`? Clone the repository and run the installer instead — it puts the
@@ -526,13 +528,14 @@ inspects the project, proposes a configuration, and asks you to confirm it. The
 proposal is often nearly right and occasionally wrong in a way only a person
 notices: a repository whose tests live in `tests/test_*.py` but are written with
 `unittest` gets offered `pytest -q`. Everything else starts from the base branch
-as it is on origin, so init does not commit the file locally: on GitHub it opens
-a pull request against the base branch with the configuration and offers to
-merge it right away. If you decline, or GitHub wants a review first,
-`/issue-pilot:plan` and `/issue-pilot:run` refuse until it is merged and the
-base pulled. In a project with a git of its own, init asks the extra questions of
-[Without GitHub](#without-github) and commits the file straight to the base
-branch, or keeps it out of git.
+as it is on origin, so init never commits the file locally. It recommends keeping
+the file out of git, on GitHub too, and then there is nothing to land. If you
+choose to version it, on GitHub init opens a pull request against the base branch
+with the configuration and offers to merge it right away; if you decline, or
+GitHub wants a review first, `/issue-pilot:plan` and `/issue-pilot:run` refuse
+until it is merged and the base pulled. In a project with a git of its own, init
+asks the extra questions of [Without GitHub](#without-github) and, if you version
+the file, commits it straight to the base branch.
 
 Then write the issue:
 
@@ -1369,7 +1372,17 @@ repository.
   issue there, and the landing commits the closed ones. In an Overleaf project
   every versioned file shows up in everybody's file tree.
 - **Ignored** leaves no trace, but exists only in this clone and has to be
-  recreated in the next. Without GitHub this is the recommendation.
+  recreated in the next.
+
+`.issue-pilot.json` is recommended kept out of git, on every hosting, GitHub
+included: it holds the models and effort each engine runs on, and those are
+personal, since each person uses the models of the subscription they pay for.
+Versioning it makes everybody's runs use the models chosen by whoever versioned
+it; kept out, each person runs `/issue-pilot:init` in their own clone and chooses
+their own. Versioning still makes sense when one team shares the same models on
+purpose. The issues directory is the opposite, and is recommended versioned: issues
+are shared work, not personal preferences. A repository that is already configured
+keeps its choice: init offers the current state first.
 
 To switch later, by hand: to ignore something that is versioned,
 `git rm -r --cached <path>`, commit, then

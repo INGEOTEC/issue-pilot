@@ -330,6 +330,38 @@ class InitOpencodeEffortInEveryOption(unittest.TestCase):
         self.assertEqual(paragraphs[0], paragraphs[1])
 
 
+class InitRecommendsKeepingTheConfigOut(unittest.TestCase):
+    """`/issue-pilot:init` recommends `.issue-pilot.json` kept out of git and the
+    issues directory versioned, on every hosting (issue 92)."""
+
+    def setUp(self):
+        text = (ROOT / "commands" / "init.md").read_text(encoding="utf-8")
+        round1 = " ".join(text.split("### Round 1", 1)[1].split("### Round 2", 1)[0].split())
+        rest = round1.split("3. **`.issue-pilot.json`**", 1)[1]
+        self.q3, self.q4 = rest.split("4. **The issues directory**", 1)
+
+    def test_question_3_recommends_kept_out_and_not_versioned_on_github(self):
+        self.assertIn("Recommended: **kept out**, on every hosting, GitHub included", self.q3)
+        self.assertNotIn("Recommended: versioned on GitHub", self.q3)
+
+    def test_question_3_gives_the_models_as_the_reason(self):
+        self.assertIn("models and effort", self.q3)
+        self.assertIn("everyone", self.q3)
+        self.assertIn("shares the same models on purpose", self.q3)
+
+    def test_question_3_still_names_both_choices_and_the_exclude_file(self):
+        for needle in ("versioned", "kept out", ".git/info/exclude"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.q3)
+
+    def test_question_3_offers_the_current_state_first_on_a_configured_repository(self):
+        self.assertIn("offer the current state first, marked as current", self.q3)
+
+    def test_question_4_recommends_versioned_without_pointing_at_question_3(self):
+        self.assertIn("Recommended: **versioned**", self.q4)
+        self.assertNotIn("same choice as question 3", self.q4)
+
+
 class PlanCommandForceOption(unittest.TestCase):
     """`/issue-pilot:plan --force` (review fix-2): documented, and the file still loads."""
 

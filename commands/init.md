@@ -128,17 +128,29 @@ repository, the current value first, marked as current, as step 2 says).
    machine) as the others. Do not offer `pull_request` when `hosting.github` is
    false, nor `push` when `hosting.origin` is false.
 3. **`.issue-pilot.json`**: versioned in the project's git, or kept out of it
-   (`.git/info/exclude`: only this clone knows). Recommended: versioned on
-   GitHub, kept out otherwise. Say what each costs: versioned is shared and
-   travels with the repository, but it is a commit on the base branch that
-   everybody sees; kept out leaves no trace, but has to be recreated in every
-   clone.
+   (`.git/info/exclude`: only this clone knows). Recommended: **kept out**, on
+   every hosting, GitHub included. Say why, in a sentence or two: the file holds
+   the models and effort each engine runs on, and those are personal — each
+   person uses the models of the subscription they pay for — so versioning it
+   makes everyone's runs use the models chosen here, while kept out, each person
+   runs init in their own clone and chooses their own. Say what each costs:
+   versioned is shared and travels with the repository, but it is a commit on
+   the base branch that everybody sees, and it imposes the models on everyone;
+   kept out leaves no trace, but has to be recreated in every clone. Say that
+   versioning still makes sense when one team shares the same models on purpose.
+   On an already configured repository, offer the current state first, marked as
+   current (`pilot_config.py tracking .issue-pilot.json` says whether the file
+   is `versioned` or `ignored` now): someone who versioned the file is not pushed
+   to un-version it. The recommendation applies only where there is no current
+   answer.
 4. **The issues directory** — only when the answer to 1 is local files; if 1 is
    answered "GitHub", skip this question. Versioned or kept out, with the same
    two costs, plus this one: versioned issues are committed to the base branch
-   by `/issue-pilot:plan` every time one is written. Recommended: the same
-   choice as question 3 is recommended to be on this hosting. The directory is
-   `issues` unless the user names another one (the "Other" answer).
+   by `/issue-pilot:plan` every time one is written. Recommended: **versioned**,
+   on every hosting, because issues are shared work, not personal preferences,
+   and versioned issues travel with the repository. Say the cost too: in an
+   Overleaf project versioned issues show in everybody's file tree. The
+   directory is `issues` unless the user names another one (the "Other" answer).
 
    Because question 4 depends on question 1 and all four go in one call: always
    include it when `detect` proposed `local`; when `detect` proposed `github`

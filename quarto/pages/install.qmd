@@ -69,8 +69,10 @@ Restart Claude Code, then configure the repository you want to use it on:
 /issue-pilot:init
 ```
 
-That lands `.issue-pilot.json` on the repository's base branch through a pull
-request, and offers to merge it right away.
+By default init keeps `.issue-pilot.json` out of git, in this clone only, because
+it holds the models each person runs on. If you choose to version it, it lands on
+the repository's base branch through a pull request, and init offers to merge it
+right away.
 
 ### As plain files
 
