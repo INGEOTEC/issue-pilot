@@ -22,7 +22,7 @@ Usage from the shell:
   issues_tracker.py create --title T --body-file F [--label L]...
   issues_tracker.py comment 7 --body-file F
   issues_tracker.py close 7
-  issues_tracker.py commit -m MESSAGE [--push]
+  issues_tracker.py commit -m MESSAGE [--push [--onto BRANCH]]
 
 The local format
 ----------------
@@ -456,13 +456,58 @@ def tracked():
     sys.exit("git check-ignore failed: %s" % out.stderr.strip())
 
 
-def commit(message, push=False):
+def _is_detached():
+    out = _git("rev-parse", "--abbrev-ref", "HEAD", check=True).stdout.strip()
+    return out == "HEAD"
+
+
+def _checked_out(branch):
+    """Whether some worktree of this repository has `branch` checked out."""
+    out = _git("worktree", "list", "--porcelain", check=True).stdout
+    return ("branch refs/heads/%s" % branch) in out.splitlines()
+
+
+def _publish_detached(done, branch):
+    """Put the commit a detached HEAD is at onto `branch`, with no remote; `done` back.
+
+    With an `origin` this is a plain `git push origin HEAD:<branch>` and is done
+    in `commit`.  Here there is none, so the local branch is the reference and
+    is fast-forwarded to HEAD with `update-ref`, which cannot move a branch that
+    is not an ancestor of HEAD.  A branch that is checked out in any worktree is
+    never moved under it (its files would no longer match it): the commit is
+    then only in the aside tree, which is said, with exit 1.
+    """
+    ref = "refs/heads/%s" % branch
+    old = _git("rev-parse", "--verify", "-q", ref).stdout.strip()
+    if not old:
+        sys.exit("%s\nnot published: there is no branch %s here. The commit is only in the "
+                 "aside tree." % (done, branch))
+    if _git("merge-base", "--is-ancestor", old, "HEAD").returncode != 0:
+        sys.exit("%s\nnot published: %s is not an ancestor of this commit, so %s cannot be "
+                 "fast-forwarded. The commit is only in the aside tree." % (done, old[:7], branch))
+    if _checked_out(branch):
+        sys.exit("%s\nnot published: %s is checked out in a worktree, and moving it would leave "
+                 "that tree out of step. The commit is only in the aside tree." % (done, branch))
+    out = _git("update-ref", ref, "HEAD", old)
+    if out.returncode != 0:
+        sys.exit("%s\nnot published: could not move %s: %s. The commit is only in the aside "
+                 "tree." % (done, branch, out.stderr.strip()))
+    return "%s\n%s fast-forwarded to %s (no remote)" % (
+        done, branch, _git("rev-parse", "--short", "HEAD", check=True).stdout.strip())
+
+
+def commit(message, push=False, onto=None):
     """Commit the issues directory and nothing else; returns what to tell the user.
 
     Safe to call in every configuration, so callers never have to ask whether
     it applies.  The path after `--` limits the commit to the issues whatever
     else happens to be staged: an "Add issue" commit must never sweep unrelated
     work in with it.
+
+    A detached HEAD is not pushed (nobody can say which branch it was meant
+    for), unless `onto` names one: that is the aside tree of
+    `/issue-pilot:plan --aside`, a detached worktree of the base branch, whose
+    commit has to reach the base branch itself.  See `_publish_detached`.
     """
     cfg = _settings()
     if not tracked():
@@ -479,8 +524,12 @@ def commit(message, push=False):
     if not push:
         return done, None
     if _git("remote", "get-url", "origin").returncode != 0:
+        if onto and _is_detached():
+            return _publish_detached(done, onto), None
         return done, "no remote named origin: the commit stays local"
     branch = _git("rev-parse", "--abbrev-ref", "HEAD", check=True).stdout.strip()
+    if branch == "HEAD" and onto:
+        branch = onto
     if branch == "HEAD":
         sys.exit("%s\nnot pushed: HEAD is detached. The commit is local only and has to be "
                  "pushed before issue-pilot will start from this branch again." % done)
@@ -546,6 +595,9 @@ def main():
     p.add_argument("-m", "--message", required=True)
     p.add_argument("--push", action="store_true",
                    help="also push the current branch to origin, when there is one")
+    p.add_argument("--onto", metavar="BRANCH",
+                   help="with --push, on a detached HEAD: push it as BRANCH (with no origin, "
+                        "fast-forward the local BRANCH); without it a detached HEAD is refused")
 
     args = ap.parse_args()
 
@@ -568,7 +620,7 @@ def main():
         print("closed #%d" % args.number if close(args.number)
               else "#%d was already closed" % args.number)
     elif args.cmd == "commit":
-        message, warning = commit(args.message, args.push)
+        message, warning = commit(args.message, args.push, args.onto)
         print(message)
         if warning:
             print(warning, file=sys.stderr)
