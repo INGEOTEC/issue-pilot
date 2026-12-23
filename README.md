@@ -706,7 +706,17 @@ request, merge, push or branch recorded — a hook refuses the plan, with text o
 to a finished run), `/issue-pilot:pr` (to land it, and plan afterwards) or
 `/issue-pilot:status` (while it is under way). `/issue-pilot:plan --force <text>`
 goes past it, for planning something unrelated on purpose or when the run was
-abandoned; `--force` alone is still an empty request. The hook reads one file,
+abandoned; `--force` alone is still an empty request. To plan now without
+waiting and without touching the run, `/issue-pilot:plan --aside <text>` (or
+`--aside --update <n>`) plans in a separate tree instead: a detached `git
+worktree` of the base branch at origin's tip, kept inside the git directory,
+created for the plan and removed at its end, so the run's working tree and branch
+stay exactly as they were. The plan is made under the same rules (read against
+that commit, stamped with it, the issue created and, for a versioned local
+tracker, committed on the base branch and pushed); it also works with no run
+open. `--aside` is opt-in, not a replacement for waiting, and does not change
+what `--force` means (with both, `--aside` decides where the plan is made);
+`--aside` alone is still an empty request. The hook reads one file,
 uses no network, and on any doubt lets the plan through; a run with an open
 pull request does not block planning, because `/issue-pilot:pr` already put the
 repository back on the base branch. Only `plan` is gated.
@@ -1211,7 +1221,7 @@ Limitations, as built:
 | Command | What it does |
 |---|---|
 | `/issue-pilot:init` | Configures issue-pilot for this repository, asking where issues live and how runs land, and lands the configuration (a pull request on GitHub, a direct commit otherwise, or nothing when it is kept out of git). Run it once, before anything else. |
-| `/issue-pilot:plan <idea>` | Interviews you and opens a well-formed implementation issue (on GitHub, or a markdown file). `--update <n>` rewrites an existing one. |
+| `/issue-pilot:plan <idea>` | Interviews you and opens a well-formed implementation issue (on GitHub, or a markdown file). `--update <n>` rewrites an existing one. `--aside` plans while a run is open, in a separate tree of the base branch, without touching the run. |
 | `/issue-pilot:run <n>...` | Asks you everything the run needs, then starts it in the background and tells the conversation when it stops (`"watch": false` turns that off). |
 | `/issue-pilot:status` | Answers at once while a run is going (is it moving, or paused or halted by the usage guard?), and gives the full report, with the usage windows, once it has stopped. |
 | `/issue-pilot:usage` | A live reading of the usage windows and what the usage guard would do with it. Read-only. |
