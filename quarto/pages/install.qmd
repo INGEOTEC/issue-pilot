@@ -180,7 +180,7 @@ opencode has a model for, and a local one needs no login at all.
 What differs in opencode, and what stands in for it:
 
 - **The refusals** that the prompt hook gives in Claude Code (an empty
-  `/issue-pilot/plan`, a plan while a run is open, a fix with nothing to fix) are
+  `/issue-pilot/plan`, a plan while a run is open (without `--aside`), a fix with nothing to fix) are
   given, with the plugin, before the model sees the command: the plugin asks
   `hooks/require_request.py` about the request's real text and, on a refusal,
   sends the model an instruction to reply with that message and stop, as under

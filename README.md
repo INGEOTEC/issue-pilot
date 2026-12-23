@@ -286,7 +286,7 @@ opencode has a model for, and a local one needs no login at all.
 What differs in opencode, and what stands in for it:
 
 - **The refusals** that the prompt hook gives in Claude Code (an empty
-  `/issue-pilot/plan`, a plan while a run is open, a fix with nothing to fix) are
+  `/issue-pilot/plan`, a plan while a run is open (without `--aside`), a fix with nothing to fix) are
   given, with the plugin, before the model sees the command: the plugin asks
   `hooks/require_request.py` about the request's real text and, on a refusal,
   sends the model an instruction to reply with that message and stop, as under
@@ -550,7 +550,8 @@ an empty request would be a guess at what you might have wanted, which is the
 one thing this workflow exists to rule out.
 
 That session puts the repository on the base branch, at the tip origin has for
-it, and reads your code there. It asks everything it cannot settle with a
+it, and reads your code there (with `--aside`, it reads it in a separate tree of
+the base branch and leaves your working tree where it is). It asks everything it cannot settle with a
 sensible default — in one batch, not one question at a time — and opens an
 issue with the sections the autonomous side knows how to read: context, scope
 (including what is *out* of scope), implementation plan, acceptance criteria,
@@ -652,8 +653,9 @@ that kept dying — stays on its branch too, where the unfinished work is.
 
 **Planning happens on the same code, and the issue remembers which.**
 `/issue-pilot:plan` puts the repository on the base branch at origin's
-tip before it reads anything — not on the feature branch you happened to be on
-— and ends the issue with the commit the plan was read against. Days later,
+tip before it reads anything (with `--aside`, it reads origin's tip in a separate
+tree instead, and leaves your working tree alone) — not on the feature branch you
+happened to be on — and ends the issue with the commit the plan was read against. Days later,
 `/issue-pilot:run` reads that commit back and lists what has landed on the
 base branch since, and which files it touched, so a plan that names a file
 that has moved or a behaviour another change already altered is caught in the
@@ -697,7 +699,7 @@ deterministic rule `issues_plan.py` uses for issues. It lands with the run
 ends in one; there is no issue to close). A finished run's state refuses to be started over with the same issue
 list precisely so this is the way back in, not a rerun.
 
-**No planning while a run is open.** `/issue-pilot:plan` checks out the base
+**A plan is refused while a run is open, unless `--aside`.** `/issue-pilot:plan` checks out the base
 branch and writes the plan against code that does not have the work of a run
 waiting on its own branch (or, with a driver still running, checks out another
 branch under it). So while a run has a state and has not landed — no pull
@@ -716,7 +718,12 @@ that commit, stamped with it, the issue created and, for a versioned local
 tracker, committed on the base branch and pushed); it also works with no run
 open. `--aside` is opt-in, not a replacement for waiting, and does not change
 what `--force` means (with both, `--aside` decides where the plan is made);
-`--aside` alone is still an empty request. The hook reads one file,
+`--aside` alone is still an empty request. A tree left by an earlier plan that
+died is replaced when it is clean; when it holds work (an issue never committed)
+the plan stops and says where it is, and nothing is discarded. With no remote, a
+versioned local tracker and the base branch checked out here, `--aside` refuses
+up front and asks you to plan without it, which works in that situation. The hook
+reads one file,
 uses no network, and on any doubt lets the plan through; a run with an open
 pull request does not block planning, because `/issue-pilot:pr` already put the
 repository back on the base branch. Only `plan` is gated.
@@ -1381,7 +1388,9 @@ repository.
 
 - **Versioned** is shared and travels with the repository, but it is a visible
   commit on the base branch: `/issue-pilot:plan` commits and pushes every new
-  issue there, and the landing commits the closed ones. In an Overleaf project
+  issue there (with `--aside`, the commit is made in the separate tree and
+  published to the base branch from there; with no remote, the local base branch
+  is fast-forwarded when that is safe), and the landing commits the closed ones. In an Overleaf project
   every versioned file shows up in everybody's file tree.
 - **Ignored** leaves no trace, but exists only in this clone and has to be
   recreated in the next.
