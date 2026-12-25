@@ -105,7 +105,9 @@ be a guess at what you might have wanted, which is the one thing this workflow
 exists to rule out.
 
 That session puts the repository on the base branch, at the tip origin has for it,
-and reads your code there, not on the feature branch you happened to be on. It
+and reads your code there, not on the feature branch you happened to be on (with
+`--aside`, it reads it in a separate tree of the base branch and leaves your
+working tree where it is). It
 asks everything it cannot settle with a sensible default, in one batch and not one
 question at a time, and opens an issue with the sections the autonomous side knows
 how to read: context, scope (including what is *out* of scope), implementation
@@ -200,8 +202,13 @@ While a run has not landed, `/issue-pilot:plan` is refused: planning checks out
 the base branch and writes the plan against code without that run's work. The
 refusal names the run's branch and says whether to use `/issue-pilot:fix` (the
 run is finished), `/issue-pilot:pr` (to land it) or `/issue-pilot:status` (it is
-under way). `/issue-pilot:plan --force <text>` goes past it, to plan something
-unrelated on purpose or when the run was abandoned.
+under way). `/issue-pilot:plan --aside <text>` plans anyway, without touching the
+run: in a separate detached tree of the base branch at origin's tip, created for
+the plan and removed at its end, under the same rules; it is opt-in, and
+`--aside` alone is still an empty request. `/issue-pilot:plan --force <text>`
+goes past the refusal in the main tree, to plan something unrelated on purpose or
+when the run was abandoned, and keeps its meaning (with both flags, `--aside`
+decides where the plan is made).
 
 With a `notes_marker` set, `/issue-pilot:fix` with no text attends the notes left
 in the files; see [Without GitHub](without-github.qmd#notes-in-the-files).
@@ -292,7 +299,7 @@ underneath them, for the times you want it directly, is described in
 | Command | What it does |
 |---|---|
 | `/issue-pilot:init` | Configures issue-pilot for this repository, asking where issues live and how runs land, and lands the configuration (a pull request on GitHub, a direct commit otherwise, or nothing when it is kept out of git). Run it once, before anything else. |
-| `/issue-pilot:plan <idea>` | Interviews you and opens a well-formed implementation issue (on GitHub, or a markdown file). `--update <n>` rewrites an existing one. |
+| `/issue-pilot:plan <idea>` | Interviews you and opens a well-formed implementation issue (on GitHub, or a markdown file). `--update <n>` rewrites an existing one. `--aside` plans while a run is open, in a separate tree of the base branch, without touching the run. |
 | `/issue-pilot:run <n>...` | Asks you everything the run needs, then starts it in the background and tells the conversation when it stops (`"watch": false` turns that off). |
 | `/issue-pilot:status` | Answers at once while a run is going (is it moving, or paused or halted by the usage guard?), and gives the full report, with the usage windows, once it has stopped. |
 | `/issue-pilot:usage` | A live reading of the usage windows and what the usage guard would do with it. Read-only. |

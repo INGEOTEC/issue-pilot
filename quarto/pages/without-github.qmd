@@ -77,7 +77,9 @@ repository.
 
 - **Versioned** is shared and travels with the repository, but it is a visible
   commit on the base branch: `/issue-pilot:plan` commits and pushes every new
-  issue there, and the landing commits the closed ones. In an Overleaf project
+  issue there (with `--aside`, the commit is made in the separate tree and
+  published to the base branch from there; with no remote, the local base branch
+  is fast-forwarded when that is safe), and the landing commits the closed ones. In an Overleaf project
   every versioned file shows up in everybody's file tree.
 - **Ignored** leaves no trace, but exists only in this clone and has to be
   recreated in the next.

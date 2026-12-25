@@ -118,7 +118,7 @@ base, so the rules are:
   plugin, by `hooks/require_request.py` itself from the request's real text (its
   hook mode, then `opencode-refusal`), before the model sees the command; with
   the plain files, by `require_request.py gate`, from facts (`--text`, `--force`,
-  `--update`) and never from the text.
+  `--aside`, `--update`) and never from the text.
 - **The plugin's hooks decide nothing either.**  A `ctx.permission.hook("evaluate")`
   denies the `question` tool in the sessions of an unattended run, and asks the
   usage guard before tool calls of sessions served by `claude-agent`; a

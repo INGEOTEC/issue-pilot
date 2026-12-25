@@ -31,8 +31,13 @@ merge, push or branch all mean `/issue-pilot:pr` already put the repository back
 on the base branch).  The refusal says to use /issue-pilot:fix, /issue-pilot:pr
 or /issue-pilot:status as the state calls for.  `/issue-pilot:plan --force ...`
 goes through whatever the state: the way past it for planning something
-unrelated on purpose, or when the state belongs to abandoned work.  The check
-reads one file: no network, nothing created, and any doubt lets the plan pass.
+unrelated on purpose, or when the state belongs to abandoned work.
+`/issue-pilot:plan --aside ...` goes through too, and is the way that does not
+disturb the run: the command then plans in a separate detached worktree of the
+base branch (`scripts/plan_aside.sh`) instead of checking the base out in the
+working tree, so there is nothing to refuse.  Both flags are accepted in either
+order, and neither is part of the request.  The check reads one file: no
+network, nothing created, and any doubt lets the plan pass.
 
 Without text, the one thing that counts as saying it without typing it is a note
 left in the files, recognised through the project's `notes_marker`
@@ -59,7 +64,7 @@ the repository or its state for a fix with text, exits 0: this hook must never
 get in the way of any other prompt.
 
 opencode launches no prompt hooks.  The commands installed as plain files run
-`require_request.py gate <plan|fix> [--force] [--update] [--text]` first (see
+`require_request.py gate <plan|fix> [--force] [--aside] [--update] [--text]` first (see
 `gate`), which asks `verdict` the same question with the same messages.  The
 opencode plugin runs this script as the hook, with the request's real text on
 stdin, and on exit 2 asks `require_request.py opencode-refusal` (the message on
@@ -119,7 +124,10 @@ PLAN_OPEN_RUN_MESSAGE = """issue-pilot: /issue-pilot:plan is refused while a run
   {situation}
   Planning checks out the base branch and writes the plan against code that does
   not have this run's work, and that is not what you want.
-{way}
+{way}    /issue-pilot:plan --aside {text}
+                        plan now, in a separate tree of the base branch,
+                        without touching the run
+
   To plan something unrelated on purpose, or if that run was abandoned, say so:
 
     /issue-pilot:plan --force {text}
@@ -141,8 +149,10 @@ CONFIG_TIMEOUT = 4
 # Installed as a plugin the commands are /issue-pilot:plan and /issue-pilot:fix;
 # installed by hand they have the same names, so one pattern covers both.
 COMMAND = re.compile(r"^/issue-pilot:(plan|fix)\b(.*)$", re.DOTALL)
-# `--force` is for the hook and the command, not part of the request text.
+# `--force` and `--aside` are for the hook and the command, not part of the
+# request text; they come first, in either order.
 FORCE = re.compile(r"^--force(?=\s|$)\s*")
+ASIDE = re.compile(r"^--aside(?=\s|$)\s*")
 # `--update <n>` is a complete request on its own: the issue supplies the text.
 # Only /issue-pilot:plan has an --update form; a fix has no issue to reread.
 UPDATE = re.compile(r"^--update\s+#?\d+\b")
@@ -249,12 +259,19 @@ def verdict(prompt, cwd=None):
         # pull request's checks, say) is `issues_state.py fix-gate`'s decision.
         message = fix_without_run(cwd, rest)
         return (2, message) if message else (0, None)
-    force = FORCE.match(rest)
-    if force:
-        rest = rest[force.end():].strip()
+    force = aside = False
+    while True:
+        for flag, pattern in (("force", FORCE), ("aside", ASIDE)):
+            match = pattern.match(rest)
+            if match:
+                force, aside = force or flag == "force", aside or flag == "aside"
+                rest = rest[match.end():].strip()
+                break
+        else:
+            break
     if not (UPDATE.match(rest) or (rest and rest != "--update")):
         return 2, PLAN_MESSAGE
-    if not force:
+    if not (force or aside):
         message = plan_with_open_run(cwd, rest)
         if message:
             return 2, message
@@ -338,26 +355,28 @@ GATE_TEXT = "<what you want built>"
 
 
 def gate(argv):
-    """`gate <plan|fix> [--force] [--update] [--text]`: the verdict, for a host with no prompt hook.
+    """`gate <plan|fix> [--force] [--aside] [--update] [--text]`: the verdict, for a host with no prompt hook.
 
     opencode's plain-files commands have no hooks, so the installed /issue-pilot/plan and /issue-pilot/fix
     ask for the verdict as the first thing they do.  The facts arrive as flags and
     are turned into the prompt `verdict` expects (`/issue-pilot:<command>`, then
-    `--force`, `--update 1`, GATE_TEXT for `--text`): the text of the
+    `--force`, `--aside`, `--update 1`, GATE_TEXT for `--text`): the text of the
     request itself never travels through the shell, the model only says whether
     there was any.  Prints the refusal on stdout and returns 2, or prints nothing
     and returns 0.
     """
-    flags = {"--force", "--update", "--text"}
+    flags = {"--force", "--aside", "--update", "--text"}
     if not argv or argv[0] not in ("plan", "fix") or set(argv[1:]) - flags:
-        sys.stderr.write("usage: require_request.py gate <plan|fix> [--force] [--update] [--text]\n")
+        sys.stderr.write("usage: require_request.py gate <plan|fix> [--force] [--aside] [--update] [--text]\n")
         return 64
     command, given = argv[0], set(argv[1:])
     words = ["/issue-pilot:" + command]
-    # Only a plan has the --force and --update forms; for a fix they would be
-    # read as the text of the request, so they are not passed on.
+    # Only a plan has the --force, --aside and --update forms; for a fix they
+    # would be read as the text of the request, so they are not passed on.
     if command == "plan" and "--force" in given:
         words.append("--force")
+    if command == "plan" and "--aside" in given:
+        words.append("--aside")
     if command == "plan" and "--update" in given:
         words += ["--update", "1"]
     if "--text" in given:

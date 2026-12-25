@@ -9,9 +9,11 @@ import json
 import pathlib
 import shutil
 import stat
+import subprocess
+import sys
 import unittest
 
-from support import PilotTestCase, issue
+from support import SCRIPTS, PilotTestCase, issue
 
 
 class Local(PilotTestCase):
@@ -379,6 +381,98 @@ class Commit(PilotTestCase):
         self.assertIn("committed", out.stdout)
         self.assertIn("origin", out.stderr)
         self.assertEqual(self.files_of(), ["issues/0001-one.md"])
+
+    def detached_tree(self):
+        """A detached worktree of main, as /issue-pilot:plan --aside makes, with an issue in it."""
+        tree = self.repo.parent / "aside-tree"
+        self.git("worktree", "add", "--quiet", "--detach", str(tree), "main")
+        (tree / ".issue-pilot.json").write_text(
+            json.dumps({"test_command": "true", "tracker": "local"}))
+        return tree
+
+    def in_tree(self, tree, *args, check=True):
+        out = subprocess.run([sys.executable, str(SCRIPTS / "issues_tracker.py"), *args],
+                             cwd=tree, capture_output=True, text=True, env=self.env)
+        if check and out.returncode != 0:
+            self.fail("issues_tracker.py %s failed:\n%s" % (" ".join(args), out.stderr))
+        return out
+
+    def test_push_refuses_a_detached_head_without_onto(self):
+        tree = self.detached_tree()
+        self.in_tree(tree, "create", "--title", "One", "--body-file", str(self.body))
+        out = self.in_tree(tree, "commit", "-m", "Add", "--push", check=False)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("not pushed: HEAD is detached", out.stderr)
+        before = self.git("-C", str(self.origin), "rev-parse", "main")
+        self.assertEqual(before, self.git("rev-parse", "main"))
+
+    def test_onto_pushes_a_detached_head_to_that_branch_of_origin(self):
+        tree = self.detached_tree()
+        self.in_tree(tree, "create", "--title", "One", "--body-file", str(self.body))
+        out = self.in_tree(tree, "commit", "-m", "Add", "--push", "--onto", "main")
+        self.assertIn("committed", out.stdout)
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tree, text=True,
+                              capture_output=True).stdout.strip()
+        self.assertEqual(self.git("-C", str(self.origin), "rev-parse", "main"), head)
+
+    def test_onto_is_ignored_on_a_branch(self):
+        self.create()
+        self.git("checkout", "-q", "-b", "feature")
+        self.tracker("commit", "-m", "Add", "--push", "--onto", "main")
+        self.assertEqual(self.git("-C", str(self.origin), "rev-parse", "feature"),
+                         self.git("rev-parse", "HEAD"))
+        self.assertNotEqual(self.git("-C", str(self.origin), "rev-parse", "main"),
+                            self.git("rev-parse", "HEAD"))
+
+    def test_a_refused_push_from_a_detached_head_exits_1(self):
+        hook = self.origin / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\necho refused by policy >&2\nexit 1\n")
+        hook.chmod(hook.stat().st_mode | stat.S_IXUSR)
+        tree = self.detached_tree()
+        self.in_tree(tree, "create", "--title", "One", "--body-file", str(self.body))
+        out = self.in_tree(tree, "commit", "-m", "Add", "--push", "--onto", "main", check=False)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("local only", out.stderr)
+        self.assertIn("refused by policy", out.stderr)
+
+    def test_onto_with_no_origin_fast_forwards_the_local_branch(self):
+        self.git("remote", "remove", "origin")
+        self.git("checkout", "-q", "-b", "elsewhere")      # main is not checked out anywhere
+        tree = self.detached_tree()
+        self.in_tree(tree, "create", "--title", "One", "--body-file", str(self.body))
+        out = self.in_tree(tree, "commit", "-m", "Add", "--push", "--onto", "main")
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tree, text=True,
+                              capture_output=True).stdout.strip()
+        self.assertEqual(self.git("rev-parse", "main"), head)
+        self.assertIn("fast-forwarded", out.stdout)
+
+    def test_onto_with_no_origin_refuses_when_the_branch_is_checked_out(self):
+        self.git("remote", "remove", "origin")
+        tree = self.detached_tree()
+        old = self.git("rev-parse", "main")
+        self.in_tree(tree, "create", "--title", "One", "--body-file", str(self.body))
+        out = self.in_tree(tree, "commit", "-m", "Add", "--push", "--onto", "main", check=False)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("checked out", out.stderr)
+        self.assertIn("only in the aside tree", out.stderr)
+        self.assertEqual(self.git("rev-parse", "main"), old)
+
+    def test_onto_with_no_origin_refuses_when_the_branch_moved_on(self):
+        self.git("remote", "remove", "origin")
+        self.git("checkout", "-q", "-b", "elsewhere")
+        tree = self.detached_tree()
+        self.in_tree(tree, "create", "--title", "One", "--body-file", str(self.body))
+        # main gets a commit the tree does not have: no longer a fast-forward.
+        self.git("checkout", "-q", "main")
+        (self.repo / "other.txt").write_text("x\n")
+        self.git("add", "other.txt")
+        self.git("commit", "-qm", "other")
+        self.git("checkout", "-q", "elsewhere")
+        moved = self.git("rev-parse", "main")
+        out = self.in_tree(tree, "commit", "-m", "Add", "--push", "--onto", "main", check=False)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("not an ancestor", out.stderr)
+        self.assertEqual(self.git("rev-parse", "main"), moved)
 
 
 class GitHub(PilotTestCase):

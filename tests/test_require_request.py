@@ -369,6 +369,33 @@ class GateMode(RequireRequest):
                 out = self.gate(*args)
                 self.assertEqual((out.returncode, out.stdout), (0, ""))
 
+    def test_aside_passes_the_gate_with_a_run_open_and_alone_is_empty(self):
+        self.write_run({"7": "done", "8": "pending"})
+        for args in (("plan", "--aside", "--text"), ("plan", "--aside", "--update"),
+                     ("plan", "--force", "--aside", "--text"), ("plan", "--aside", "--force", "--update")):
+            with self.subTest(args=args):
+                out = self.gate(*args)
+                self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
+        for args in (("plan", "--aside"), ("plan", "--aside", "--force")):
+            with self.subTest(args=args):
+                out = self.gate(*args)
+                self.assertEqual(out.returncode, 2)
+                self.assertIn("needs to be told what to plan", out.stdout)
+        self.same_as_the_hook(("plan", "--aside"), "/issue-pilot:plan --aside")
+
+    def test_the_open_run_refusal_through_the_gate_names_aside(self):
+        self.write_run({"7": "done"})
+        out = self.same_as_the_hook(("plan", "--text"), "/issue-pilot:plan " + self.TEXT)
+        self.assertIn("/issue-pilot:plan --aside " + self.TEXT, out.stdout)
+
+    def test_aside_means_nothing_to_a_fix(self):
+        out = self.gate("fix", "--aside")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("needs to be told what the review found", out.stdout)
+        self.write_run({"7": "done"})
+        out = self.gate("fix", "--aside", "--text")
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+
     def test_a_run_under_way_is_refused_with_its_own_message(self):
         self.write_run({"7": "done", "8": "pending"})
         out = self.same_as_the_hook(("plan", "--text"), "/issue-pilot:plan " + self.TEXT)
@@ -668,6 +695,49 @@ class PlanWhileARunIsOpen(RequireRequest):
         self.write_run({"7": "done"})
         for prompt in ("/issue-pilot:plan add a --force flag",
                        "/issue-pilot:plan --forceful change"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.hook({"prompt": prompt}).returncode, 2)
+
+    def test_the_refusal_suggests_aside_with_the_same_text(self):
+        for status in ({"7": "done"}, {"7": "pending"}):
+            self.write_run(status)
+            for prompt in self.PROMPTS:
+                with self.subTest(status=status, prompt=prompt):
+                    out = self.hook({"prompt": prompt})
+                    text = prompt.split(":plan ", 1)[1]
+                    self.assertIn("/issue-pilot:plan --aside " + text, out.stderr)
+                    self.assertLess(out.stderr.index("--aside"), out.stderr.index("--force"))
+
+    def test_aside_goes_through_while_a_run_is_open(self):
+        prompts = ("/issue-pilot:plan --aside add a flag",
+                   "/issue-pilot:plan --aside --update 5",
+                   "/issue-pilot:plan --force --aside add a flag",
+                   "/issue-pilot:plan --aside --force add a flag",
+                   "/issue-pilot:plan --aside --force --update 5",
+                   "/issue-pilot:plan --aside\nadd a flag")
+        for setup in (lambda: self.write_run({"7": "done"}), lambda: self.write_run({"7": "pending"}),
+                      lambda: self.write_run({"7": "done"}, {"number": 9}), lambda: None):
+            setup()
+            for prompt in prompts:
+                with self.subTest(prompt=prompt):
+                    out = self.hook({"prompt": prompt})
+                    self.assertEqual((out.returncode, out.stderr), (0, ""))
+
+    def test_aside_alone_is_still_an_empty_request(self):
+        for setup in (lambda: None, lambda: self.write_run({"7": "done"})):
+            setup()
+            for prompt in ("/issue-pilot:plan --aside", "/issue-pilot:plan  --aside  ",
+                           "/issue-pilot:plan --aside --update", "/issue-pilot:plan --force --aside",
+                           "/issue-pilot:plan --aside --force", "/issue-pilot:plan --aside --force --update"):
+                with self.subTest(prompt=prompt):
+                    out = self.hook({"prompt": prompt})
+                    self.assertEqual(out.returncode, 2)
+                    self.assertIn("needs to be told what to plan", out.stderr)
+
+    def test_aside_is_only_the_exact_leading_word(self):
+        self.write_run({"7": "done"})
+        for prompt in ("/issue-pilot:plan add an --aside flag",
+                       "/issue-pilot:plan --asides change"):
             with self.subTest(prompt=prompt):
                 self.assertEqual(self.hook({"prompt": prompt}).returncode, 2)
 

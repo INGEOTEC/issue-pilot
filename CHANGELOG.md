@@ -6,6 +6,22 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-23
+
+### Added
+
+- `/issue-pilot:plan --aside` (`--aside --update <n>`) plans while a run is open
+  without touching it: the plan is read against the tip of `origin/<base>`, in a
+  detached `git worktree` kept inside the git directory, created for the plan and
+  removed at its end (`scripts/plan_aside.sh`). The plan is stamped with that
+  commit and the issue is created and, for a versioned local tracker, committed on
+  the base branch and pushed. The flag is opt-in and also works with no run open;
+  the refusal for a plan with a run open now suggests it. Without `--aside`
+  nothing changes, and `--force` keeps its meaning.
+- `issues_tracker.py commit --push --onto <branch>` publishes a commit made on a
+  detached HEAD to that branch (with no remote, fast-forwards the local branch when
+  that is safe). Without `--onto` a detached HEAD is still refused.
+
 ## [0.14.1] - 2026-12-18
 
 ### Changed

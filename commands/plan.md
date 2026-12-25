@@ -1,6 +1,6 @@
 ---
 description: Turn an idea into a well-formed implementation issue that an autonomous run can execute
-argument-hint: "[--force] <what you want built> | --update <issue number>"
+argument-hint: "[--force] [--aside] <what you want built> | [--aside] --update <issue number>"
 allowed-tools: Bash, Read, Write, Glob, Grep, WebFetch
 ---
 
@@ -16,6 +16,12 @@ is under way. `--force` goes past that, for planning something unrelated on
 purpose or when the run was abandoned: `/issue-pilot:plan --force <text>` (or
 `--force --update <n>`). `--force` is not part of the request: ignore it when
 reading `$ARGUMENTS`; `--force` alone is still an empty request.
+`--aside` plans now, while a run is open, without touching it: the plan is made
+in a separate tree of the base branch at origin's tip, under the same rules
+(`/issue-pilot:plan --aside <text>`, or `--aside --update <n>`). It is not part
+of the request either, and `--aside` alone is still an empty request. With
+`--aside`, steps 1, 2, 4, 5 and 6 below say what changes; every other step is
+the same.
 
 ## Before anything: there has to be a request
 
@@ -56,6 +62,22 @@ goes quietly wrong.
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/base_sync.sh"
 ```
 
+**With `--aside`, run this instead** — it leaves the working tree alone:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/plan_aside.sh" create
+```
+
+It creates a detached `git worktree` of the base branch at the tip origin has
+for it (the local branch where there is no remote), inside the git directory,
+and prints two lines: its path, which is `<tree>` below, and the commit. The
+working tree is not checked out, stashed or cleaned: it may be on the run's
+branch and dirty, and stays exactly so. A tree left by an earlier plan is
+replaced if it is clean; if it holds work, the script refuses and says what to
+do. Same rule as below if it refuses: **stop** and repeat its message (in a
+repository with no remote and a versioned local tracker it asks you to plan
+without `--aside`).
+
 That checks the base branch out, fetches, and fast-forwards it to the tip
 origin has for it, and prints the commit it is now at. The plan is written
 against that commit and nothing else: not a feature branch that happened to be
@@ -76,6 +98,8 @@ Explore first, so your questions are about decisions and not about facts you
 could have looked up:
 
 - `CLAUDE.md` and the project's conventions (tests, layout, style, base branch).
+  (With `--aside`, read the code in `<tree>`, not in the working directory: the
+  working directory is on another branch.)
 - The code the change touches: where it would live, what already does something
   similar, what would have to change with it.
 - The existing issues that overlap: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issues_tracker.py" list --state all --search '<keywords>'`.
@@ -137,6 +161,9 @@ The last line is printed for you, and has to be **exactly** what it prints:
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issue_base.py" stamp
 ```
 
+(With `--aside`, `cd <tree> && python3 ".../issue_base.py" stamp`: it reads the
+`HEAD` of its working directory.)
+
 It records the commit this plan was read against. When the issue is finally
 implemented, days and several merged pull requests later,
 `/issue-pilot:run` reads it back and works out what has landed on the base
@@ -169,6 +196,21 @@ repository it commits the new file on the base branch and pushes it, because
 everything else starts from a clean base branch that matches the remote. If it
 exits non-zero, report its message and stop.
 
+With `--aside`, run both from the tree, and push onto the base branch: the
+tree's `HEAD` is detached, which `commit --push` refuses unless it is told where
+to go:
+
+```bash
+cd <tree> && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issues_tracker.py" create \
+    --title '<...>' --body-file <file>
+cd <tree> && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issues_tracker.py" commit --push \
+    --onto <base> -m 'Add issue <n>: <title>'
+```
+
+`<base>` is what `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" base-branch`
+prints. The body file goes outside the tree (a temporary file), so it is not
+taken for work.
+
 Add `--label <l>` to `create` for each label that
 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" get issue_labels`
 prints (comma-separated), if it prints any. Write the body to a temporary file
@@ -179,11 +221,13 @@ survive shell quoting.
 operation, so this is the one place that branches on `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/issues_tracker.py" kind`:
 
 - `github`: `gh issue edit <n> --body-file <file>`.
-- `local`: edit the issue's markdown file directly — it is the one in the
+- `local`: edit the issue's markdown file directly (with `--aside`, the one
+  under `<tree>`) — it is the one in the
   directory `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" get issues_dir`
   prints, named `<NNNN>-<slug>.md` — keeping its header and its comments, and
   then run the same `commit --push`, with the message
-  `Update issue <n>: <title>`.
+  `Update issue <n>: <title>` (with `--aside`, from `<tree>` and with
+  `--onto <base>`, as above).
 
 If the work was split, create the issues in dependency order and cross-reference
 them as described above.
@@ -202,3 +246,17 @@ run spends an hour on it.
 
 Do not implement anything. Leave the repository where step 1 put it, on the
 base branch.
+
+With `--aside` the working tree was never moved: say so, and that it is still
+on the branch it was on (the run's, if there is one), not on the base branch.
+Remove the separate tree now:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/plan_aside.sh" remove
+```
+
+Do it **also when the plan stops early** after `create` succeeded (the request
+turned out to be empty, the user dropped it, `commit --push` failed): the next
+`--aside` plan would otherwise find the tree. The one exception is a failed
+`commit --push`: the issue's commit is only in that tree, so leave it and tell
+the user its path.
