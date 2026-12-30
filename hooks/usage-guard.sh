@@ -120,6 +120,15 @@ if [ "${ISSUE_PILOT_ENGINE:-}" = opencode ] && [ "${ISSUE_PILOT_OPENCODE_PROVIDE
   exit 0
 fi
 
+# A run on Codex (ISSUE_PILOT_ENGINE=codex) takes no reading yet: the Claude
+# windows are not what its sessions spend, and Codex has no reading of its own
+# in this guard.  Nothing is blocked and nothing is requested, in hook mode and
+# in --check.
+if [ "${ISSUE_PILOT_ENGINE:-}" = codex ]; then
+  [ "$MODE" = check ] && echo '{"error":"no usage reading for the codex engine yet"}'
+  exit 0
+fi
+
 # ------------------------------------------------------------- the refusals
 # What the model is told when a call is blocked.  Under Claude Code it is
 # printed on stderr with exit 2, which is how that host delivers it.  Under

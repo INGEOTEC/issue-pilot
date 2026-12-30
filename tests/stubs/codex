@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""The `codex` the driver launches, for the tests.
+
+It is tests/stubs/copilot for Codex CLI: the same plan ($FAKE_CLAUDE_PLAN), counter
+and state, so a test can swap engines and keep its expectations, and it records every
+invocation to $FAKE_CODEX_LOG (the engine the driver told it about to
+$FAKE_CODEX_LOG.engine, the branch it ran on to $FAKE_CODEX_LOG.branch), which is how
+a test tells which binary was called.  Nothing here ever talks to a real service.
+
+  codex app-server        JSON-RPC, one JSON object per line.  Reads lines until end of
+                          file; answers `initialize` and `model/list`, ignores
+                          `initialized`; prints one notification line before the first
+                          answer.  $FAKE_CODEX_MODELS is a JSON list of model ids (a
+                          list entry may also be a whole model object), by default two,
+                          the first with `isDefault`.  $FAKE_CODEX_APP_SERVER=silent
+                          reads and never answers, =fail exits 1 at once.
+  codex exec [resume ID]  the prompt is the last argument.  With $FAKE_CODEX_REFUSE set
+                          it prints a `thread.started` line, then an `error` event
+                          carrying that text and the matching `turn.failed`, and exits
+                          1.  Otherwise: `thread.started` with a new uuid (or the id
+                          given to `resume`; with $FAKE_CODEX_UNKNOWN_THREAD set, the
+                          `no rollout found for thread id` error and exit 1), the
+                          outcome of $FAKE_CLAUDE_PLAN acted out, an `agent_message`
+                          and `turn.completed`; the `-o` file is written when given.
+                          $FAKE_CODEX_NO_THREAD leaves the `thread.started` line out.
+  codex [...]             anything else is the interactive session: it is only logged.
+
+The plan is a JSON list of outcomes consumed one per `exec`:
+
+  done     implement the issue: commit, and mark it done
+  touch    commit something but never mark the issue done (a session that died
+           mid-task, which is what the driver's retries exist for)
+  nothing  change nothing at all and exit
+  block    declare a real blocker, which stops the run without retries
+  nopr     in the pull request session: open nothing, record nothing; any other
+           outcome records a pull request
+
+Anything past the end of the plan is "done".
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import uuid
+
+argv = sys.argv[1:]
+log = os.environ.get("FAKE_CODEX_LOG")
+if log:
+    with open(log, "a") as fh:
+        fh.write(json.dumps(argv) + "\n")
+    with open(log + ".engine", "a") as fh:
+        fh.write(os.environ.get("ISSUE_PILOT_ENGINE", "") + "\n")
+    with open(log + ".branch", "a") as fh:
+        fh.write(subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                                capture_output=True, text=True).stdout)
+
+
+def emit(event):
+    print(json.dumps(event), flush=True)
+
+
+def models():
+    wanted = json.loads(os.environ.get("FAKE_CODEX_MODELS") or '["gpt-stub-a", "gpt-stub-b"]')
+    out = []
+    for position, entry in enumerate(wanted):
+        if isinstance(entry, dict):
+            out.append(entry)
+            continue
+        out.append({"id": entry, "model": entry, "displayName": entry, "hidden": False,
+                    "isDefault": position == 0, "defaultReasoningEffort": "low",
+                    "supportedReasoningEfforts": [{"reasoningEffort": "low"},
+                                                  {"reasoningEffort": "high"}]})
+    return out
+
+
+def app_server():
+    mode = os.environ.get("FAKE_CODEX_APP_SERVER", "")
+    if mode == "fail":
+        sys.exit(1)
+    notified = False
+    for line in sys.stdin:
+        if mode == "silent":
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        method, ident = message.get("method"), message.get("id")
+        if ident is None:
+            continue
+        if not notified:
+            emit({"method": "remoteControl/status/changed", "params": {"status": "ready"}})
+            notified = True
+        if method == "initialize":
+            emit({"id": ident, "result": {"userAgent": "codex-stub"}})
+        elif method == "model/list":
+            emit({"id": ident, "result": {"data": models(), "nextCursor": None}})
+        else:
+            emit({"id": ident, "error": {"code": -32601, "message": "unknown method"}})
+    sys.exit(0)
+
+
+if argv[:1] == ["app-server"]:
+    app_server()
+
+if argv[:1] != ["exec"]:
+    sys.exit(0)
+
+prompt = argv[-1] if len(argv) > 1 else ""
+resumed = argv[1] == "resume" if len(argv) > 1 else False
+thread = argv[2] if resumed and len(argv) > 2 else str(uuid.uuid4())
+last_file = argv[argv.index("-o") + 1] if "-o" in argv else None
+
+refusal = os.environ.get("FAKE_CODEX_REFUSE")
+if refusal:
+    emit({"type": "thread.started", "thread_id": thread})
+    emit({"type": "error", "message": refusal})
+    emit({"type": "turn.failed", "error": {"message": refusal}})
+    sys.exit(1)
+
+if resumed and os.environ.get("FAKE_CODEX_UNKNOWN_THREAD"):
+    print("Error: thread/resume: thread/resume failed: no rollout found for thread id %s" % thread,
+          flush=True)
+    sys.exit(1)
+
+print("Reading additional input from stdin. Close stdin to start the turn.", file=sys.stderr, flush=True)
+if not os.environ.get("FAKE_CODEX_NO_THREAD"):
+    emit({"type": "thread.started", "thread_id": thread})
+emit({"type": "turn.started"})
+
+found = (re.search(r"\Aissue-pilot item: (\S+)", prompt)
+         or re.search(r"#(\d+)", prompt)
+         or re.search(r"\b(fix-\d+)\b", prompt))
+issue = found.group(1) if found else None
+# The pull request prompt is the body of commands/pr.md, which may mention "#n".
+is_pr = "/issue-pilot:pr" in prompt or "Close the issue-pilot run by opening" in prompt
+if is_pr:
+    issue = None
+
+plan = json.loads(os.environ.get("FAKE_CLAUDE_PLAN", "[]"))
+counter = os.environ["FAKE_CLAUDE_COUNTER"]
+seen = int(open(counter).read() or 0) if os.path.exists(counter) else 0
+open(counter, "w").write(str(seen + 1))
+action = plan[seen] if seen < len(plan) else "done"
+
+state = os.environ["FAKE_CLAUDE_STATE"]
+
+
+def run(*cmd):
+    subprocess.run(cmd, check=True, capture_output=True)
+
+
+if issue and action in ("done", "touch"):
+    # Appending, so a second attempt on the same issue still has something to
+    # commit -- an empty commit would fail and look like a stub bug.
+    with open("item-%s.txt" % issue, "a") as fh:
+        fh.write("work for %s (invocation %d)\n" % (issue, seen))
+    run("git", "add", "-A")
+    run("git", "commit", "-qm", "implement %s" % issue)
+    emit({"type": "item.completed", "item": {"type": "command_execution", "command": "git commit",
+                                             "aggregated_output": "committed", "exit_code": 0,
+                                             "status": "completed"}})
+
+if issue and action == "done":
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,
+                          text=True).stdout.strip()
+    run(sys.executable, state, "done", issue, "--commit", head)
+
+if is_pr and action != "nopr":
+    run(sys.executable, state, "pr", "https://example.invalid/pull/1",
+        "--number", "1", "--base", "main")
+
+if issue and action == "block":
+    run(sys.executable, state, "block", issue, "--reason", "staged blocker")
+
+message = "stub finished %s (%s)" % (issue or "the pull request", action)
+emit({"type": "item.completed", "item": {"type": "agent_message", "text": message,
+                                         "phase": "final_answer"}})
+emit({"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}})
+if last_file:
+    with open(last_file, "w") as fh:
+        fh.write(message + "\n")
+sys.exit(0)

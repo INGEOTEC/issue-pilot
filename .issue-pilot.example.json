@@ -11,6 +11,8 @@
   "opencode_model": "claude-agent/sonnet",
   "opencode_effort": "high",
   "opencode_standalone": false,
+  "codex_model": "gpt-6.2-sol",
+  "codex_effort": "high",
   "max_attempts": 3,
   "pr_draft": false,
   "issue_labels": ["automated"],

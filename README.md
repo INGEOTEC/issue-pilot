@@ -1058,6 +1058,8 @@ Every setting can be overridden for a single run by an environment variable
 | `copilot_max_credits` | none | Cap, in AI credits (30 or more), on each non-interactive session when the engine is `copilot` (`--max-ai-credits`; soft). No cap by default. |
 | `opencode_model` | opencode's own default | Model of the autonomous sessions when the engine is `opencode`, as `provider/model` (`opencode models` lists them). `model` is not read there. |
 | `opencode_effort` | none | Variant (effort) appended to that model as `#<variant>` when the engine is `opencode`. `effort` is not read there. |
+| `codex_model` | Codex's own default | Model of the autonomous sessions when the engine is `codex` (`python3 scripts/pilot_config.py codex-models` lists the ids). `model` is not read there. |
+| `codex_effort` | Codex's own default | Reasoning effort of those sessions when the engine is `codex` (`low`, `medium`, `high`, ...). `effort` is not read there. |
 | `opencode_standalone` | `false` | Run each opencode session with a private server (`--standalone`) instead of opencode's background service. Off by default: with the `claude-agent` provider a private server was measured not to see the Claude login. Only the opencode engine reads it. |
 | `max_attempts` | `3` | Attempts on one issue before the run stops. |
 | `pr_draft` | `false` | Open the final pull request as a draft. |

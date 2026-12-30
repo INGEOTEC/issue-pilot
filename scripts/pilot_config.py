@@ -56,7 +56,7 @@ DEFAULTS = {
     "base_branch": (None, "Branch a run starts from. Default: the repository's default branch on GitHub, when it is on GitHub."),
     "branch_prefix": ("issues", "Prefix of the run branch; the issue numbers are appended (issues-165-166)."),
     "test_command": (None, "Shell command that runs the test suite. Default: let the session infer it from the project."),
-    "engine": (None, "CLI that runs the autonomous sessions: claude, copilot or opencode. Default: the CLI the run is started from (claude in a plain terminal)."),
+    "engine": (None, "CLI that runs the autonomous sessions: claude, copilot, opencode or codex. Default: the CLI the run is started from (claude in a plain terminal)."),
     "model": ("sonnet", "Model every autonomous session runs on when the engine is claude, independent of your interactive default."),
     "effort": ("high", "Effort level of those sessions when the engine is claude."),
     "copilot_model": ("claude-sonnet-5.5", "Model of the autonomous sessions when the engine is copilot (a full id, see `copilot help config`); model is not read there."),
@@ -65,6 +65,8 @@ DEFAULTS = {
     "opencode_model": (None, "Model of the autonomous sessions when the engine is opencode, as `provider/model` (`opencode models` lists them); model is not read there. Default: opencode's own."),
     "opencode_effort": (None, "Variant (effort) appended to that model as `#<variant>` when the engine is opencode; effort is not read there. Default: none."),
     "opencode_standalone": (False, "Run each opencode session with a private server (`--standalone`) instead of opencode's background service. Off by default: with the claude-agent provider a private server was measured not to see the Claude login."),
+    "codex_model": (None, "Model of the autonomous sessions when the engine is codex (`python3 scripts/pilot_config.py codex-models` lists the ids); model is not read there. Default: Codex's own."),
+    "codex_effort": (None, "Reasoning effort of those sessions when the engine is codex (low, medium, high, ...); effort is not read there. Default: Codex's own."),
     "max_attempts": (3, "Attempts on one issue before the run stops."),
     "pr_draft": (False, "Open the final pull request as a draft."),
     "issue_labels": ([], "Labels applied to issues opened by /issue-pilot:plan."),
@@ -75,11 +77,15 @@ DEFAULTS = {
     "watch": (True, "After /issue-pilot:run and /issue-pilot:fix detach the driver, wait in the background and report when it stops."),
 }
 
-ENGINES = ("claude", "copilot", "opencode")
+ENGINES = ("claude", "copilot", "opencode", "codex")
 MIN_COPILOT_CREDITS = 30
 # The levels `copilot --reasoning-effort` takes, plus issue-pilot's own `off`
 # (send none, for a model that has no effort setting).
 COPILOT_EFFORTS = ("off", "none", "minimal", "low", "medium", "high", "xhigh", "max")
+# The efforts Codex's service knows, plus the ones some models list on top of
+# those (`ultra`, `persistent`): the service refuses an unknown one, and the
+# engine reports that refusal; this list only catches a typo early.
+CODEX_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")
 TRACKERS = ("github", "local")
 LANDINGS = ("pull_request", "merge", "push", "branch")
 
@@ -637,7 +643,8 @@ def validate_data(data, path):
             problems.append("%s: copilot_max_credits is %r; it must be a whole number of AI credits, "
                             "%d or more (the least Copilot CLI accepts), or be left out for no cap"
                             % (path, credits, MIN_COPILOT_CREDITS))
-    for key in ("copilot_model", "copilot_effort", "opencode_model", "opencode_effort"):
+    for key in ("copilot_model", "copilot_effort", "opencode_model", "opencode_effort",
+                "codex_model", "codex_effort"):
         if key in data and (not isinstance(data[key], str) or not data[key].strip()):
             problems.append("%s: %s is %r; it must be a non-empty string"
                             % (path, key, data[key]))
@@ -648,6 +655,10 @@ def validate_data(data, path):
             and data["copilot_effort"] not in COPILOT_EFFORTS):
         problems.append("%s: copilot_effort is %r; it must be one of %s"
                         % (path, data["copilot_effort"], ", ".join(COPILOT_EFFORTS)))
+    if (isinstance(data.get("codex_effort"), str) and data["codex_effort"].strip()
+            and data["codex_effort"] not in CODEX_EFFORTS):
+        problems.append("%s: codex_effort is %r; it must be one of %s"
+                        % (path, data["codex_effort"], ", ".join(CODEX_EFFORTS)))
     if "tracker" in data and data["tracker"] not in TRACKERS:
         problems.append("%s: tracker is %r; it must be one of %s"
                         % (path, data["tracker"], ", ".join(TRACKERS)))
@@ -895,11 +906,45 @@ def opencode_models():
     return result
 
 
+def codex_models():
+    """What Codex CLI offers, as a dict; never raises and spends no usage.
+
+    `installed`: whether `codex` is on PATH.  `models`: the ids of the entries of
+    `model/list` that are not hidden, `[]` when they cannot be read (no answer
+    within the timeout, a failing server).  `default_model`: the id of the entry
+    marked `isDefault`, or None.  Asked of `codex app-server` through
+    scripts/codex_rpc.py, the one place that talks to it.
+    """
+    result = {"installed": shutil.which("codex") is not None, "models": [],
+              "default_model": None}
+    if not result["installed"]:
+        return result
+    try:
+        here = str(pathlib.Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import codex_rpc
+        answer = codex_rpc.models()
+        entries = answer.get("data") if isinstance(answer, dict) else None
+        for entry in entries if isinstance(entries, list) else []:
+            if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+                continue
+            if entry.get("isDefault") and result["default_model"] is None:
+                result["default_model"] = entry["id"]
+            if not entry.get("hidden") and entry["id"] not in result["models"]:
+                result["models"].append(entry["id"])
+    except Exception:
+        result["models"] = []
+        result["default_model"] = None
+    return result
+
+
 def engines():
-    """What a shell can learn about the three engines, as a dict; never raises, starts no session."""
+    """What a shell can learn about the four engines, as a dict; never raises, starts no session."""
     return {"claude": {"installed": shutil.which("claude") is not None},
             "copilot": copilot_models(),
-            "opencode": opencode_models()}
+            "opencode": opencode_models(),
+            "codex": codex_models()}
 
 
 def main():
@@ -930,9 +975,15 @@ def main():
                    help="exit 0 when ID (a `#variant` suffix is ignored) is one of the models, "
                         "2 when it is not")
 
+    p = sub.add_parser("codex-models",
+                       help="print as JSON whether Codex CLI is installed, the models it lists "
+                            "(`codex app-server`, no usage spent) and its default")
+    p.add_argument("--check", metavar="ID",
+                   help="exit 0 when ID is one of the models, 2 when it is not")
+
     sub.add_parser("engines",
-                   help="print as JSON, for claude, copilot and opencode, whether each is installed "
-                        "and the models it offers")
+                   help="print as JSON, for claude, copilot, opencode and codex, whether each is "
+                        "installed and the models it offers")
 
     sub.add_parser("uses-github", help="print yes when gh is needed (tracker or landing is GitHub's), else no")
     sub.add_parser("remote", help="print origin when that remote exists, nothing otherwise")
@@ -1016,6 +1067,17 @@ def main():
         elif args.check.split("#", 1)[0] not in info["models"]:
             print("%s is not a model opencode lists; `opencode models` lists them"
                   % args.check, file=sys.stderr)
+            sys.exit(2)
+    elif args.cmd == "codex-models":
+        info = codex_models()
+        if args.check is None:
+            print(json.dumps(info))
+        elif not info["models"]:
+            print("note: the list of Codex models is not available (see `codex app-server`, "
+                  "or ask in a Codex session); %s was not checked" % args.check, file=sys.stderr)
+        elif args.check not in info["models"]:
+            print("%s is not a model Codex CLI lists; `python3 scripts/pilot_config.py codex-models` "
+                  "lists them" % args.check, file=sys.stderr)
             sys.exit(2)
     elif args.cmd == "engines":
         print(json.dumps(engines()))

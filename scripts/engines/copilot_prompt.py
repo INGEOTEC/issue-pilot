@@ -35,7 +35,7 @@ def locate(lines):
         at = [i for i, line in enumerate(lines) if line.rstrip() == heading]
         if len(at) != 1:
             fail("the per-issue prompt (scripts/prompts/one.md) must have the heading "
-                 "'%s' exactly once, and has it %d times; the Copilot engine builds "
+                 "'%s' exactly once, and has it %d times; this engine builds "
                  "its prompt by replacing the section it starts. Update "
                  "scripts/engines/copilot_prompt.py with the prompt." % (heading, len(at)))
         found[heading] = at[0]

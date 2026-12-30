@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Which host is this code running under: Claude Code, GitHub Copilot CLI or opencode?
+"""Which host is this code running under: Claude Code, GitHub Copilot CLI, opencode or Codex CLI?
 
 This is the one place that decides it.  Python imports `hook_host` and
 `shell_host`; shell scripts run `pilot_host.py hook` / `pilot_host.py shell`.
-Nothing else in the repository may look at COPILOT_CLI, CLAUDECODE, OPENCODE or
-COPILOT_HOOK_DEPTH to take that decision: two implementations would drift.
+Nothing else in the repository may look at COPILOT_CLI, CLAUDECODE, OPENCODE,
+CODEX_THREAD_ID or COPILOT_HOOK_DEPTH to take that decision: two implementations would drift.
 
-THE RULE THAT GOVERNS EVERY USE OF IT: Claude is the default.  Copilot and
-opencode behaviour is entered only on a positive answer of their own.  "none" and
-any doubt mean Claude.  "ambiguous" is for the caller to refuse or to treat as
-Claude, never as Copilot or opencode.
+THE RULE THAT GOVERNS EVERY USE OF IT: Claude is the default.  Copilot,
+opencode and Codex behaviour is entered only on a positive answer of their own.
+"none" and any doubt mean Claude.  "ambiguous" is for the caller to refuse or to
+treat as Claude, never as Copilot, opencode or Codex.
 
 Why the markers are read the way they are (measured on Copilot CLI 1.0.122):
 
@@ -35,11 +35,20 @@ sessions that could have settled what a session under a `claude-agent/...` model
 or another provider sees were not re-run for this note: the provider was not
 logged in on the machine.  Only OPENCODE=1 is relied on.)
 
+Codex CLI (measured on codex-cli 0.180.0, 2026-12-30) sets CODEX_THREAD_ID,
+CODEX_SESSION_ID, CODEX_CI, CODEX_SANDBOX, CODEX_TOOL_CALL_ID and CODEX_VERSION in
+the shell of the agent's commands; markers of a surrounding CLI (OPENCODE,
+CLAUDECODE) are inherited there like the others.  CODEX_THREAD_ID is the one
+relied on: it is set in every agent shell and belongs to one session.  Not
+measured: what a Codex hook sees.  Nothing here depends on Codex hooks (they run
+only once the user trusts them), so `hook_host` is not changed and never answers
+"codex".
+
 So a hook asks `hook_host` ("who launched me?"), and a script started from an
 agent's shell or a terminal asks `shell_host`.
 
     pilot_host.py hook     prints "claude" or "copilot"
-    pilot_host.py shell    prints "claude", "copilot", "opencode", "none" or "ambiguous"
+    pilot_host.py shell    prints "claude", "copilot", "opencode", "codex", "none" or "ambiguous"
 
 Both exit 0 always.  An error inside `hook` prints "claude": a hook that cannot
 tell must behave as it always has.  An error inside `shell` prints "none", which
@@ -64,6 +73,7 @@ def shell_host(env=None):
 
     "copilot"   COPILOT_CLI=1 and CLAUDECODE unset or empty
     "opencode"  OPENCODE=1, CLAUDECODE unset or empty and COPILOT_CLI not 1
+    "codex"     CODEX_THREAD_ID set and non-empty and no other marker
     "claude"    CLAUDECODE set and neither COPILOT_CLI nor OPENCODE is 1
     "none"      no marker
     "ambiguous" two or more markers: one CLI inside another's shell; the caller
@@ -73,12 +83,15 @@ def shell_host(env=None):
     copilot = (env.get("COPILOT_CLI") or "").strip() == "1"
     opencode = (env.get("OPENCODE") or "").strip() == "1"
     claude = _set(env, "CLAUDECODE")
-    if copilot + opencode + claude >= 2:
+    codex = _set(env, "CODEX_THREAD_ID")
+    if copilot + opencode + claude + codex >= 2:
         return "ambiguous"
     if copilot:
         return "copilot"
     if opencode:
         return "opencode"
+    if codex:
+        return "codex"
     if claude:
         return "claude"
     return "none"

@@ -117,6 +117,23 @@ class RunState(PilotTestCase):
         self.run_script("issues_state.py", "session", "0f0f0f0f-0000-4000-8000-000000000001")
         self.assertEqual(self.state()["session"], "0f0f0f0f-0000-4000-8000-000000000001")
 
+    def test_the_session_can_be_cleared(self):
+        # Codex gives a conversation its own id; when the engine cannot learn it, the
+        # stored one is forgotten so the next attempt starts a new conversation.
+        self.init()
+        self.run_script("issues_state.py", "session", "0f0f0f0f-0000-4000-8000-000000000001")
+        self.run_script("issues_state.py", "session", "--clear")
+        self.assertIsNone(self.state()["session"])
+        self.run_script("issues_state.py", "session", "--clear")       # and again: harmless
+        self.assertIsNone(self.state()["session"])
+
+    def test_session_takes_an_id_or_clear_and_not_both_or_neither(self):
+        self.init()
+        for args in ((), ("0f0f", "--clear")):
+            with self.subTest(args=args):
+                out = self.run_script("issues_state.py", "session", *args, check=False)
+                self.assertNotEqual(out.returncode, 0)
+
     def test_attempts_are_counted(self):
         self.init()
         self.run_script("issues_state.py", "attempt", "1")
@@ -2253,6 +2270,34 @@ class GuardCheckOnOpencode(PilotTestCase):
 
     def test_the_model_of_a_run_on_another_engine_is_not_looked_at(self):
         self.assertNotIn("opencode engine", self.report({"engine": "claude", "model": "claude-agent/x"}))
+
+
+class GuardCheckOnCodex(PilotTestCase):
+    """`guard_check` for a Codex run (issue 97): no Claude reading, whichever CLI asks."""
+
+    def setUp(self):
+        super().setUp()
+        self.install_stub("curl")
+        self.home.mkdir(parents=True, exist_ok=True)
+
+    def report(self, state):
+        out = subprocess.run(
+            [sys.executable, "-c", "import issues_state; print(issues_state.guard_check(%r))" % state],
+            cwd=SCRIPTS, capture_output=True, text=True,
+            env={**self.env, "FAKE_CURL_LOG": str(self.home / "curl.log"), "USAGE_GUARD_INTERVAL": "0",
+                 "FAKE_CODE": "200", "FAKE_HEADERS": "HTTP/1.1 200 OK\r\n\r\n"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout
+
+    def test_a_codex_run_takes_no_claude_reading(self):
+        for model in ("gpt-x", "default", "claude-agent/sonnet", None):
+            with self.subTest(model=model):
+                out = self.report({"engine": "codex", "model": model})
+                self.assertIn("no usage reading for the codex engine yet", out)
+                self.assertFalse((self.home / "curl.log").exists())
+
+    def test_a_run_on_another_engine_is_not_taken_for_codex(self):
+        self.assertNotIn("codex engine", self.report({"engine": "claude"}))
 
 
 if __name__ == "__main__":
