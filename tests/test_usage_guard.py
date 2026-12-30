@@ -1366,3 +1366,108 @@ class CodexGuard(PilotTestCase):
     def test_codex_is_asked_for_nothing_but_the_rate_limits(self):
         self.guard("--check")
         self.assertEqual(self.codex_calls(), [["app-server"]])
+
+    # -- the guard as codex/hooks.json launches it, and `--check` from a Codex shell (issue 101)
+
+    def hook_command(self):
+        """The PreToolUse command of codex/hooks.json, with ${PLUGIN_ROOT} as Codex gives it."""
+        root = GUARD.parent.parent
+        hooks = json.loads((root / "codex" / "hooks.json").read_text())["hooks"]
+        command = hooks["PreToolUse"][0]["hooks"][0]["command"]
+        return command.replace("${PLUGIN_ROOT}", str(root))
+
+    def bare(self, *args, limits=None, **env):
+        """The guard with no engine and no source in the environment, as a shell that
+        Codex did not give an issue-pilot variable would have it."""
+        env = {"FAKE_CODEX_RATE_LIMITS": limits if limits is not None else self.limits(), **env}
+        base = {k: v for k, v in self.env.items()
+                if k not in ("ISSUE_PILOT_ENGINE", "USAGE_GUARD_SOURCE")}
+        return subprocess.run(["bash", str(GUARD), *args], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, env={**base, **env})
+
+    def codex_hook(self, limits=None, **env):
+        """Run that command as Codex would: no engine, no source and no CODEX_* marker in
+        the environment (Codex sets none for a hook), only the command line saying so."""
+        env = {"FAKE_CODEX_RATE_LIMITS": limits if limits is not None else self.limits(), **env}
+        base = {k: v for k, v in self.env.items()
+                if k not in ("ISSUE_PILOT_ENGINE", "USAGE_GUARD_SOURCE")}
+        return subprocess.run(["bash", "-c", self.hook_command()], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, env={**base, **env})
+
+    def test_the_hook_of_the_codex_plugin_reads_codex_never_claude(self):
+        out = self.codex_hook()
+        self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
+        self.assertIn("reading via codex rate limits", (self.home / "usage-guard.log").read_text())
+        self.assertFalse(self.curl_log.exists())
+        self.assertEqual(self.codex_calls(), [["app-server"]])
+        self.assertTrue((self.home / "usage-guard-codex.state").exists())
+        self.assertFalse((self.home / "usage-guard.state").exists())
+
+    def test_the_hook_of_the_codex_plugin_waits_a_short_window_out(self):
+        started = time.monotonic()
+        out = self.codex_hook(limits=self.limits(five=(80, 1)), USAGE_GUARD_MAX_WAIT="1")
+        self.assertEqual(out.returncode, 0)
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertIn("throttling: 5h window at 80%", (self.home / "usage-guard.log").read_text())
+        self.assertFalse(self.curl_log.exists())
+
+    def test_the_hook_of_the_codex_plugin_halts_into_the_codex_halt_file(self):
+        out = self.codex_hook(limits=self.limits(seven=(95, 300000)))
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("7d window at 95%", out.stderr)
+        self.assertIn("7d window at 95%", self.halt.read_text())
+        self.assertFalse(self.claude_halt.exists())
+
+    def test_the_hook_of_the_codex_plugin_lets_the_call_through_with_no_reading(self):
+        for name, kwargs in (("no answer", {"FAKE_CODEX_APP_SERVER": "fail"}),
+                             ("no window", {"limits": json.dumps({"rateLimits": {"primary": None,
+                                                                                  "secondary": None}})})):
+            with self.subTest(case=name):
+                out = self.codex_hook(**kwargs)
+                self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
+                self.assertFalse(self.halt.exists())
+        self.assertFalse(self.curl_log.exists())
+
+    def test_check_from_a_codex_shell_with_no_engine_shows_codexs_windows(self):
+        # CODEX_THREAD_ID is what a Codex shell has (codex-cli 0.180.0, 2026-12-30).
+        out = self.bare("--check", CODEX_THREAD_ID="thread-1")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        report = json.loads(out.stdout)
+        self.assertEqual(report["source"], "codex_rate_limits")
+        self.assertEqual([w["window"] for w in report["windows"]], ["5h", "7d"])
+        self.assertFalse(self.curl_log.exists())
+        # and without the marker, no engine means Claude's reading, as it always did
+        self.bare("--check", FAKE_CODE="200", CLAUDE_CODE_OAUTH_TOKEN="tok",
+                  FAKE_HEADERS=UsageGuard.headers(**{"5h": (0.2, 3600)}))
+        self.assertTrue(self.curl_log.exists())
+
+    def test_check_from_a_codex_shell_with_the_claude_engine_shows_claudes_windows(self):
+        out = self.guard("--check", ISSUE_PILOT_ENGINE="claude", CODEX_THREAD_ID="thread-1",
+                         FAKE_CODE="200", FAKE_HEADERS=UsageGuard.headers(**{"5h": (0.2, 3600)}),
+                         CLAUDE_CODE_OAUTH_TOKEN="tok")
+        report = json.loads(out.stdout)
+        self.assertNotEqual(report.get("source"), "codex_rate_limits")
+        self.assertEqual([w["window"] for w in report["windows"]], ["5h"])
+        self.assertTrue(self.curl_log.exists())
+
+    def test_check_with_another_marker_too_or_a_pinned_source_is_not_decided_by_the_shell(self):
+        # An ambiguous shell is no answer; and a source pinned to Claude's reading stays.
+        for env in ({"CODEX_THREAD_ID": "t", "CLAUDECODE": "1"},
+                    {"CODEX_THREAD_ID": "t", "USAGE_GUARD_SOURCE": "headers"}):
+            with self.subTest(env=env):
+                self.curl_log.unlink(missing_ok=True)
+                out = self.bare("--check", FAKE_CODE="200",
+                                FAKE_HEADERS=UsageGuard.headers(**{"5h": (0.2, 3600)}),
+                                CLAUDE_CODE_OAUTH_TOKEN="tok", **env)
+                self.assertNotEqual(json.loads(out.stdout).get("source"), "codex_rate_limits")
+                self.assertTrue(self.curl_log.exists())
+
+    def test_hook_mode_is_not_decided_by_the_shell_marker(self):
+        # pilot_host.py hook never answers codex, and neither does this: only the
+        # command line of codex/hooks.json selects the Codex reading in hook mode.
+        out = self.bare(CODEX_THREAD_ID="thread-1", FAKE_CODE="200",
+                        FAKE_HEADERS=UsageGuard.headers(**{"5h": (0.2, 3600)}),
+                        CLAUDE_CODE_OAUTH_TOKEN="tok")
+        self.assertEqual(out.returncode, 0)
+        self.assertTrue(self.curl_log.exists())
+        self.assertFalse((self.home / "usage-guard-codex.state").exists())

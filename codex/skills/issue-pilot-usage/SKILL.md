@@ -13,8 +13,10 @@ description: "Show how much of the Claude usage windows is left and what the usa
 
 Show how much of the usage is left, and what the usage guard would do about it
 right now. What is measured depends on the CLI the sessions run on: the Claude
-usage windows on Claude Code, and the plan's monthly AI-credit budget on GitHub
-Copilot CLI (the `copilot_plan` source, one window called `plan`).
+usage windows on Claude Code, the plan's monthly AI-credit budget on GitHub
+Copilot CLI (the `copilot_plan` source, one window called `plan`), and the plan's
+two rate-limit windows on Codex CLI (the `codex_rate_limits` source, `5h` and
+`7d`).
 
 1. Take a live reading:
 
@@ -34,16 +36,20 @@ Copilot CLI (the `copilot_plan` source, one window called `plan`).
    Haiku request, used when the token cannot read that (a `claude setup-token`
    one); `copilot_plan` is a free read of the Copilot plan's budget, used when
    the sessions run on Copilot CLI (the `engine` setting, or the CLI this was
-   typed in). A `source` of `null` means nothing was read.
+   typed in); `codex_rate_limits` is a free read of the Codex plan's rate limits
+   (from `codex app-server`, no usage spent), used when the sessions run on Codex
+   CLI or this was typed in a Codex session. A `source` of `null` means nothing
+   was read.
 
 2. The output is one JSON object:
 
    - `windows` — one entry per window the API named (`5h`, `7d`, `overage`,
      whatever comes back; do not assume a fixed list; on Copilot just `plan`,
-     the month's AI credits used, which resets on the plan's billing date) with `percent`,
+     the month's AI credits used, which resets on the plan's billing date; on Codex
+     two, `5h` and `7d`, named by their length) with `percent`,
      `seconds_until_reset`, `scope` (`short` is waited out, `long` cannot be),
      `verdict` and `wait_seconds`.
-   - `source` — `oauth_usage`, `headers`, `copilot_plan`, or `null`.
+   - `source` — `oauth_usage`, `headers`, `copilot_plan`, `codex_rate_limits`, or `null`.
    - `thresholds` — the limits the verdicts were reached under.
    - `halt` — the text of a halt already on record, or `null`.
    - `reason` — `null` when there is a reading; otherwise one sentence naming
@@ -82,6 +88,13 @@ On Copilot say plainly what the guard cannot see: Copilot's Session and Weekly
 rate limits are not readable in advance, so they are only recognised, by the
 driver, when a session hits them; and the budget reading comes from an
 undocumented endpoint, so when it gives nothing the guard lets calls through.
+
+On Codex say plainly what the guard cannot do inside an unattended session: Codex
+runs hooks only once the user has trusted them, and none runs in the sessions the
+driver starts, so nothing there pauses a session on a window. The driver takes
+this same reading itself, between sessions, and waits or halts then (a Codex halt
+is kept apart from Claude's). A halt that is on record for Codex is shown as the
+`halt` key, and is cleared by the same `--clear`.
 
 This command is read-only. Do not modify anything, do not run the hook (no
 argument), do not clear a halt, and do not start, resume or stop a run.

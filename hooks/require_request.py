@@ -71,6 +71,17 @@ stdin, and on exit 2 asks `require_request.py opencode-refusal` (the message on
 stdin) for the instruction to send instead of the command.  With no arguments
 the script is the hook it has always been.
 
+Under Codex CLI the plugin's `codex/hooks.json` runs `require_request.py --host
+codex` as its UserPromptSubmit hook.  Codex sets no variable of its own for a hook
+(codex-cli 0.180.0, 2026-12-30), so the host is said on the command line and
+`pilot_host.py` is not asked.  The payload is the same JSON, with the prompt as the
+person typed it: `$issue-pilot-plan <request>` or `$issue-pilot-fix <request>`.
+That is turned into the `/issue-pilot:<name> <request>` that `verdict` understands,
+and a refusal exits 2 (the turn does not run) with the message on stderr plus one
+line on how the commands are typed there.  Any other prompt, broken input and any
+exception exit 0 and print nothing.  Codex runs hooks only once the user trusts
+them, so nothing depends on this: the skills of plan and fix run `gate` first.
+
 Under GitHub Copilot CLI (recognised by `pilot_host.hook_host()`, that is by
 COPILOT_HOOK_DEPTH, and only then) exit 2 does not block a prompt and the commands'
 `${CLAUDE_PLUGIN_ROOT}` is not expanded, so `copilot_response` answers instead
@@ -387,7 +398,33 @@ def gate(argv):
     return code
 
 
+# The one line the Codex hook adds to every refusal: the messages say /issue-pilot:<name>.
+CODEX_REFUSAL_NOTE = "In Codex these commands are typed `$issue-pilot-<name>`."
+# How a Codex prompt names the two commands this hook looks at (a skill is typed
+# `$<skill name>`, followed by the request).
+CODEX_COMMAND = re.compile(r"^\$issue-pilot-(plan|fix)(?=\s|$)(.*)$", re.DOTALL)
+
+
+def codex_hook():
+    """The `--host codex` hook: 2 with the refusal on stderr, or 0 and silence."""
+    try:
+        payload = json.load(sys.stdin)
+        prompt, cwd = payload.get("prompt"), payload.get("cwd")
+        match = CODEX_COMMAND.match(prompt.strip())
+        if not match:
+            return 0
+        code, message = verdict("/issue-pilot:%s %s" % (match.group(1), match.group(2).strip()), cwd)
+        if code == 2 and message:
+            sys.stderr.write(message.rstrip("\n") + "\n\n" + CODEX_REFUSAL_NOTE + "\n")
+            return 2
+    except Exception:
+        pass
+    return 0
+
+
 def main():
+    if sys.argv[1:3] == ["--host", "codex"]:
+        return codex_hook()
     if len(sys.argv) > 1 and sys.argv[1] == "gate":
         return gate(sys.argv[2:])
     if len(sys.argv) > 1 and sys.argv[1] == "opencode-refusal":

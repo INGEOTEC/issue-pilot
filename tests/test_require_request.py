@@ -835,5 +835,155 @@ class OpencodeRefusal(RequireRequest):
                 self.assertEqual(self.hook({"prompt": prompt}).returncode, code)
 
 
+class CodexHook(RequireRequest):
+    """`require_request.py --host codex` (issue 101): the hook of the Codex plugin.
+
+    Codex sets no variable for a hook (codex-cli 0.180.0, 2026-12-30), so the host is
+    said on the command line.  The payload is Claude's plus the prompt as typed, which
+    names a skill: `$issue-pilot-plan <request>`.  Every refusal is compared with the
+    hook's own for the `/issue-pilot:<name>` prompt: one code, one set of messages,
+    plus one line on how the commands are typed in Codex.  Reuses RequireRequest's
+    throwaway ISSUE_PILOT_HOME and git repository.
+    """
+
+    NOTE = "In Codex these commands are typed `$issue-pilot-<name>`."
+
+    def codex(self, prompt, cwd=True, raw=None, extra=()):
+        payload = raw
+        if payload is None:
+            payload = {"session_id": "s", "turn_id": "t", "transcript_path": "/x",
+                       "hook_event_name": "UserPromptSubmit", "model": "gpt-5.6-luna",
+                       "permission_mode": "default", "prompt": prompt}
+            if cwd:
+                payload["cwd"] = str(self.repo)
+            payload = json.dumps(payload)
+        return subprocess.run([sys.executable, str(HOOK), "--host", "codex", *extra],
+                              input=payload, capture_output=True, text=True, env=self.env)
+
+    def same_as_the_hook(self, codex_prompt, claude_prompt):
+        mine, hooked = self.codex(codex_prompt), self.hook({"prompt": claude_prompt})
+        self.assertEqual(hooked.returncode, 2, hooked.stderr)
+        self.assertEqual((mine.returncode, mine.stdout), (2, ""))
+        self.assertEqual(mine.stderr, hooked.stderr.rstrip("\n") + "\n\n" + self.NOTE + "\n")
+        return mine
+
+    def write_run(self, status, pull_request=None):
+        state = {"branch": "issues-7-8", "status": status, "blocked": None}
+        if pull_request is not None:
+            state["pull_request"] = pull_request
+        path = self.state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state))
+
+    def quiet(self, prompt, **kwargs):
+        out = self.codex(prompt, **kwargs)
+        self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""), prompt)
+
+    def test_a_plan_with_no_request_is_refused_with_the_hooks_message_and_the_note(self):
+        for prompt in ("$issue-pilot-plan", "  $issue-pilot-plan   ", "$issue-pilot-plan\n"):
+            with self.subTest(prompt=prompt):
+                out = self.same_as_the_hook(prompt, "/issue-pilot:plan")
+                self.assertIn("needs to be told what to plan", out.stderr)
+        self.same_as_the_hook("$issue-pilot-plan --force", "/issue-pilot:plan --force")
+        self.same_as_the_hook("$issue-pilot-plan --update", "/issue-pilot:plan --update")
+
+    def test_a_plan_with_a_request_and_a_run_open_is_refused_and_force_or_aside_pass(self):
+        self.write_run({"7": "done", "8": "pending"})
+        out = self.same_as_the_hook("$issue-pilot-plan add a flag", "/issue-pilot:plan add a flag")
+        self.assertIn("issues-7-8", out.stderr)
+        self.same_as_the_hook("$issue-pilot-plan --update 5", "/issue-pilot:plan --update 5")
+        self.quiet("$issue-pilot-plan --force add a flag")
+        self.quiet("$issue-pilot-plan --aside add a flag")
+
+    def test_a_fix_with_no_finding_is_refused(self):
+        out = self.same_as_the_hook("$issue-pilot-fix", "/issue-pilot:fix")
+        self.assertIn("needs to be told what the review found", out.stderr)
+
+    def test_a_fix_with_text_and_no_run_is_refused_and_plan_is_suggested(self):
+        out = self.same_as_the_hook("$issue-pilot-fix the flag is ignored",
+                                    "/issue-pilot:fix the flag is ignored")
+        self.assertIn("/issue-pilot:plan the flag is ignored", out.stderr)
+
+    def test_the_prompts_that_are_allowed_exit_0_and_print_nothing(self):
+        self.quiet("$issue-pilot-plan add a flag")
+        self.write_run({"7": "done"})
+        self.quiet("$issue-pilot-fix the flag is ignored")
+        self.write_run({"7": "done"}, {"number": 9})
+        self.quiet("$issue-pilot-plan add a flag")
+        self.quiet("$issue-pilot-fix the flag is ignored")
+
+    def test_the_request_may_follow_on_the_next_line(self):
+        self.quiet("$issue-pilot-plan\nadd a flag")
+        self.same_as_the_hook("$issue-pilot-plan\n  \n", "/issue-pilot:plan")
+
+    def test_any_other_prompt_is_none_of_its_business(self):
+        for prompt in ("", "hello", "$issue-pilot-run 7", "$issue-pilot-status", "$issue-pilot-pr",
+                       "$issue-pilot-plans", "$issue-pilot-plan-x", "$issue-pilot-planning now",
+                       "please $issue-pilot-plan", "/issue-pilot:plan", "/issue-pilot:fix",
+                       "$plan", "$issue-pilot-fixes the thing"):
+            with self.subTest(prompt=prompt):
+                self.quiet(prompt)
+
+    def test_the_claude_spelling_is_not_refused_here(self):
+        # `--host codex` answers to what Codex sends; the other hosts have their own paths.
+        self.quiet("/issue-pilot:plan")
+
+    def test_broken_input_exits_0_and_prints_nothing(self):
+        for raw in ("{not json", "", "[]", "null", "42", json.dumps({"no": "prompt"}),
+                    json.dumps({"prompt": None}), json.dumps({"prompt": 7}),
+                    json.dumps({"prompt": ["$issue-pilot-plan"]})):
+            with self.subTest(raw=raw):
+                out = self.codex(None, raw=raw)
+                self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
+
+    def test_a_payload_with_no_cwd_or_a_bad_one_never_blocks_a_fix_with_text(self):
+        self.quiet("$issue-pilot-fix the flag is ignored", cwd=False)
+        out = self.codex("$issue-pilot-fix the flag is ignored", raw=json.dumps({
+            "prompt": "$issue-pilot-fix the flag is ignored", "cwd": "/no/such/directory"}))
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+
+    def test_an_exception_inside_the_verdict_exits_0_and_prints_nothing(self):
+        # Load the hook with `verdict` raising, as a bug in it would.
+        code = ("import importlib.util, io, json, sys\n"
+                "spec = importlib.util.spec_from_file_location('rr', %r)\n"
+                "rr = importlib.util.module_from_spec(spec); spec.loader.exec_module(rr)\n"
+                "def boom(*a, **k): raise RuntimeError('boom')\n"
+                "rr.verdict = boom\n"
+                "sys.argv = ['require_request.py', '--host', 'codex']\n"
+                "sys.stdin = io.StringIO(json.dumps({'prompt': '$issue-pilot-plan', 'cwd': '.'}))\n"
+                "sys.exit(rr.main())\n") % str(HOOK)
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                             env=self.env)
+        self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
+
+    def test_the_hook_without_the_flag_is_what_it_was(self):
+        # Claude Code's and Copilot's calls, and the other modes, are unchanged.
+        out = self.hook({"prompt": "$issue-pilot-plan"})
+        self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
+        out = self.hook({"prompt": "/issue-pilot:plan"})
+        self.assertEqual(out.returncode, 2)
+        self.assertNotIn("Codex", out.stderr)
+        self.assertEqual(subprocess.run([sys.executable, str(HOOK), "--host", "claude"],
+                                        input=json.dumps({"prompt": "/issue-pilot:plan",
+                                                          "cwd": str(self.repo)}),
+                                        capture_output=True, text=True, env=self.env).returncode, 2)
+
+    def test_the_text_of_the_request_is_repeated_untouched_in_a_suggestion(self):
+        out = self.codex("$issue-pilot-fix keep {braces} here")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("/issue-pilot:plan keep {braces} here", out.stderr)
+
+    def test_the_codex_hooks_file_runs_this_script_with_this_flag(self):
+        hooks = json.loads((HOOK.parent.parent / "codex" / "hooks.json").read_text())["hooks"]
+        command = hooks["UserPromptSubmit"][0]["hooks"][0]["command"]
+        self.assertTrue(command.endswith('require_request.py" --host codex'), command)
+
+
+# The subclass only adds tests: do not run the parent's a second time.
+for _name in [n for n in dir(RequireRequest)
+              if n.startswith("test_") and n not in CodexHook.__dict__]:
+    setattr(CodexHook, _name, None)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -64,8 +64,11 @@
 # and a state file of their own (usage-guard-codex.halt, usage-guard-codex.state), so
 # a Codex halt never stops a Claude run and the reverse.  No Codex hook runs in an
 # unattended session (Codex runs hooks only once the user trusts them), so the run
-# driver takes this reading itself, between sessions (`--check`); nothing here
-# registers the guard as a Codex hook.
+# driver takes this reading itself, between sessions (`--check`).  The Codex plugin's
+# own hooks file (codex/hooks.json) does register this guard, with
+# ISSUE_PILOT_ENGINE=codex on its command line: Codex sets no variable for a hook, so
+# nothing else could tell.  `--check` with no engine and no source takes the Codex
+# reading when the shell is a Codex one (pilot_host.py shell, CODEX_THREAD_ID).
 #
 # Modes:
 #   usage-guard.sh            hook mode: measure, then wait or halt
@@ -137,7 +140,17 @@ fi
 # positive answer selects it: ISSUE_PILOT_ENGINE=claude, and a source pinned to the
 # Copilot reading, never do.
 USE_CODEX=0
-if [ "$SOURCE_MODE" = codex ] || { [ "${ISSUE_PILOT_ENGINE:-}" = codex ] && [ "$SOURCE_MODE" != copilot ]; }; then
+# `--check` run by hand from a Codex session (/issue-pilot:usage under Codex) names
+# neither an engine nor a source: the shell it runs in says it is Codex's
+# (pilot_host.py shell, marker CODEX_THREAD_ID), as it says Copilot's further down.
+# Hook mode is never decided this way: pilot_host.py hook never answers codex (Codex
+# sets no variable for its hooks), so the Codex plugin's hook says
+# ISSUE_PILOT_ENGINE=codex on its own command line (codex/hooks.json).
+CODEX_SHELL=0
+if [ "$MODE" = check ] && [ "$SOURCE_MODE" = auto ] && [ -z "${ISSUE_PILOT_ENGINE:-}" ] && [ -r "$HOST_SCRIPT" ]; then
+  [ "$(python3 "$HOST_SCRIPT" shell 2>/dev/null)" = codex ] && CODEX_SHELL=1
+fi
+if [ "$SOURCE_MODE" = codex ] || [ "$CODEX_SHELL" = 1 ] || { [ "${ISSUE_PILOT_ENGINE:-}" = codex ] && [ "$SOURCE_MODE" != copilot ]; }; then
   USE_CODEX=1
   HALT="$CODEX_HALT"
   STATE="$PILOT_HOME/usage-guard-codex.state"

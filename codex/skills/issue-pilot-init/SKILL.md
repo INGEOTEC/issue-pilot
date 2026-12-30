@@ -78,15 +78,18 @@ questions of step 4 are about that. Then:
 python3 "<ISSUE_PILOT_ROOT>/scripts/pilot_config.py" engines
 ```
 
-prints, as JSON, what a shell can learn about the three engines, whichever CLI
-init runs in: for each one `installed` (whether `claude` or `copilot` is on
-`PATH`; for opencode, whether `opencode` is on `PATH` or at
+prints, as JSON, what a shell can learn about the four engines, whichever CLI
+init runs in: for each one `installed` (whether `claude`, `copilot` or `codex` is
+on `PATH`; for opencode, whether `opencode` is on `PATH` or at
 `~/.opencode/bin/opencode`). For Copilot CLI it also prints `models` (the ids
 Copilot accepts, from `copilot help config`, `[]` when they cannot be read), and
 `configured_model` / `configured_effort` (what the user set in Copilot CLI
 itself, `null` when nothing is set); for opencode, `models` (the `provider/model`
-ids `opencode models` lists, `[]` when they cannot be read). It starts no Copilot
-session and starts no opencode session, and it spends nothing. Copilot does not
+ids `opencode models` lists, `[]` when they cannot be read); for Codex CLI,
+`models` (the ids `codex app-server` lists, `[]` when they cannot be read) and
+`default_model` (the one it marks as its default, `null` when none is). It starts
+no Copilot session, starts no opencode session and starts no Codex session, and it
+spends nothing. Copilot does not
 reveal its own default model anywhere, so the model its interface shows when
 nothing is set cannot be detected. This decides which engine questions round 3 of
 step 4 asks, whichever CLI init runs in.
@@ -108,8 +111,10 @@ path.
 The questions go by **topic**, not by host and not in the order the features were
 added: where things live, what a run checks and starts from, who does the work.
 `AskUserQuestion` takes at most four questions per call (your host's question tool
-may be `ask_user` in Copilot CLI or `question` in opencode; the limit is stated
-for `AskUserQuestion`), so this is **three rounds**, each a single call, and
+may be `ask_user` in Copilot CLI or `question` in opencode; Codex CLI has none, so
+there the questions of a round go in one plain-text message, numbered, and you wait
+for the reply; the limit is stated for `AskUserQuestion`), so this is **three
+rounds**, each a single call, and
 nothing else is asked apart from the follow-ups named below. Do not tell the user
 "call 1" or "call 2": introduce each round with one plain sentence that says what
 it is about (for example "Now, what a run has to pass and where it starts from.").
@@ -209,20 +214,23 @@ That is four questions at most, so the round fits one call.
 Start with one sentence: each engine has its own model settings, and a run uses
 those of the engine that drives it — `model` / `effort` for Claude Code,
 `copilot_model` / `copilot_effort` for GitHub Copilot CLI, `opencode_model` /
-`opencode_effort` for opencode. They are what the autonomous sessions run on,
-regardless of what you are running on now.
+`opencode_effort` for opencode, `codex_model` / `codex_effort` for Codex CLI. They
+are what the autonomous sessions run on, regardless of what you are running on
+now.
 
 Then, **before the call**, **print the whole list** of models once, compactly:
 one line per installed engine whose list is not empty, such as
-`Copilot CLI: id1, id2, …` and `opencode: provider/model, …`. The question tool
+`Copilot CLI: id1, id2, …`, `opencode: provider/model, …` and `Codex CLI: id1, id2, …`. The question tool
 shows few options, so say that any id of those lists can be typed ("Other").
 
 Then one call, with **one question per engine that is installed**, in the order
-Claude, Copilot CLI, opencode (three at most), each titled after its engine and
-each with the **same shape**: every option names the model and the effort
-together (for example "sonnet · high"). When no engine is installed — it cannot
+Claude, Copilot CLI, opencode, Codex CLI (four at most), each titled after its
+engine and each with the **same shape**: every option names the model and the
+effort together (for example "sonnet · high"). All four engines go in the same
+question round: four questions is the limit of one call of the question tool, so
+none of them may take a second one. When no engine is installed — it cannot
 happen in the CLI init runs in, but `claude` may be missing when init runs in
-Copilot CLI or in opencode — the round is skipped. When an engine's question is
+Copilot CLI, in opencode or in Codex CLI — the round is skipped. When an engine's question is
 not asked, nothing is asked about it and neither of its keys is written: step 7
 says so.
 
@@ -297,6 +305,39 @@ says so.
 
   On exit 2 show its message and ask again. Write `opencode_model` and
   `opencode_effort` **only when something other than the default was chosen**.
+- **Codex CLI** (`codex_model` and `codex_effort`) — **asked only if
+  `codex.installed` is `true`** (step 2), whichever CLI init runs in: which Codex
+  model and effort the autonomous sessions use when the engine is Codex. What
+  the account may use depends on the plan, so the first option is **"Codex's own
+  default"**, recommended, which writes neither key: an unset `codex_model`
+  already means exactly that (`codex.default_model`, when it is not `null`, is
+  the id Codex would use: say it in the option). Like the other engines, every
+  option names the model and the effort together (`<model> · <effort>`), the
+  effort being one of `low`, `medium`, `high`, `xhigh` or `max`. The options, in
+  this order, skipping repeats:
+  1. the `codex_model` already in `.issue-pilot.json`, marked as current, with
+     the current `codex_effort`, or "no effort" when none is set;
+  2. "Codex's own default", with no effort (write nothing; on an already
+     configured repository this removes `codex_model` and `codex_effort`, `null`
+     in the values file). An effort without a model is ignored, so there is none
+     to show;
+  3. the first ids of `codex.models`, when it is not empty, one option each, with
+     the current `codex_effort` if one is set, else `high`;
+  4. "Other": an id of `codex.models`, typed, optionally followed by an effort;
+     `none`, or nothing, means no effort.
+
+  Not every model accepts every effort, and Codex does not list which: the effort
+  of a listed id is a proposal that init cannot check, so say so in the question.
+  There is no separate effort question. When the chosen answer has no effort,
+  `codex_effort` is not written on a new file, and is `null` when the file had
+  one. Before writing a typed id, check it:
+
+  ```bash
+  python3 "<ISSUE_PILOT_ROOT>/scripts/pilot_config.py" codex-models --check <id>
+  ```
+
+  On exit 2 show its message and ask again. Write `codex_model` and `codex_effort`
+  **only when something other than the default was chosen**.
 
 Do not ask about `branch_prefix`, `max_attempts`, `pr_draft`, `watch` or
 `issue_labels` unless the user brings them up: the defaults are fine and each
@@ -343,8 +384,9 @@ it to the plugin's defaults, which can change between versions —, validates th
 result as `check` does before touching anything, and writes it atomically. The
 `model` and `effort` answers go in the same values file only when the Claude
 question was asked, and so do the Copilot ones (`copilot_model`, `copilot_effort`)
-only when they were asked, and the opencode ones (`opencode_model`,
-`opencode_effort`) only for a non-default answer; `engine` and
+only when they were asked, the opencode ones (`opencode_model`,
+`opencode_effort`) only for a non-default answer, and the Codex ones
+(`codex_model`, `codex_effort`) likewise; `engine` and
 `copilot_max_credits` are never asked about nor written here. Do not
 write `.issue-pilot.json` with the Write tool, nor copy settings across by hand: a
 file rewritten by a session keeps only what that session remembered, and a
@@ -416,7 +458,7 @@ chose. Say what changed from `write`'s output (`added`, `changed`, `removed`, or
 for each — do not repeat the answer from memory — whether `.issue-pilot.json`
 and, with a local tracker, the issues directory are `versioned` or `ignored`.
 Report the engines together, as one short list with one line per engine
-(Claude Code, GitHub Copilot CLI, opencode), each saying one of: the model and
+(Claude Code, GitHub Copilot CLI, opencode, Codex CLI), each saying one of: the model and
 effort written; kept as they were, or the defaults; not asked because the engine
 was not found. For Claude Code: when `claude` was found, the `model` and `effort`
 written (or kept); when it was not, that the Claude settings were not asked about
@@ -432,7 +474,12 @@ written, and the model and the effort that a run will use (for example
 `claude-agent/sonnet#high`), or "no effort"; when opencode is installed and the default was kept, say that an opencode
 run uses opencode's own model, and when opencode was not found, that the opencode
 settings were not asked about and that running `$issue-pilot-init` again on a
-machine with opencode adds them.
+machine with opencode adds them. For Codex CLI: name `codex_model` and
+`codex_effort` when `write`'s output says they were written, and the model and the
+effort that a run will use, or "no effort"; when Codex is installed and the default
+was kept, say that a Codex run uses Codex's own model, and when `codex` was not
+found, that the Codex settings were not asked about and that running
+`$issue-pilot-init` again on a machine with Codex adds them.
 Say which landing was chosen and what `$issue-pilot-pr` will therefore do
 (open a pull request; merge into the base and push it; push the branch; leave
 the branch), and then which case happened:

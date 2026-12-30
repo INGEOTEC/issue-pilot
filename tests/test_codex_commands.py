@@ -1,6 +1,6 @@
 """scripts/codex_commands.py: the commands rendered as Codex CLI skills, from commands/*.md.
 
-Also the files of the Codex plugin (manifest, marketplace, the empty hooks file) and
+Also the files of the Codex plugin (manifest, marketplace, the hooks file) and
 the committed `codex/skills/`, which must be byte for byte what the generator
 writes.  Nothing here starts a real `codex`.
 """
@@ -326,12 +326,29 @@ class PluginFiles(unittest.TestCase):
             "shortDescription": "Implements your issues one by one, unattended",
             "category": "Developer Tools"})
 
-    def test_codex_hooks_declare_no_hook(self):
-        # JSON has no comments, so it is said here: this file exists only so that the
-        # manifest has a "hooks" path.  Without one Codex finds hooks/hooks.json by
-        # itself and runs Claude's two hooks under Codex once the user trusts them.
-        hooks = self.load("codex/hooks.json")
-        self.assertEqual(hooks, {"hooks": {}})
+    def test_codex_hooks_are_the_two_commands_and_not_claudes(self):
+        # codex/hooks.json is what the manifest's "hooks" names, so Codex does not pick up
+        # hooks/hooks.json (Claude's) by itself.  Issue 98 shipped it empty; issue 101
+        # fills it.  Codex sets no variable for a hook, so each command says on its
+        # own line that Codex launched it.
+        hooks = self.load("codex/hooks.json")["hooks"]
+        self.assertEqual(sorted(hooks), ["PreToolUse", "UserPromptSubmit"])
+        (guard,), (prompt,) = hooks["PreToolUse"], hooks["UserPromptSubmit"]
+        self.assertEqual(guard["matcher"], "*")
+        (guard_hook,), (prompt_hook,) = guard["hooks"], prompt["hooks"]
+        self.assertEqual(guard_hook["type"], "command")
+        self.assertEqual(guard_hook["command"],
+                         'ISSUE_PILOT_ENGINE=codex bash "${PLUGIN_ROOT}/hooks/usage-guard.sh"')
+        self.assertEqual(guard_hook["timeout"], 21600)
+        self.assertEqual(prompt_hook["type"], "command")
+        self.assertEqual(prompt_hook["command"],
+                         'python3 "${PLUGIN_ROOT}/hooks/require_request.py" --host codex')
+        self.assertEqual(prompt_hook["timeout"], 10)
+        text = (ROOT / "codex" / "hooks.json").read_text()
+        self.assertNotIn("CLAUDE_PLUGIN_ROOT", text)
+        for command in (guard_hook["command"], prompt_hook["command"]):
+            script = re.search(r'\$\{PLUGIN_ROOT\}/(hooks/[\w.-]+)', command).group(1)
+            self.assertTrue((ROOT / script).is_file(), script)
         self.assertTrue(self.load("hooks/hooks.json")["hooks"], "Claude's hooks are not this file")
 
     def test_the_other_hosts_are_untouched(self):
