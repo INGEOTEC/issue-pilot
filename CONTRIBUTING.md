@@ -96,7 +96,9 @@ base, so the rules are:
   `engine_retry_prompt`, `engine_session_print`, `engine_session_pr`,
   `engine_session_interactive`), plus optional hooks the driver calls only when
   the file defines them (`engine_settings`, `engine_check_item_prompt`,
-  `engine_item_prompt`, `engine_after_session`, `engine_run_finished`;
+  `engine_item_prompt`, `engine_after_session`, `engine_check_usage` (a reading
+  of the plan's windows taken between sessions, for an engine whose sessions run
+  no guard hook), `engine_run_finished`;
   `copilot.sh` and `opencode.sh` have the first four, `opencode.sh` alone
   `engine_run_finished`, which removes its session markers when the run ends,
   and `claude.sh` none).  A new engine is a new file, not new branches

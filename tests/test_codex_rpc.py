@@ -74,6 +74,70 @@ class Models(RpcCase):
         self.assertIn("usage", out.stderr)
 
 
+class RateLimits(RpcCase):
+    """`codex_rpc.py rate-limits`: the `result` of account/rateLimits/read, sent with no params."""
+
+    def rate_limits(self, env=None):
+        out = subprocess.run([sys.executable, str(SCRIPTS / "codex_rpc.py"), "rate-limits"],
+                             cwd=self.repo, capture_output=True, text=True, timeout=60,
+                             env={**self.env, **(env or {})})
+        return out
+
+    BODY = {"ordinaryUsageAllowed": True,
+            "rateLimits": {"limitId": "codex",
+                           "primary": {"usedPercent": 1, "windowDurationMins": 300,
+                                       "resetsAt": 1798626533},
+                           "secondary": {"usedPercent": 0, "windowDurationMins": 10080,
+                                         "resetsAt": 1799213333},
+                           "planType": "plus", "rateLimitReachedType": None}}
+
+    def test_it_prints_the_result_as_json(self):
+        out = self.rate_limits({"FAKE_CODEX_RATE_LIMITS": json.dumps(self.BODY)})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), self.BODY)
+
+    def test_the_request_has_no_params(self):
+        # The stub records the app-server's argv only; the request itself is checked
+        # through a server that answers only a request without `params`.
+        server = self.bindir / "codex"
+        server.write_text("""#!/usr/bin/env python3
+import json, sys
+for line in sys.stdin:
+    message = json.loads(line)
+    if message.get("id") is None:
+        continue
+    if message["method"] == "initialize":
+        print(json.dumps({"id": message["id"], "result": {}}), flush=True)
+    elif message["method"] == "account/rateLimits/read" and "params" not in message:
+        print(json.dumps({"id": message["id"], "result": {"rateLimits": {"seen": "no params"}}}), flush=True)
+    else:
+        print(json.dumps({"id": message["id"], "error": {"message": "bad request"}}), flush=True)
+""")
+        server.chmod(0o755)
+        out = self.rate_limits()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), {"rateLimits": {"seen": "no params"}})
+
+    def test_an_error_answer_prints_nothing_and_exits_1(self):
+        out = self.rate_limits()                  # the stub has no limits to answer with
+        self.assertEqual((out.returncode, out.stdout), (1, ""))
+
+    def test_a_silent_server_returns_within_the_timeout(self):
+        started = time.monotonic()
+        out = self.rate_limits({"FAKE_CODEX_APP_SERVER": "silent", "ISSUE_PILOT_CODEX_TIMEOUT": "1",
+                                "FAKE_CODEX_RATE_LIMITS": json.dumps(self.BODY)})
+        self.assertEqual((out.returncode, out.stdout), (1, ""))
+        self.assertLess(time.monotonic() - started, 8)
+
+    def test_a_failing_server_and_no_codex_print_nothing_and_exit_1(self):
+        out = self.rate_limits({"FAKE_CODEX_APP_SERVER": "fail",
+                                "FAKE_CODEX_RATE_LIMITS": json.dumps(self.BODY)})
+        self.assertEqual((out.returncode, out.stdout), (1, ""))
+        (self.bindir / "codex").unlink()
+        out = self.rate_limits({"PATH": str(self.bindir)})
+        self.assertEqual((out.returncode, out.stdout), (1, ""))
+
+
 class Call(RpcCase):
     """`call` as a function: it never raises, whatever goes wrong."""
 

@@ -12,7 +12,11 @@ a test tells which binary was called.  Nothing here ever talks to a real service
                           `initialized`; prints one notification line before the first
                           answer.  $FAKE_CODEX_MODELS is a JSON list of model ids (a
                           list entry may also be a whole model object), by default two,
-                          the first with `isDefault`.  $FAKE_CODEX_APP_SERVER=silent
+                          the first with `isDefault`.  `account/rateLimits/read` is
+                          answered with $FAKE_CODEX_RATE_LIMITS, a JSON string that is
+                          the whole `result`; unset, with a JSON-RPC `error`.
+                          $FAKE_CODEX_RATE_LIMITS_SEQ instead is a JSON list of such
+                          results, one per call, the last repeating.  $FAKE_CODEX_APP_SERVER=silent
                           reads and never answers, =fail exits 1 at once.
   codex exec [resume ID]  the prompt is the last argument.  With $FAKE_CODEX_REFUSE set
                           it prints a `thread.started` line, then an `error` event
@@ -23,6 +27,10 @@ a test tells which binary was called.  Nothing here ever talks to a real service
                           outcome of $FAKE_CLAUDE_PLAN acted out, an `agent_message`
                           and `turn.completed`; the `-o` file is written when given.
                           $FAKE_CODEX_NO_THREAD leaves the `thread.started` line out.
+                          $FAKE_CODEX_SAY, a JSON list with one entry per such `exec` (a
+                          text, or null), makes that one stop with an `error` event and a
+                          `turn.failed` carrying the text, exit 1, doing no work and
+                          taking no step of the plan: how a usage limit looks.
   codex [...]             anything else is the interactive session: it is only logged.
 
 The plan is a JSON list of outcomes consumed one per `exec`:
@@ -74,6 +82,24 @@ def models():
     return out
 
 
+def rate_limits():
+    """The `result` to answer account/rateLimits/read with, or None for an error answer.
+
+    $FAKE_CODEX_RATE_LIMITS_SEQ is a JSON list of results, one per call of the whole
+    stub (counted next to $FAKE_CLAUDE_COUNTER, the last one repeating), for a test
+    whose reading changes between the driver's calls."""
+    sequence = os.environ.get("FAKE_CODEX_RATE_LIMITS_SEQ")
+    if sequence:
+        counter = os.environ["FAKE_CLAUDE_COUNTER"] + ".codex-rate-limits"
+        seen = int(open(counter).read() or 0) if os.path.exists(counter) else 0
+        open(counter, "w").write(str(seen + 1))
+        items = json.loads(sequence)
+        return items[min(seen, len(items) - 1)]
+    if os.environ.get("FAKE_CODEX_RATE_LIMITS"):
+        return json.loads(os.environ["FAKE_CODEX_RATE_LIMITS"])
+    return None
+
+
 def app_server():
     mode = os.environ.get("FAKE_CODEX_APP_SERVER", "")
     if mode == "fail":
@@ -96,6 +122,8 @@ def app_server():
             emit({"id": ident, "result": {"userAgent": "codex-stub"}})
         elif method == "model/list":
             emit({"id": ident, "result": {"data": models(), "nextCursor": None}})
+        elif method == "account/rateLimits/read" and (limits := rate_limits()) is not None:
+            emit({"id": ident, "result": limits})
         else:
             emit({"id": ident, "error": {"code": -32601, "message": "unknown method"}})
     sys.exit(0)
@@ -125,9 +153,21 @@ if resumed and os.environ.get("FAKE_CODEX_UNKNOWN_THREAD"):
     sys.exit(1)
 
 print("Reading additional input from stdin. Close stdin to start the turn.", file=sys.stderr, flush=True)
+# $FAKE_CODEX_SAY: a JSON list, one entry per `exec` that gets this far (like the plan), of
+# a line (or null) to print as an `error` event, the way Codex reports a usage limit.
+say_counter = (os.environ.get("FAKE_CLAUDE_COUNTER") or "") + ".codex-say"
+say_seen = int(open(say_counter).read() or 0) if os.path.exists(say_counter) else 0
+open(say_counter, "w").write(str(say_seen + 1))
+say = json.loads(os.environ.get("FAKE_CODEX_SAY", "[]"))
+say_line = say[say_seen] if say_seen < len(say) else None
 if not os.environ.get("FAKE_CODEX_NO_THREAD"):
     emit({"type": "thread.started", "thread_id": thread})
 emit({"type": "turn.started"})
+if say_line:
+    # A session stopped by a limit does no work and takes no step of the plan.
+    emit({"type": "error", "message": say_line})
+    emit({"type": "turn.failed", "error": {"message": say_line}})
+    sys.exit(1)
 
 found = (re.search(r"\Aissue-pilot item: (\S+)", prompt)
          or re.search(r"#(\d+)", prompt)

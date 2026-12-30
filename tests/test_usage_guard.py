@@ -9,6 +9,7 @@ import json
 import pathlib
 import shutil
 import subprocess
+import time
 import unittest
 
 from support import PilotTestCase
@@ -1152,42 +1153,216 @@ if __name__ == "__main__":
 
 
 class CodexGuard(PilotTestCase):
-    """The guard stands aside for a run on Codex (issue 97): no reading, nothing
-    blocked, no request, as for opencode; Codex has no reading of its own yet."""
+    """The Codex reading (issues 97 and 100): the plan's two windows from `codex
+    app-server`, through tests/stubs/codex and $FAKE_CODEX_RATE_LIMITS; a halt file
+    and a state file of its own; never the Claude reading, never a request to
+    Anthropic.  New cases beside the Claude and Copilot ones, never edits of them."""
 
     def setUp(self):
         super().setUp()
+        self.install_stub("codex")
         self.install_stub("curl")
         self.curl_log = self.home / "curl.log"
         self.home.mkdir(parents=True, exist_ok=True)
         self.env.update({"USAGE_GUARD_INTERVAL": "0", "FAKE_CURL_LOG": str(self.curl_log),
                          "ISSUE_PILOT_ENGINE": "codex"})
+        self.halt = self.home / "usage-guard-codex.halt"
+        self.claude_halt = self.home / "usage-guard.halt"
 
-    def guard(self, *args, **env):
-        return subprocess.run(
-            ["bash", str(GUARD), *args], capture_output=True, text=True,
-            stdin=subprocess.DEVNULL,
-            env={**self.env, "FAKE_HEADERS": UsageGuard.headers(**{"5h": (99.0, 3600)}),
-                 "FAKE_CODE": "200", **env})
+    @staticmethod
+    def limits(five=(10, 3600), seven=(10, 200000), five_minutes=300, seven_minutes=10080,
+               swap=False):
+        """The `result` of account/rateLimits/read, as a JSON string; a window of None is null."""
+        def window(spec, minutes):
+            if spec is None:
+                return None
+            return {"usedPercent": spec[0], "windowDurationMins": minutes,
+                    "resetsAt": int(time.time()) + spec[1]}
+        primary, secondary = window(five, five_minutes), window(seven, seven_minutes)
+        if swap:
+            primary, secondary = secondary, primary
+        return json.dumps({"ordinaryUsageAllowed": True,
+                           "rateLimits": {"limitId": "codex", "primary": primary,
+                                          "secondary": secondary, "planType": "plus"}})
 
-    def test_a_window_at_99_percent_blocks_nothing_in_hook_mode(self):
+    def guard(self, *args, limits=None, **env):
+        env = {"FAKE_CODEX_RATE_LIMITS": limits if limits is not None else self.limits(), **env}
+        env = {k: v for k, v in env.items() if v is not None}
+        return subprocess.run(["bash", str(GUARD), *args], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, env={**self.env, **env})
+
+    def check(self, **kwargs):
+        out = self.guard("--check", **kwargs)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_check_prints_the_two_windows_in_the_shape_of_the_other_readings(self):
+        report = self.check(limits=self.limits(five=(12.4, 3600), seven=(40.6, 200000)))
+        self.assertEqual(report["source"], "codex_rate_limits")
+        self.assertIsNone(report["reason"])
+        self.assertEqual([(w["window"], w["percent"], w["scope"], w["verdict"])
+                          for w in report["windows"]],
+                         [("5h", 12, "short", "ok"), ("7d", 41, "long", "ok")])
+        for window, seconds in zip(report["windows"], (3600, 200000)):
+            self.assertLessEqual(abs(window["seconds_until_reset"] - seconds), 5)
+        self.assertEqual(set(report), {"source", "thresholds", "windows", "halt", "reason"})
+        self.assertFalse(self.curl_log.exists())
+
+    def test_windows_are_named_by_their_length_not_their_position(self):
+        report = self.check(limits=self.limits(five=(10, 3600), seven=(20, 200000), swap=True))
+        self.assertEqual([(w["window"], w["percent"]) for w in report["windows"]],
+                         [("5h", 10), ("7d", 20)])
+        for minutes, name in ((60, "5h"), (1440, "5h"), (1441, "7d"), (43200, "7d")):
+            with self.subTest(minutes=minutes):
+                report = self.check(limits=self.limits(five=(5, 3600), seven=None,
+                                                       five_minutes=minutes))
+                self.assertEqual([w["window"] for w in report["windows"]], [name])
+
+    def test_the_five_hour_window_over_the_threshold_is_waited_out(self):
+        report = self.check(limits=self.limits(five=(70, 1800)))
+        five = report["windows"][0]
+        self.assertEqual((five["verdict"], five["scope"]), ("wait", "short"))
+        self.assertGreaterEqual(five["wait_seconds"], 1800)
+        below = self.check(limits=self.limits(five=(69, 1800)))["windows"][0]
+        self.assertEqual(below["verdict"], "ok")
+
+    def test_the_weekly_window_over_the_long_threshold_halts(self):
+        report = self.check(limits=self.limits(seven=(90, 300000)))
+        self.assertEqual(report["windows"][1]["verdict"], "halt")
+        self.assertEqual(self.check(limits=self.limits(seven=(89, 300000)))["windows"][1]["verdict"],
+                         "ok")
+
+    def test_the_thresholds_are_the_guards_own(self):
+        report = self.check(limits=self.limits(five=(50, 600), seven=(50, 300000)),
+                            USAGE_GUARD_THRESHOLD="40", USAGE_GUARD_LONG_THRESHOLD="45")
+        self.assertEqual([w["verdict"] for w in report["windows"]], ["wait", "halt"])
+
+    def test_a_null_window_is_left_out(self):
+        report = self.check(limits=self.limits(five=(10, 3600), seven=None))
+        self.assertEqual([w["window"] for w in report["windows"]], ["5h"])
+        report = self.check(limits=self.limits(five=None, seven=(10, 200000)))
+        self.assertEqual([w["window"] for w in report["windows"]], ["7d"])
+
+    def test_a_window_without_a_number_is_left_out(self):
+        body = {"rateLimits": {"primary": {"usedPercent": "high", "windowDurationMins": 300,
+                                           "resetsAt": int(time.time()) + 100},
+                               "secondary": {"usedPercent": 5, "windowDurationMins": 10080}}}
+        out = self.check(limits=json.dumps(body))
+        self.assertEqual(out["windows"], [])
+        self.assertIsNone(out["source"])
+        self.assertIn("no rate-limit window", out["reason"])
+
+    def test_no_reading_for_each_reason_says_so_and_lets_the_call_through(self):
+        no_window = json.dumps({"rateLimits": {"primary": None, "secondary": None}})
+        for name, kwargs, reason in (
+                ("no windows", {"limits": no_window}, "no rate-limit window"),
+                ("no answer", {"FAKE_CODEX_APP_SERVER": "fail"}, "did not answer"),
+                ("silent server", {"FAKE_CODEX_APP_SERVER": "silent", "ISSUE_PILOT_CODEX_TIMEOUT": "1"},
+                 "did not answer"),
+                ("an error answer", {"limits": ""}, "did not answer")):
+            with self.subTest(case=name):
+                if name == "an error answer":
+                    kwargs = {"limits": "", "FAKE_CODEX_RATE_LIMITS": None}
+                report = self.check(**kwargs)
+                self.assertEqual(report["windows"], [])
+                self.assertIn(reason, report["reason"])
+                hook = self.guard(**kwargs)
+                self.assertEqual((hook.returncode, hook.stdout, hook.stderr), (0, "", ""))
+
+    def test_without_codex_there_is_no_reading_and_the_call_goes_through(self):
+        (self.bindir / "codex").unlink()
+        tools = pathlib.Path(self.tmp.name) / "tools-extra"
+        tools.mkdir(exist_ok=True)
+        for name in ("paste", "tail", "sleep"):       # path_without_gh() leaves them out
+            if not (tools / name).exists():
+                (tools / name).symlink_to(shutil.which(name))
+        self.env["PATH"] = self.path_without_gh() + ":" + str(tools)
+        report = self.check()
+        self.assertEqual(report["windows"], [])
+        self.assertIn("not installed", report["reason"])
+        hook = self.guard()
+        self.assertEqual((hook.returncode, hook.stdout, hook.stderr), (0, "", ""))
+
+    def test_hook_mode_logs_the_source_and_never_calls_anthropic(self):
         out = self.guard()
         self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
+        self.assertIn("reading via codex rate limits", (self.home / "usage-guard.log").read_text())
         self.assertFalse(self.curl_log.exists())
 
-    def test_check_mode_says_why_there_is_no_reading_and_asks_for_nothing(self):
-        out = self.guard("--check")
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout),
-                         {"error": "no usage reading for the codex engine yet"})
-        self.assertFalse(self.curl_log.exists())
+    def test_a_weekly_window_over_the_threshold_halts_a_session_in_the_claude_form(self):
+        out = self.guard(limits=self.limits(seven=(95, 300000)))
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("7d window at 95%", out.stderr)
+        self.assertIn("7d window at 95%", self.halt.read_text())
+        self.assertFalse(self.claude_halt.exists())
 
-    def test_a_halt_on_record_is_not_enforced_on_a_codex_session(self):
-        (self.home / "usage-guard.halt").write_text("a Claude window\n")
+    def test_a_short_window_over_the_threshold_sleeps_up_to_the_cap(self):
+        started = time.monotonic()
+        out = self.guard(limits=self.limits(five=(80, 1)), USAGE_GUARD_MAX_WAIT="1")
+        self.assertEqual(out.returncode, 0)
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertIn("throttling: 5h window at 80%", (self.home / "usage-guard.log").read_text())
+
+    def test_a_codex_halt_stops_a_codex_session_but_a_claude_halt_does_not(self):
+        self.claude_halt.write_text("a Claude window\n")
+        self.assertEqual(self.guard(ISSUE_PILOT_RUN="1").returncode, 0)
+        self.halt.write_text("codex 7d window at 95% (threshold 90%)\n")
         out = self.guard(ISSUE_PILOT_RUN="1")
-        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("codex 7d window at 95%", out.stderr)
 
-    def test_the_claude_engine_is_still_read(self):
-        out = self.guard("--check", ISSUE_PILOT_ENGINE="claude")
-        self.assertNotIn("codex", out.stdout)
+    def test_a_codex_halt_is_shown_by_check_and_does_not_stop_an_interactive_session(self):
+        self.halt.write_text("codex 7d window at 95% (threshold 90%)\n")
+        self.assertIn("codex 7d window", self.check()["halt"])
+        self.assertEqual(self.guard().returncode, 0)
+
+    def test_a_codex_halt_never_stops_a_claude_session(self):
+        self.halt.write_text("codex 7d window at 95%\n")
+        out = self.guard(ISSUE_PILOT_ENGINE="claude", ISSUE_PILOT_RUN="1",
+                         FAKE_HEADERS=UsageGuard.headers(**{"5h": (0.1, 3600)}), FAKE_CODE="200")
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        self.assertIsNone(self.check(ISSUE_PILOT_ENGINE="claude",
+                                     FAKE_HEADERS=UsageGuard.headers(**{"5h": (0.1, 3600)}),
+                                     FAKE_CODE="200")["halt"])
+
+    def test_clear_removes_both_halt_files(self):
+        self.halt.write_text("codex\n")
+        self.claude_halt.write_text("claude\n")
+        out = self.guard("--clear")
+        self.assertEqual(out.returncode, 0)
+        self.assertFalse(self.halt.exists())
+        self.assertFalse(self.claude_halt.exists())
+
+    def test_the_interval_gate_of_codex_is_not_the_claude_one(self):
+        # A fresh Claude check must not hide a due Codex check, and the reverse.
+        self.env["USAGE_GUARD_INTERVAL"] = "3600"
+        (self.home / "usage-guard.state").write_text(str(int(time.time())))
+        out = self.guard(limits=self.limits(seven=(95, 300000)))
+        self.assertEqual(out.returncode, 2)                      # the Codex check was due
+        out = self.guard(limits=self.limits(seven=(95, 300000)))
+        self.assertEqual(out.returncode, 0)                      # now it is inside its interval
+        self.assertTrue((self.home / "usage-guard-codex.state").exists())
+
+    def test_the_source_can_be_pinned_to_codex(self):
+        report = self.check(ISSUE_PILOT_ENGINE=None, USAGE_GUARD_SOURCE="codex")
+        self.assertEqual(report["source"], "codex_rate_limits")
+        self.assertFalse(self.curl_log.exists())
+
+    def test_the_claude_engine_still_takes_the_claude_path_with_codex_installed(self):
+        out = self.guard("--check", ISSUE_PILOT_ENGINE="claude", FAKE_CODE="200",
+                         FAKE_HEADERS=UsageGuard.headers(**{"5h": (0.2, 3600)}),
+                         CLAUDE_CODE_OAUTH_TOKEN="tok")
+        report = json.loads(out.stdout)
+        self.assertNotEqual(report.get("source"), "codex_rate_limits")
         self.assertTrue(self.curl_log.exists())
+
+    def test_the_claude_engine_never_reads_codex_even_with_a_codex_halt_and_reading(self):
+        out = self.guard("--check", ISSUE_PILOT_ENGINE="claude", FAKE_CODE="200",
+                         FAKE_HEADERS=UsageGuard.headers(**{"5h": (0.2, 3600)}),
+                         limits=self.limits(seven=(99, 300000)))
+        self.assertEqual(json.loads(out.stdout)["windows"][0]["window"], "5h")
+        self.assertEqual(len(json.loads(out.stdout)["windows"]), 1)
+
+    def test_codex_is_asked_for_nothing_but_the_rate_limits(self):
+        self.guard("--check")
+        self.assertEqual(self.codex_calls(), [["app-server"]])

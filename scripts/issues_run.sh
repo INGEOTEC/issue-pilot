@@ -648,16 +648,23 @@ new_session() {
 # A usage window that cannot be waited out is the one thing that should stop a
 # run between issues rather than in the middle of one.
 check_usage() {
-  # A Codex run takes no usage reading yet (the next issue gives it its own), so
-  # a halt on record for another engine's windows is not its.
-  [[ "$ENGINE" != codex ]] || return 0
-  # opencode runs take no usage reading (see hooks/usage-guard.sh), so a halt
-  # recorded for the Claude or Copilot windows of someone else's run is not theirs
-  # -- unless the run's model is a claude-agent one: the local Claude Code serves
-  # it, so the Claude windows are what it spends (engine_settings says so).
-  [[ "$ENGINE" != opencode || "${ISSUE_PILOT_OPENCODE_PROVIDER:-}" == claude-agent ]] || return 0
-  [[ -r "$PILOT_HOME/usage-guard.halt" ]] || return 0
-  echo "stopping: the usage guard halted this run -- $(cat "$PILOT_HOME/usage-guard.halt")" >&2
+  local halt_file="$PILOT_HOME/usage-guard.halt"
+  if [[ "$ENGINE" == codex ]]; then
+    # A Codex run has a halt file of its own and never reads Claude's, and no hook
+    # runs inside its sessions, so the engine takes the reading here, between
+    # sessions (it may sleep, or record a halt).  Not while a halt is already on
+    # record: that is only to be reported.
+    halt_file="$PILOT_HOME/usage-guard-codex.halt"
+    if [[ ! -r "$halt_file" ]] && declare -F engine_check_usage >/dev/null; then engine_check_usage; fi
+  else
+    # opencode runs take no usage reading (see hooks/usage-guard.sh), so a halt
+    # recorded for the Claude or Copilot windows of someone else's run is not theirs
+    # -- unless the run's model is a claude-agent one: the local Claude Code serves
+    # it, so the Claude windows are what it spends (engine_settings says so).
+    [[ "$ENGINE" != opencode || "${ISSUE_PILOT_OPENCODE_PROVIDER:-}" == claude-agent ]] || return 0
+  fi
+  [[ -r "$halt_file" ]] || return 0
+  echo "stopping: the usage guard halted this run -- $(cat "$halt_file")" >&2
   echo "resume it when the window resets with: $0 --resume" >&2
   echo "(clear the halt with: $GUARD --clear)" >&2
   exit 1

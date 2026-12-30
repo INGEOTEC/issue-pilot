@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 
 from support import ROOT, SCRIPTS, PilotTestCase, issue
@@ -61,6 +62,14 @@ class CodexCase(PilotTestCase):
             self._git("branch", "-D", branch)
         shutil.rmtree(self.home / "state", ignore_errors=True)
         shutil.rmtree(self.home / "logs", ignore_errors=True)
+
+    def codex_calls(self):
+        """The sessions the driver started: `codex app-server` (the usage reading the
+        driver takes between sessions) is left out; every_codex_call has it."""
+        return [call for call in super().codex_calls() if call[:1] != ["app-server"]]
+
+    def every_codex_call(self):
+        return super().codex_calls()
 
     def prompt_of(self, call):
         self.assertEqual(call[0], "exec")
@@ -125,7 +134,7 @@ class EngineChoice(CodexCase):
     def test_the_sessions_are_told_which_engine_they_are_on(self):
         self.run_driver("--no-interview", "1", check=True)
         seen = pathlib.Path(str(self.codex_log) + ".engine").read_text().split()
-        self.assertEqual(seen, ["codex"])
+        self.assertEqual(set(seen), {"codex"})      # the session and the reading before it
 
     def test_resume_and_fix_stay_on_codex(self):
         self.run_driver("--no-interview", "1", env=self.plan("block"))
@@ -486,8 +495,22 @@ class Prompts(CodexCase):
         self.assertNotIn("exec", call[:1])
 
 
+def rate_limits(five=(5, 3600), seven=(5, 200000)):
+    """A `result` of account/rateLimits/read as a dict; a window of None is null."""
+    def window(spec, minutes):
+        return None if spec is None else {"usedPercent": spec[0], "windowDurationMins": minutes,
+                                          "resetsAt": int(time.time()) + spec[1]}
+    return {"rateLimits": {"primary": window(five, 300), "secondary": window(seven, 10080)}}
+
+
+LIMIT_MESSAGE = "You've hit your usage limit. Try again at 3:00 PM."
+
+
 class Usage(CodexCase):
-    def test_a_halt_on_record_does_not_stop_a_codex_run(self):
+    def codex_halt(self):
+        return self.home / "usage-guard-codex.halt"
+
+    def test_a_halt_of_another_engine_does_not_stop_a_codex_run(self):
         self.home.mkdir(parents=True, exist_ok=True)
         (self.home / "usage-guard.halt").write_text("a Claude window is at 95%\n")
         self.run_driver("--no-interview", "1", "3", check=True)
@@ -501,15 +524,155 @@ class Usage(CodexCase):
         self.assertEqual(out.returncode, 1)
         self.assertEqual(self.claude_calls(), [])
 
-    def test_the_guard_takes_no_reading_for_a_codex_run(self):
+    def test_a_codex_halt_never_stops_a_run_on_another_engine_nor_takes_the_codex_reading(self):
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.codex_halt().write_text("codex 7d window at 95% (threshold 90%)\n")
+        self.install_stub("copilot")
+        self.install_stub("opencode")
+        for engine, calls in (("claude", self.claude_calls), ("copilot", self.copilot_calls),
+                              ("opencode", self.opencode_calls)):
+            with self.subTest(engine=engine):
+                self.start_over("issues-1")
+                self.codex_halt().write_text("codex 7d window at 95% (threshold 90%)\n")
+                self.run_driver("--engine", engine, "--no-interview", "1",
+                                env={"FAKE_CODEX_RATE_LIMITS": json.dumps(rate_limits(seven=(99, 300000)))},
+                                check=True)
+                self.assertEqual(len(calls()), 1)
+        self.assertEqual(self.every_codex_call(), [])      # not even the reading was asked for
+
+    def test_a_quiet_reading_changes_nothing(self):
+        out = self.run_driver("--no-interview", "1", "3",
+                              env={"FAKE_CODEX_RATE_LIMITS": json.dumps(rate_limits())}, check=True)
+        self.assertNotIn("waiting", out.stdout)
+        self.assertEqual(len(self.codex_calls()), 2)
+        self.assertFalse(self.codex_halt().exists())
+
+    def test_no_reading_changes_nothing_either(self):
+        # No FAKE_CODEX_RATE_LIMITS: the stub answers the request with an error.
+        out = self.run_driver("--no-interview", "1", check=True)
+        self.assertNotIn("waiting", out.stdout)
+
+    def test_a_short_window_over_the_threshold_is_waited_out_before_the_next_session(self):
+        out = self.run_driver("--no-interview", "1", "3", check=True, env={
+            "FAKE_CODEX_RATE_LIMITS": json.dumps(rate_limits(five=(80, 2))),
+            "USAGE_GUARD_MAX_WAIT": "3"})
+        self.assertEqual(len(self.codex_calls()), 2)
+        self.assertEqual(len(re.findall(r"=== codex 5h window at 80%: waiting 3s before the next session ===",
+                                        out.stdout)), 2)           # before each of the two issues
+        self.assertFalse(self.codex_halt().exists())
+
+    def test_a_long_window_over_its_threshold_stops_the_run_cleanly_with_the_resume_hint(self):
+        env = {"FAKE_CODEX_RATE_LIMITS": json.dumps(rate_limits(seven=(95, 300000)))}
+        out = self.run_driver("--no-interview", "1", "3", env=env)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("the usage guard halted this run -- codex 7d window at 95% (threshold 90%)", out.stderr)
+        self.assertIn("--resume", out.stderr)
+        self.assertIn("usage-guard.sh --clear", out.stderr)
+        self.assertEqual(self.codex_calls(), [])
+        self.assertEqual(self.codex_halt().read_text().strip(), "codex 7d window at 95% (threshold 90%)")
+        self.assertFalse((self.home / "usage-guard.halt").exists())
+        # still on record, --resume stops at once...
+        again = self.run_driver("--resume", env={"FAKE_CODEX_RATE_LIMITS": json.dumps(rate_limits())})
+        self.assertEqual(again.returncode, 1)
+        # ...and continues once the halt is cleared and the window is quiet
+        cleared = subprocess.run(["bash", str(ROOT / "hooks" / "usage-guard.sh"), "--clear"],
+                                 capture_output=True, text=True, env=self.env)
+        self.assertEqual(cleared.returncode, 0)
+        self.run_driver("--resume", env={"FAKE_CODEX_RATE_LIMITS": json.dumps(rate_limits())},
+                        check=True)
+        self.assertEqual(self.state()["status"], {"1": "done", "3": "done"})
+
+    def test_a_halt_found_after_the_first_issue_stops_before_the_second(self):
+        sequence = [rate_limits(), rate_limits(seven=(95, 300000))]   # before issue 1, before issue 3
+        out = self.run_driver("--no-interview", "1", "3", env={
+            "FAKE_CODEX_RATE_LIMITS_SEQ": json.dumps(sequence)})
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(self.state()["status"], {"1": "done", "3": "pending"})
+        self.assertIn("codex 7d window at 95%", self.codex_halt().read_text())
+
+    def limited(self, *says, readings=None, extra=None, plan=("done",)):
+        env = {"FAKE_CODEX_SAY": json.dumps(list(says)), "ISSUE_PILOT_RATE_LIMIT_BUFFER": "0",
+               "USAGE_GUARD_MAX_WAIT": "10", "ISSUE_PILOT_RATE_LIMIT_WAIT": "0",
+               **self.plan(*plan), **(extra or {})}
+        if readings is not None:
+            env["FAKE_CODEX_RATE_LIMITS_SEQ"] = json.dumps(readings)
+        return self.run_driver("--no-interview", "1", env=env)
+
+    def test_the_usage_limit_message_waits_for_the_reset_and_resumes_the_same_conversation(self):
+        out = self.limited(LIMIT_MESSAGE, None,
+                           readings=[rate_limits(), rate_limits(five=(100, 3))])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        first, second = self.codex_calls()
+        self.assertNotIn("resume", first)
+        self.assertEqual(second[1], "resume")
+        self.assertEqual(second[2], self.state()["session"])
+        self.assertRegex(out.stdout, r"=== codex usage limit on issue #1: .*waiting \d+s for the window to reset")
+        self.assertEqual(self.state()["attempts"]["1"], 1)           # the limited one was taken back
+        self.assertEqual(self.state()["status"]["1"], "done")
+        self.assertFalse(self.codex_halt().exists())
+
+    def test_the_wait_is_until_the_reset_plus_the_buffer(self):
+        out = self.limited(LIMIT_MESSAGE, None, extra={"ISSUE_PILOT_RATE_LIMIT_BUFFER": "2"},
+                           readings=[rate_limits(), rate_limits(five=(100, 3))])
+        waited = int(re.search(r"waiting (\d+)s for the window", out.stdout).group(1))
+        # The window resets 3 s after the test built it, less what the clock moved
+        # since, and the buffer is 2: never less than the buffer, never more than 5.
+        self.assertTrue(2 <= waited <= 5, waited)
+
+    def test_a_window_the_guard_would_wait_on_is_waited_out_too(self):
+        out = self.limited(LIMIT_MESSAGE, None,
+                           readings=[rate_limits(), rate_limits(five=(75, 2))])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(len(self.codex_calls()), 2)
+
+    def test_a_limit_that_resets_beyond_the_longest_wait_halts(self):
+        out = self.limited(LIMIT_MESSAGE, readings=[rate_limits(), rate_limits(seven=(100, 300000))])
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("codex usage limit reached on issue #1: ", self.codex_halt().read_text())
+        self.assertIn("You've hit your usage limit", self.codex_halt().read_text())
+        state = self.state()
+        self.assertEqual(state["status"]["1"], "pending")
+        self.assertIsNone(state.get("blocked"))
+        self.assertEqual(state["attempts"].get("1", 0), 0)
+        self.assertEqual(len(self.codex_calls()), 1)
+        self.assertIn("--resume", out.stderr)
+
+    def test_a_limit_message_with_windows_below_every_threshold_halts(self):
+        out = self.limited(LIMIT_MESSAGE, readings=[rate_limits(), rate_limits()])
+        self.assertEqual(out.returncode, 1)
+        self.assertTrue(self.codex_halt().exists())
+
+    def test_with_no_reading_it_waits_a_fixed_time_and_resumes(self):
+        out = self.limited(LIMIT_MESSAGE, None)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("no reading of the windows, waiting 0s", out.stdout)
+        self.assertIn("(wait 1/4, not an attempt)", out.stdout)
+        calls = self.codex_calls()
+        self.assertEqual(calls[1][1], "resume")
+        self.assertEqual(self.state()["attempts"]["1"], 1)
+
+    def test_with_no_reading_it_gives_up_after_the_retries_for_the_same_issue(self):
+        out = self.limited(LIMIT_MESSAGE, LIMIT_MESSAGE, LIMIT_MESSAGE, extra={
+            "ISSUE_PILOT_RATE_LIMIT_RETRIES": "2"})
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(len(self.codex_calls()), 3)
+        self.assertIn("after 2 waits of 0s", self.codex_halt().read_text())
+        self.assertEqual(self.state()["attempts"].get("1", 0), 0)
+
+    def test_a_claude_run_does_not_react_to_the_message(self):
+        self.configure({})
+        self.install_stub("claude")
+        out = self.run_driver("--no-interview", "1", env={"FAKE_CLAUDE_PLAN": json.dumps(["done"])},
+                              check=True)
+        self.assertNotIn("codex", out.stdout)
+
+    def test_the_guard_reads_the_codex_windows_for_a_codex_run(self):
         out = subprocess.run([str(ROOT / "hooks" / "usage-guard.sh"), "--check"],
                              capture_output=True, text=True,
                              env={**self.env, "ISSUE_PILOT_ENGINE": "codex",
-                                  "FAKE_CURL_LOG": str(self.home / "curl.log")})
+                                  "FAKE_CODEX_RATE_LIMITS": json.dumps(rate_limits(five=(12, 3600)))})
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout),
-                         {"error": "no usage reading for the codex engine yet"})
-        self.assertFalse((self.home / "curl.log").exists())
+        self.assertEqual(json.loads(out.stdout)["source"], "codex_rate_limits")
 
 
 class HostDetection(unittest.TestCase):

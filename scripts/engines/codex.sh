@@ -13,8 +13,11 @@
 #   engine_retry_prompt LABEL ID STATE  prints the prompt of a retry
 #   engine_check_item_prompt FILE       the per-issue prompt can be built, or exit 78
 #   engine_item_prompt PROMPT           the per-issue prompt, in Codex's terms
+#   engine_check_usage                  between sessions: reads the plan's windows, waits
+#                                       on `wait`, records a halt on `halt` (optional hook)
 #   engine_after_session ISSUE LOG      stops the run (exit 78) when the model or effort
-#                                       was refused
+#                                       was refused; waits and asks for a retry (return 22),
+#                                       or halts (return 21), on a usage limit
 #   engine_session_print PROMPT LOG SESSION-ARGS...   one autonomous session
 #   engine_session_pr LOG SESSION-ID    the pull request session
 #   engine_session_interactive PROMPT   the interview
@@ -77,11 +80,24 @@
 # Codex has no flag for an extra system prompt and does not expand a slash command
 # given to `exec`, so the rules travel in the prompt (scripts/prompts/one-codex-rules.md
 # replaces the section of one.md, as for Copilot and opencode), and the pull request
-# session is built from the body of commands/pr.md.  The usage limits of Codex are
-# NOT read or recognised here: a session stopped by a limit is a session that
-# changed nothing, and the driver's "two consecutive sessions ended without changing
-# anything" stop reports it.  Nothing here may be done by editing
-# scripts/engines/claude.sh, copilot.sh, opencode.sh or scripts/prompts/one.md.
+# session is built from the body of commands/pr.md.
+#
+# USAGE LIMITS.  Measured the same day: `account/rateLimits/read` through `codex
+# app-server` (scripts/codex_rpc.py rate-limits) answers in about a second, spends no
+# usage, and gives `primary` (the five-hour window, 300 minutes) and `secondary` (the
+# weekly one, 10080), each with `usedPercent` and `resetsAt` (Unix seconds), either
+# possibly null.  When the plan's limit is reached Codex prints `You've hit your usage
+# limit`, in most variants followed by `Try again at <time>` (strings of the binary;
+# NOT seen live).  A hook under Codex that exits 2 blocks the call, but Codex runs
+# hooks only once the user trusts them and this engine does not force them, so in an
+# unattended run the DRIVER takes the reading itself between sessions
+# (engine_check_usage, through `usage-guard.sh --check` with ISSUE_PILOT_ENGINE=codex,
+# which owns the thresholds), and the message is the second line of defence
+# (engine_after_session).  Within one session nothing pauses it.  Codex has a halt file
+# of its own, usage-guard-codex.halt, so a halt can say whose windows it is about.
+#
+# Nothing here may be done by editing scripts/engines/claude.sh, copilot.sh,
+# opencode.sh or scripts/prompts/one.md.
 
 # shellcheck disable=SC2034  # read by the driver, which sources this file
 ENGINE_NAME=codex
@@ -186,13 +202,60 @@ engine_item_prompt() {  # engine_item_prompt <rendered prompt>
   python3 "$SCRIPTS/engines/copilot_prompt.py" build "$CODEX_RULES_FILE" <<<"$1" || exit 78
 }
 
+# ------------------------------------------------------------ usage, between sessions
+# `usage-guard.sh --check` for Codex, as JSON; nothing when it cannot say.
+# USAGE_GUARD_INTERVAL does not matter to --check.
+codex_usage_report() {
+  ISSUE_PILOT_ENGINE=codex "$GUARD" --check 2>/dev/null </dev/null || true
+}
+
+# The windows of a --check report on stdin, one line per window:
+#   <window> <percent> <seconds-until-reset> <verdict> <wait-seconds> <long-threshold> <max-wait>
+# Nothing for an unreadable report or one with no window.
+codex_report_windows() {
+  python3 -c '
+import json, sys
+try:
+    report = json.load(sys.stdin)
+    thresholds = report["thresholds"]
+    for w in report["windows"]:
+        print(w["window"], w["percent"], w["seconds_until_reset"], w["verdict"],
+              w["wait_seconds"], thresholds["long"], thresholds["max_wait"])
+except Exception:
+    pass
+' 2>/dev/null || true
+}
+
+# Called by the driver before every session (check_usage in issues_run.sh), because
+# no hook runs inside a Codex session.  A window the guard says to halt on is
+# recorded in the halt file, which the driver then turns into a clean stop; one it
+# says to wait on is slept out here; nothing readable, or any failure, is nothing.
+engine_check_usage() {
+  local windows halt_line wait_line window pct left verdict wait_for long maxwait
+  windows="$(codex_usage_report | codex_report_windows)"
+  [[ -n "$windows" ]] || return 0
+  halt_line="$(awk '$4 == "halt" { print; exit }' <<<"$windows")"
+  if [[ -n "$halt_line" ]]; then
+    read -r window pct left verdict wait_for long maxwait <<<"$halt_line"
+    mkdir -p "$PILOT_HOME"
+    printf 'codex %s window at %s%% (threshold %s%%)\n' "$window" "$pct" "$long" \
+      >"$PILOT_HOME/usage-guard-codex.halt"
+    return 0
+  fi
+  wait_line="$(awk '$4 == "wait" && $5 > best { best = $5; line = $0 } END { if (line != "") print line }' <<<"$windows")"
+  [[ -n "$wait_line" ]] || return 0
+  read -r window pct left verdict wait_for long maxwait <<<"$wait_line"
+  echo "=== codex $window window at ${pct}%: waiting ${wait_for}s before the next session ==="
+  sleep "$wait_for"
+  return 0
+}
+
 # ----------------------------------------------------------- after a session
 # Codex refuses a model it does not offer, and an effort the service does not
 # know, before any work, with one message.  That is a mistake in a setting, not an
 # attempt: stop the run, take the attempt back, and say which setting to change.
-# The issue stays pending, so --resume continues.  Nothing else is recognised
-# here (the usage limits are not read yet).
-engine_after_session() {  # engine_after_session <issue> <log>
+# The issue stays pending, so --resume continues.
+codex_refused_session() {  # codex_refused_session <issue> <log>
   local issue="$1" log="$2" line setting variable hint
   line="$(tail -n 20 "$log" | grep -E 'model is not supported when using Codex' | tail -n 1 || true)"
   if [[ -n "$line" ]]; then
@@ -215,6 +278,74 @@ $hint
   Nothing was attempted: continue with \`issues_run.sh --resume\` once it is fixed.
 MSG
   exit 78
+}
+
+# A halt on record is what the driver's check_usage turns into "stop and say how to
+# resume"; the attempt is taken back, the issue is not at fault.
+codex_halt() {  # codex_halt <issue> <reason>
+  mkdir -p "$PILOT_HOME"
+  printf '%s\n' "$2" >"$PILOT_HOME/usage-guard-codex.halt"
+  echo "=== codex limit: $2" >&2
+  return 21
+}
+
+CODEX_WAIT_ISSUE=""
+CODEX_WAITS=0
+
+# A session that ended on `You've hit your usage limit` did not fail the issue: the
+# attempt is taken back, then a fresh reading says what to do.  A window at 100%, or
+# one the guard would wait on, that resets within USAGE_GUARD_MAX_WAIT is slept out
+# (until its reset plus ISSUE_PILOT_RATE_LIMIT_BUFFER seconds, 60 by default) and the
+# same conversation is tried again (return 22).  With no reading at all it waits
+# ISSUE_PILOT_RATE_LIMIT_WAIT seconds (1800), at most ISSUE_PILOT_RATE_LIMIT_RETRIES
+# times (4) for the same issue.  Anything else is a halt (return 21).
+codex_limit_session() {  # codex_limit_session <issue> <log>
+  local issue="$1" log="$2" line windows window pct left verdict wait_for long maxwait
+  local sleep_for=-1 beyond=0 wait retries buffer
+  [[ "$(status_of "$issue")" == pending ]] || return 0
+  line="$(tail -n 200 "$log" | grep -iE "You('ve|’ve| have) hit your usage limit" | tail -n 1 || true)"
+  [[ -n "$line" ]] || return 0
+  python3 "$STATE" attempt "$issue" --undo >/dev/null
+  windows="$(USAGE_GUARD_INTERVAL=0 codex_usage_report | codex_report_windows)"
+  buffer="${ISSUE_PILOT_RATE_LIMIT_BUFFER:-60}"
+  [[ "$buffer" =~ ^[0-9]+$ ]] || buffer=60
+  if [[ -n "$windows" ]]; then
+    while read -r window pct left verdict wait_for long maxwait; do
+      [[ -n "${window:-}" ]] || continue
+      if (( pct >= 100 )) || [[ "$verdict" == wait ]]; then
+        [[ "$maxwait" =~ ^[0-9]+$ ]] || maxwait=21600
+        if (( left > maxwait )); then beyond=1; continue; fi
+        (( left + buffer > sleep_for )) && sleep_for=$(( left + buffer ))
+      fi
+    done <<<"$windows"
+    if (( beyond == 0 && sleep_for >= 0 )); then
+      echo "=== codex usage limit on $(label "$issue"): \"$line\"; waiting ${sleep_for}s for the window to reset, then resuming the same conversation (not an attempt) ===" | tee -a "$log"
+      sleep "$sleep_for"
+      return 22
+    fi
+    codex_halt "$issue" "codex usage limit reached on $(label "$issue"): $line"
+    return $?
+  fi
+  wait="${ISSUE_PILOT_RATE_LIMIT_WAIT:-1800}"
+  retries="${ISSUE_PILOT_RATE_LIMIT_RETRIES:-4}"
+  [[ "$wait" =~ ^[0-9]+$ ]] || wait=1800
+  [[ "$retries" =~ ^[0-9]+$ ]] || retries=4
+  if [[ "$CODEX_WAIT_ISSUE" != "$issue" ]]; then CODEX_WAIT_ISSUE="$issue"; CODEX_WAITS=0; fi
+  if (( CODEX_WAITS >= retries )); then
+    codex_halt "$issue" "codex usage limit reached on $(label "$issue") after $CODEX_WAITS waits of ${wait}s: $line"
+    return $?
+  fi
+  CODEX_WAITS=$((CODEX_WAITS + 1))
+  echo "=== codex usage limit on $(label "$issue"): \"$line\"; no reading of the windows, waiting ${wait}s, then resuming the same conversation (wait $CODEX_WAITS/$retries, not an attempt) ===" | tee -a "$log"
+  sleep "$wait"
+  return 22
+}
+
+# The driver calls this after every non-interactive session, and acts on what it
+# returns (see issues_run.sh).  A refused model or effort exits here.
+engine_after_session() {  # engine_after_session <issue> <log>
+  codex_refused_session "$1" "$2"
+  codex_limit_session "$1" "$2"
 }
 
 # ------------------------------------------------------------------ the sessions

@@ -13,8 +13,12 @@ exchange that works:
 Lines without the awaited id are notifications (`remoteControl/status/changed`,
 `skills/changed`) and are skipped.  Closing stdin makes the server exit.
 
-    codex_rpc.py models     prints the `result` of `model/list` as JSON and exits
-                            0, or prints nothing and exits 1
+    codex_rpc.py models        prints the `result` of `model/list` as JSON and exits
+                               0, or prints nothing and exits 1
+    codex_rpc.py rate-limits   the same for `account/rateLimits/read` (sent with no
+                               `params`, as it was measured): the plan's five-hour and
+                               weekly windows, `usedPercent` and `resetsAt` (Unix
+                               seconds); costs no usage
 
 `call` never raises: anything that goes wrong (no `codex`, a timeout, bad JSON,
 an `error` answer) is `None`.  Standard library only; nothing here reads a file
@@ -83,6 +87,8 @@ def _read_answer(proc, wanted, deadline, buffer):
 def call(requests, timeout=None):
     """Run `requests`, a list of (method, params), against a new `codex app-server`.
 
+    A `params` of None is sent as no `params` at all.
+
     Returns the list of their `result`s, in order, or None when anything fails.
     One deadline covers the whole exchange.
     """
@@ -97,7 +103,10 @@ def call(requests, timeout=None):
         _send(proc, {"method": "initialized"})
         results = []
         for number, (method, params) in enumerate(requests, start=2):
-            _send(proc, {"id": number, "method": method, "params": params})
+            message = {"id": number, "method": method}
+            if params is not None:
+                message["params"] = params
+            _send(proc, message)
             results.append(_read_answer(proc, number, deadline, buffer))
         return results
     except Exception:
@@ -130,14 +139,23 @@ def models(timeout=None):
     return answers[0]
 
 
+def rate_limits(timeout=None):
+    """The `result` of `account/rateLimits/read` (a dict), or None."""
+    answers = call([("account/rateLimits/read", None)], timeout)
+    if not answers or not isinstance(answers[0], dict):
+        return None
+    return answers[0]
+
+
 def main(argv):
-    if len(argv) == 2 and argv[1] == "models":
-        result = models()
+    readers = {"models": models, "rate-limits": rate_limits}
+    if len(argv) == 2 and argv[1] in readers:
+        result = readers[argv[1]]()
         if result is None:
             return 1
         print(json.dumps(result))
         return 0
-    sys.stderr.write("usage: codex_rpc.py models\n")
+    sys.stderr.write("usage: codex_rpc.py models|rate-limits\n")
     return 2
 
 

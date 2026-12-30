@@ -2273,31 +2273,51 @@ class GuardCheckOnOpencode(PilotTestCase):
 
 
 class GuardCheckOnCodex(PilotTestCase):
-    """`guard_check` for a Codex run (issue 97): no Claude reading, whichever CLI asks."""
+    """`guard_check` for a Codex run (issues 97 and 100): Codex's windows, never Claude's."""
 
     def setUp(self):
         super().setUp()
         self.install_stub("curl")
+        self.install_stub("codex")
         self.home.mkdir(parents=True, exist_ok=True)
 
-    def report(self, state):
+    def report(self, state, **env):
         out = subprocess.run(
             [sys.executable, "-c", "import issues_state; print(issues_state.guard_check(%r))" % state],
             cwd=SCRIPTS, capture_output=True, text=True,
             env={**self.env, "FAKE_CURL_LOG": str(self.home / "curl.log"), "USAGE_GUARD_INTERVAL": "0",
-                 "FAKE_CODE": "200", "FAKE_HEADERS": "HTTP/1.1 200 OK\r\n\r\n"})
+                 "FAKE_CODE": "200", "FAKE_HEADERS": "HTTP/1.1 200 OK\r\n\r\n", **env})
         self.assertEqual(out.returncode, 0, out.stderr)
         return out.stdout
 
-    def test_a_codex_run_takes_no_claude_reading(self):
+    LIMITS = json.dumps({"rateLimits": {
+        "primary": {"usedPercent": 33, "windowDurationMins": 300, "resetsAt": 4102444800},
+        "secondary": {"usedPercent": 44, "windowDurationMins": 10080, "resetsAt": 4102444800}}})
+
+    def test_a_codex_run_shows_codexs_windows(self):
         for model in ("gpt-x", "default", "claude-agent/sonnet", None):
             with self.subTest(model=model):
-                out = self.report({"engine": "codex", "model": model})
-                self.assertIn("no usage reading for the codex engine yet", out)
+                out = self.report({"engine": "codex", "model": model}, FAKE_CODEX_RATE_LIMITS=self.LIMITS)
+                report = json.loads(out)
+                self.assertEqual(report["source"], "codex_rate_limits")
+                self.assertEqual([(w["window"], w["percent"]) for w in report["windows"]],
+                                 [("5h", 33), ("7d", 44)])
                 self.assertFalse((self.home / "curl.log").exists())
 
+    def test_a_codex_run_with_no_reading_says_why(self):
+        report = json.loads(self.report({"engine": "codex"}))
+        self.assertEqual(report["windows"], [])
+        self.assertIn("did not answer", report["reason"])
+
+    def test_the_halt_shown_is_codexs_own(self):
+        (self.home / "usage-guard.halt").write_text("a Claude window\n")
+        (self.home / "usage-guard-codex.halt").write_text("codex 7d window at 95%\n")
+        report = json.loads(self.report({"engine": "codex"}, FAKE_CODEX_RATE_LIMITS=self.LIMITS))
+        self.assertEqual(report["halt"], "codex 7d window at 95%")
+
     def test_a_run_on_another_engine_is_not_taken_for_codex(self):
-        self.assertNotIn("codex engine", self.report({"engine": "claude"}))
+        out = self.report({"engine": "claude"}, FAKE_CODEX_RATE_LIMITS=self.LIMITS)
+        self.assertNotIn("codex_rate_limits", out)
 
 
 if __name__ == "__main__":
