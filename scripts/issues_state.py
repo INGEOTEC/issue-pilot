@@ -770,10 +770,14 @@ def cmd_engine(args):
 
 
 def cmd_session(args):
+    if args.clear == (args.uuid is not None):
+        sys.exit("error: session takes an id, or --clear, not both and not neither")
     state = load()
-    state["session"] = args.uuid
+    # --clear: the engine could not learn the id Codex gave the conversation, so
+    # the next attempt must start a new one instead of resuming a made-up id.
+    state["session"] = None if args.clear else args.uuid
     save(state)
-    print(f"session {args.uuid} recorded")
+    print("session cleared" if args.clear else f"session {args.uuid} recorded")
 
 
 def cmd_attempt(args):
@@ -1036,7 +1040,9 @@ def latest_attempt_log(state):
 def guard_check(state=None):
     """Output of `usage-guard.sh --check`, or a one-line error; never raises.
 
-    A run on Copilot is read as one (its plan budget).  One on opencode takes no
+    A run on Copilot is read as one (its plan budget), and one on Codex on Codex's
+    own two windows (never Claude's; the guard takes that reading when it is told
+    ISSUE_PILOT_ENGINE=codex).  One on opencode takes no
     reading, whichever CLI this report is asked from, unless its model is a
     `claude-agent/...` one: those are served by the local Claude Code, so the
     Claude windows are what the run spends and they are read as for a Claude run.
@@ -1045,7 +1051,7 @@ def guard_check(state=None):
     root, _ = pilot_config.running_copy()
     script = pathlib.Path(root) / "hooks" / "usage-guard.sh"
     env = None
-    if (state or {}).get("engine") in ("copilot", "opencode"):
+    if (state or {}).get("engine") in ("copilot", "opencode", "codex"):
         env = {**os.environ, "ISSUE_PILOT_ENGINE": state["engine"]}
         env.pop("ISSUE_PILOT_OPENCODE_PROVIDER", None)
         if state["engine"] == "opencode" and str(state.get("model") or "").startswith("claude-agent/"):
@@ -1213,7 +1219,9 @@ def main():
                    help="the engine was chosen with issues_run.sh --engine: the run stays on it")
     p.set_defaults(func=cmd_engine)
 
-    p = sub.add_parser("session"); p.add_argument("uuid")
+    p = sub.add_parser("session"); p.add_argument("uuid", nargs="?")
+    p.add_argument("--clear", action="store_true",
+                   help="forget the stored session id, so the next attempt starts a new conversation")
     p.set_defaults(func=cmd_session)
 
     p = sub.add_parser("attempt"); p.add_argument("issue", type=item_key)

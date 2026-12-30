@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "ISSUE_PILOT_ENGINE=codex bash \"${PLUGIN_ROOT}/hooks/usage-guard.sh\"",
+            "timeout": 21600
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${PLUGIN_ROOT}/hooks/require_request.py\" --host codex",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

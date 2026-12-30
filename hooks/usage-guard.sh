@@ -58,6 +58,18 @@
 # it for a run whose `opencode_model` is one, and without it (any other provider, a
 # local model, none known) nothing changes.
 #
+# Under Codex CLI (ISSUE_PILOT_ENGINE=codex; USAGE_GUARD_SOURCE=codex pins it) the
+# reading is the plan's two windows from `codex app-server`, named `5h` and `7d` like
+# the Claude ones (hooks/usage-guard-codex.sh, sourced only then), with a halt file
+# and a state file of their own (usage-guard-codex.halt, usage-guard-codex.state), so
+# a Codex halt never stops a Claude run and the reverse.  No Codex hook runs in an
+# unattended session (Codex runs hooks only once the user trusts them), so the run
+# driver takes this reading itself, between sessions (`--check`).  The Codex plugin's
+# own hooks file (codex/hooks.json) does register this guard, with
+# ISSUE_PILOT_ENGINE=codex on its command line: Codex sets no variable for a hook, so
+# nothing else could tell.  `--check` with no engine and no source takes the Codex
+# reading when the shell is a Codex one (pilot_host.py shell, CODEX_THREAD_ID).
+#
 # Modes:
 #   usage-guard.sh            hook mode: measure, then wait or halt
 #   usage-guard.sh --check    probe now regardless of the interval, print one JSON
@@ -67,7 +79,7 @@
 #                             and, when nothing could be read, the reason --
 #                             never sleep, never block (used by the run driver,
 #                             /issue-pilot:status and /issue-pilot:usage)
-#   usage-guard.sh --clear    forget a recorded halt
+#   usage-guard.sh --clear    forget the recorded halts (Claude's and Codex's)
 
 set -uo pipefail
 
@@ -76,7 +88,7 @@ LONG_THRESHOLD="${USAGE_GUARD_LONG_THRESHOLD:-90}" # percent of a long one
 LONG_ACTION="${USAGE_GUARD_LONG_ACTION:-halt}"    # halt | warn | ignore
 CHECK_INTERVAL="${USAGE_GUARD_INTERVAL:-300}"     # seconds between real checks
 MAX_WAIT="${USAGE_GUARD_MAX_WAIT:-21600}"         # longest single sleep (6 h)
-SOURCE_MODE="${USAGE_GUARD_SOURCE:-auto}"         # auto | headers | oauth | copilot
+SOURCE_MODE="${USAGE_GUARD_SOURCE:-auto}"         # auto | headers | oauth | copilot | codex
 OAUTH_RETRY="${USAGE_GUARD_OAUTH_RETRY:-86400}"   # seconds to leave the usage endpoint alone after a 401/403
 case "$OAUTH_RETRY" in ''|*[!0-9]*) OAUTH_RETRY=86400 ;; esac
 PROBE_MODEL="${USAGE_GUARD_MODEL:-claude-haiku-4-5-20251001}"
@@ -93,11 +105,13 @@ mkdir -p "$PILOT_HOME" 2>/dev/null || true
 GUARD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOST_SCRIPT="$GUARD_DIR/../scripts/pilot_host.py"
 COPILOT_PART="$GUARD_DIR/usage-guard-copilot.sh"
+CODEX_PART="$GUARD_DIR/usage-guard-codex.sh"
+CODEX_HALT="$PILOT_HOME/usage-guard-codex.halt"
 
 MODE=hook
 case "${1:-}" in
   --check|check) MODE=check ;;
-  --clear|clear) rm -f "$HALT"; echo "halt cleared"; exit 0 ;;
+  --clear|clear) rm -f "$HALT" "$CODEX_HALT"; echo "halt cleared"; exit 0 ;;
   "") ;;
   *) echo "usage: usage-guard.sh [--check|--clear]" >&2; exit 2 ;;
 esac
@@ -118,6 +132,28 @@ now=$(date +%s)
 if [ "${ISSUE_PILOT_ENGINE:-}" = opencode ] && [ "${ISSUE_PILOT_OPENCODE_PROVIDER:-}" != claude-agent ]; then
   [ "$MODE" = check ] && echo '{"error":"no usage reading for the opencode engine: the guard stands aside (it reads only claude-agent models)"}'
   exit 0
+fi
+
+# A run on Codex (ISSUE_PILOT_ENGINE=codex, or USAGE_GUARD_SOURCE=codex) reads the
+# windows of its own plan, never Claude's, and keeps its halt and its interval gate
+# in files of its own.  Decided here, before anything reads HALT or STATE.  Only a
+# positive answer selects it: ISSUE_PILOT_ENGINE=claude, and a source pinned to the
+# Copilot reading, never do.
+USE_CODEX=0
+# `--check` run by hand from a Codex session (/issue-pilot:usage under Codex) names
+# neither an engine nor a source: the shell it runs in says it is Codex's
+# (pilot_host.py shell, marker CODEX_THREAD_ID), as it says Copilot's further down.
+# Hook mode is never decided this way: pilot_host.py hook never answers codex (Codex
+# sets no variable for its hooks), so the Codex plugin's hook says
+# ISSUE_PILOT_ENGINE=codex on its own command line (codex/hooks.json).
+CODEX_SHELL=0
+if [ "$MODE" = check ] && [ "$SOURCE_MODE" = auto ] && [ -z "${ISSUE_PILOT_ENGINE:-}" ] && [ -r "$HOST_SCRIPT" ]; then
+  [ "$(python3 "$HOST_SCRIPT" shell 2>/dev/null)" = codex ] && CODEX_SHELL=1
+fi
+if [ "$SOURCE_MODE" = codex ] || [ "$CODEX_SHELL" = 1 ] || { [ "${ISSUE_PILOT_ENGINE:-}" = codex ] && [ "$SOURCE_MODE" != copilot ]; }; then
+  USE_CODEX=1
+  HALT="$CODEX_HALT"
+  STATE="$PILOT_HOME/usage-guard-codex.state"
 fi
 
 # ------------------------------------------------------------- the refusals
@@ -201,7 +237,15 @@ case "$SOURCE_MODE" in
     esac
     ;;
 esac
-if [ "$USE_COPILOT" = 1 ]; then
+if [ "$USE_CODEX" = 1 ]; then
+  if [ -r "$CODEX_PART" ]; then
+    # shellcheck source=hooks/usage-guard-codex.sh
+    . "$CODEX_PART"
+  else
+    [ "$MODE" = check ] && echo '{"error":"the Codex part of the guard (usage-guard-codex.sh) is missing"}'
+    exit 0
+  fi
+elif [ "$USE_COPILOT" = 1 ]; then
   if [ -r "$COPILOT_PART" ]; then
     # shellcheck source=hooks/usage-guard-copilot.sh
     . "$COPILOT_PART"
@@ -227,6 +271,7 @@ token="${CLAUDE_CODE_OAUTH_TOKEN:-}"
 # Claude credential is looked for.  A placeholder is all the discovery below
 # needs to be skipped, and it is never sent anywhere.
 [ "$USE_COPILOT" = 1 ] && token=copilot
+[ "$USE_CODEX" = 1 ] && token=codex
 
 if [ -z "$token" ]; then
   for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
@@ -279,7 +324,7 @@ fi
 # kept in OAUTH_SKIP instead, because it must not park the reading that does
 # work.  Pinned with USAGE_GUARD_SOURCE=oauth the usage endpoint writes it too
 # (on a 429), because then it is the only reading there is.
-if [ "$MODE" = hook ] && [ -r "$BACKOFF" ]; then
+if [ "$MODE" = hook ] && [ "$USE_CODEX" = 0 ] && [ -r "$BACKOFF" ]; then
   until=$(cat "$BACKOFF" 2>/dev/null || echo 0)
   case "$until" in ''|*[!0-9]*) until=0 ;; esac
   (( now < until )) && exit 0
@@ -532,6 +577,7 @@ for name, (pct, left) in found.items():
 measure() {
   local rc skip
   : >"$SRC_FILE"; : >"$REASON_FILE"
+  if [ "$USE_CODEX" = 1 ]; then probe_codex; return 0; fi
   if [ "$USE_COPILOT" = 1 ]; then probe_copilot; return 0; fi
   case "$SOURCE_MODE" in
     headers) probe ;;
@@ -638,6 +684,7 @@ for _ in 1 2 3; do
   case "$(cat "$SRC_FILE" 2>/dev/null)" in
     oauth_usage) log "reading via oauth usage" ;;
     copilot_plan) log "reading via copilot plan" ;;
+    codex_rate_limits) log "reading via codex rate limits" ;;
     *)           log "reading via headers" ;;
   esac
 

@@ -9,9 +9,10 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 
-from support import SCRIPTS, STUBS, PilotTestCase
+from support import ROOT, SCRIPTS, STUBS, PilotTestCase
 
 
 class Configuration(PilotTestCase):
@@ -1012,7 +1013,9 @@ class Engines(PilotTestCase):
     NOBODY = {"claude": {"installed": False},
               "copilot": {"installed": False, "models": [], "configured_model": None,
                           "configured_effort": None},
-              "opencode": {"installed": False, "models": []}}
+              "opencode": {"installed": False, "models": []},
+              # The fourth engine (issue 97): on purpose, not by accident.
+              "codex": {"installed": False, "models": [], "default_model": None}}
 
     def setUp(self):
         super().setUp()
@@ -1066,6 +1069,151 @@ class Engines(PilotTestCase):
         self.fake_claude()
         self.assertEqual(self.run_json("engines"),
                          dict(self.NOBODY, claude={"installed": True}))
+
+
+class CodexSettings(PilotTestCase):
+    """The settings only the Codex engine reads (issue 97): `engine: codex`,
+    `codex_model` and `codex_effort`, checked, described, and overridable from the
+    environment; and `codex-models`, always against tests/stubs/codex (`codex
+    app-server` spends no usage; a real one is never on the PATH)."""
+
+    def get(self, key, env=None):
+        return self.run_script("pilot_config.py", "get", key, env=env).stdout.strip()
+
+    def check(self):
+        return self.run_script("pilot_config.py", "check", check=False)
+
+    def test_the_engine_value_and_the_two_keys_have_no_default(self):
+        self.assertEqual((self.get("codex_model"), self.get("codex_effort")), ("", ""))
+
+    def test_the_environment_overrides_them(self):
+        self.assertEqual(self.get("engine", env={"ISSUE_PILOT_ENGINE": "codex"}), "codex")
+        self.assertEqual(self.get("codex_model", env={"ISSUE_PILOT_CODEX_MODEL": "gpt-x"}), "gpt-x")
+        self.assertEqual(self.get("codex_effort", env={"ISSUE_PILOT_CODEX_EFFORT": "max"}), "max")
+        # ...and the other engines' settings are not Codex's.
+        self.write_config({"model": "opus", "copilot_model": "m", "opencode_model": "a/b"})
+        self.assertEqual(self.get("codex_model"), "")
+
+    def test_check_accepts_codex_and_the_settings_it_reads(self):
+        self.write_config({"test_command": "true", "engine": "codex",
+                           "codex_model": "any-model-at-all", "codex_effort": "high"})
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_check_accepts_every_effort_in_the_list(self):
+        for level in ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+                      "persistent"):
+            with self.subTest(codex_effort=level):
+                self.write_config({"test_command": "true", "codex_effort": level})
+                self.assertEqual(self.check().returncode, 0)
+
+    def test_check_refuses_an_effort_outside_the_list(self):
+        for bad in ("extreme", "High", "off", 3, ""):
+            with self.subTest(codex_effort=bad):
+                self.write_config({"test_command": "true", "codex_effort": bad})
+                out = self.check()
+                self.assertEqual(out.returncode, 1)
+                self.assertIn("codex_effort", out.stderr)
+
+    def test_check_refuses_a_model_that_is_not_a_string(self):
+        for bad in ("", "  ", 7, None, ["gpt-6"]):
+            with self.subTest(codex_model=bad):
+                self.write_config({"test_command": "true", "codex_model": bad})
+                out = self.check()
+                self.assertEqual(out.returncode, 1)
+                self.assertIn("codex_model", out.stderr)
+
+    def test_the_settings_are_described_and_the_engine_line_names_codex(self):
+        out = self.run_script("pilot_config.py", "show", "--describe").stdout
+        for key in ("codex_model", "codex_effort"):
+            self.assertRegex(out, r"(?m)^%s\n" % key)
+        self.assertRegex(out, r"(?m)^engine\n    .*codex")
+
+    def test_the_example_file_has_the_two_keys_and_passes_check(self):
+        example = json.loads((ROOT / ".issue-pilot.example.json").read_text())
+        self.assertEqual((example["codex_model"], example["codex_effort"]), ("gpt-6.2-sol", "high"))
+        self.write_config(example)
+        self.assertEqual(self.check().returncode, 0)
+
+
+class CodexModels(PilotTestCase):
+    """`pilot_config.py codex-models`: whether Codex CLI is installed, the models it
+    lists that are not hidden, and its default."""
+
+    def setUp(self):
+        super().setUp()
+        self.home_dir = self.repo.parent / "empty-home"
+        self.home_dir.mkdir()
+        self.env["HOME"] = str(self.home_dir)
+        self.without = self.path_without_gh().replace(str(self.bindir), str(self.repo.parent / "nowhere"))
+
+    def with_stub(self):
+        self.install_stub("codex")
+
+    def info(self, env=None):
+        return json.loads(self.run_script("pilot_config.py", "codex-models", env=env).stdout)
+
+    def test_it_lists_what_the_stub_offers_and_its_default(self):
+        self.with_stub()
+        self.assertEqual(self.info(), {"installed": True, "models": ["gpt-stub-a", "gpt-stub-b"],
+                                       "default_model": "gpt-stub-a"})
+        self.assertEqual(self.codex_calls(), [["app-server"]])
+
+    def test_a_hidden_model_is_not_listed_but_may_be_the_default(self):
+        self.with_stub()
+        models = [{"id": "shown", "hidden": False, "isDefault": False},
+                  {"id": "secret", "hidden": True, "isDefault": True},
+                  {"id": "shown", "hidden": False}, {"hidden": False}]
+        self.assertEqual(self.info(env={"FAKE_CODEX_MODELS": json.dumps(models)}),
+                         {"installed": True, "models": ["shown"], "default_model": "secret"})
+
+    def test_without_a_default_it_is_null(self):
+        self.with_stub()
+        models = [{"id": "x", "hidden": False}]
+        self.assertIsNone(self.info(env={"FAKE_CODEX_MODELS": json.dumps(models)})["default_model"])
+
+    def test_without_codex_it_says_so_and_exits_zero(self):
+        self.env["PATH"] = self.without
+        self.assertEqual(self.info(), {"installed": False, "models": [], "default_model": None})
+
+    def test_a_silent_server_gives_no_models_within_the_timeout(self):
+        self.with_stub()
+        started = time.monotonic()
+        self.assertEqual(self.info(env={"FAKE_CODEX_APP_SERVER": "silent",
+                                        "ISSUE_PILOT_CODEX_TIMEOUT": "1"}),
+                         {"installed": True, "models": [], "default_model": None})
+        self.assertLess(time.monotonic() - started, 8)
+
+    def test_a_failing_server_gives_no_models(self):
+        self.with_stub()
+        self.assertEqual(self.info(env={"FAKE_CODEX_APP_SERVER": "fail"}),
+                         {"installed": True, "models": [], "default_model": None})
+
+    def check_id(self, model_id, env=None):
+        return self.run_script("pilot_config.py", "codex-models", "--check", model_id,
+                               check=False, env=env)
+
+    def test_check_accepts_a_listed_id(self):
+        self.with_stub()
+        out = self.check_id("gpt-stub-b")
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+
+    def test_check_refuses_an_unknown_id_with_exit_2(self):
+        self.with_stub()
+        out = self.check_id("nope")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("nope", out.stderr)
+        self.assertIn("codex-models", out.stderr)
+
+    def test_check_passes_with_a_note_when_the_list_is_not_available(self):
+        self.with_stub()
+        out = self.check_id("x", env={"FAKE_CODEX_APP_SERVER": "fail"})
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+        self.assertIn("x was not checked", out.stderr)
+
+    def test_engines_reports_codex_as_this_command_does(self):
+        self.with_stub()
+        self.assertEqual(json.loads(self.run_script("pilot_config.py", "engines").stdout)["codex"],
+                         self.info())
 
 
 class CopilotModels(PilotTestCase):

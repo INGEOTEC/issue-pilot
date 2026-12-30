@@ -117,6 +117,24 @@ class RunState(PilotTestCase):
         self.run_script("issues_state.py", "session", "0f0f0f0f-0000-4000-8000-000000000001")
         self.assertEqual(self.state()["session"], "0f0f0f0f-0000-4000-8000-000000000001")
 
+    def test_the_session_can_be_cleared(self):
+        # Codex gives a conversation its own id; when the engine cannot learn it, the
+        # stored one is forgotten so the next attempt starts a new conversation.
+        self.init()
+        self.run_script("issues_state.py", "session", "0f0f0f0f-0000-4000-8000-000000000001")
+        out = self.run_script("issues_state.py", "session", "--clear")
+        self.assertIsNone(self.state()["session"])
+        self.assertEqual(out.stdout.strip(), "session cleared")
+        self.run_script("issues_state.py", "session", "--clear")       # and again: harmless
+        self.assertIsNone(self.state()["session"])
+
+    def test_session_takes_an_id_or_clear_and_not_both_or_neither(self):
+        self.init()
+        for args in ((), ("0f0f", "--clear")):
+            with self.subTest(args=args):
+                out = self.run_script("issues_state.py", "session", *args, check=False)
+                self.assertNotEqual(out.returncode, 0)
+
     def test_attempts_are_counted(self):
         self.init()
         self.run_script("issues_state.py", "attempt", "1")
@@ -2163,12 +2181,12 @@ class IssuesGoThroughTheTracker(unittest.TestCase):
     def test_the_release_is_one_section_with_unreleased_above_it(self):
         changelog = (SCRIPTS.parent / "CHANGELOG.md").read_text()
         version = json.loads((SCRIPTS.parent / ".claude-plugin" / "plugin.json").read_text())["version"]
-        self.assertEqual(version, "0.15.0")
-        self.assertEqual(changelog.count("## [0.15.0] - "), 1)
+        self.assertEqual(version, "0.16.0")
+        self.assertEqual(changelog.count("## [0.16.0] - "), 1)
         # "[Unreleased]" sits above the release. It is not required to be empty:
         # changes that do not warrant a release (the website) wait there.
-        self.assertLess(changelog.index("## [Unreleased]"), changelog.index("## [0.15.0] - "))
-        self.assertNotRegex(changelog, r"\[0\.(9\.[1-9]|10\.[2-9]|11\.[1-9]|12\.[1-9]|13\.[3-9]|14\.[2-9]|15\.[1-9]|1[6-9]\.\d+)\]")
+        self.assertLess(changelog.index("## [Unreleased]"), changelog.index("## [0.16.0] - "))
+        self.assertNotRegex(changelog, r"\[0\.(9\.[1-9]|10\.[2-9]|11\.[1-9]|12\.[1-9]|13\.[3-9]|14\.[2-9]|15\.[1-9]|16\.[1-9]|1[7-9]\.\d+)\]")
 
     def test_plan_commits_and_pushes_the_new_issue(self):
         text = self.text("commands/plan.md")
@@ -2253,6 +2271,54 @@ class GuardCheckOnOpencode(PilotTestCase):
 
     def test_the_model_of_a_run_on_another_engine_is_not_looked_at(self):
         self.assertNotIn("opencode engine", self.report({"engine": "claude", "model": "claude-agent/x"}))
+
+
+class GuardCheckOnCodex(PilotTestCase):
+    """`guard_check` for a Codex run (issues 97 and 100): Codex's windows, never Claude's."""
+
+    def setUp(self):
+        super().setUp()
+        self.install_stub("curl")
+        self.install_stub("codex")
+        self.home.mkdir(parents=True, exist_ok=True)
+
+    def report(self, state, **env):
+        out = subprocess.run(
+            [sys.executable, "-c", "import issues_state; print(issues_state.guard_check(%r))" % state],
+            cwd=SCRIPTS, capture_output=True, text=True,
+            env={**self.env, "FAKE_CURL_LOG": str(self.home / "curl.log"), "USAGE_GUARD_INTERVAL": "0",
+                 "FAKE_CODE": "200", "FAKE_HEADERS": "HTTP/1.1 200 OK\r\n\r\n", **env})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout
+
+    LIMITS = json.dumps({"rateLimits": {
+        "primary": {"usedPercent": 33, "windowDurationMins": 300, "resetsAt": 4102444800},
+        "secondary": {"usedPercent": 44, "windowDurationMins": 10080, "resetsAt": 4102444800}}})
+
+    def test_a_codex_run_shows_codexs_windows(self):
+        for model in ("gpt-x", "default", "claude-agent/sonnet", None):
+            with self.subTest(model=model):
+                out = self.report({"engine": "codex", "model": model}, FAKE_CODEX_RATE_LIMITS=self.LIMITS)
+                report = json.loads(out)
+                self.assertEqual(report["source"], "codex_rate_limits")
+                self.assertEqual([(w["window"], w["percent"]) for w in report["windows"]],
+                                 [("5h", 33), ("7d", 44)])
+                self.assertFalse((self.home / "curl.log").exists())
+
+    def test_a_codex_run_with_no_reading_says_why(self):
+        report = json.loads(self.report({"engine": "codex"}))
+        self.assertEqual(report["windows"], [])
+        self.assertIn("did not answer", report["reason"])
+
+    def test_the_halt_shown_is_codexs_own(self):
+        (self.home / "usage-guard.halt").write_text("a Claude window\n")
+        (self.home / "usage-guard-codex.halt").write_text("codex 7d window at 95%\n")
+        report = json.loads(self.report({"engine": "codex"}, FAKE_CODEX_RATE_LIMITS=self.LIMITS))
+        self.assertEqual(report["halt"], "codex 7d window at 95%")
+
+    def test_a_run_on_another_engine_is_not_taken_for_codex(self):
+        out = self.report({"engine": "claude"}, FAKE_CODEX_RATE_LIMITS=self.LIMITS)
+        self.assertNotIn("codex_rate_limits", out)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,20 @@
+{
+  "name": "ingeotec",
+  "interface": {
+    "displayName": "INGEOTEC"
+  },
+  "plugins": [
+    {
+      "name": "issue-pilot",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

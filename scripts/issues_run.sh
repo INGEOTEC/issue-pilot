@@ -40,7 +40,7 @@
 # `quick` and `report` know whose driver to look at.
 #
 # The sessions are run by Claude Code (`claude`), by GitHub Copilot CLI
-# (`copilot`) or by opencode (`opencode`): the `engine` setting (ISSUE_PILOT_ENGINE, or .issue-pilot.json)
+# (`copilot`), by opencode (`opencode`) or by Codex CLI (`codex`): the `engine` setting (ISSUE_PILOT_ENGINE, or .issue-pilot.json)
 # says which, and without it the driver uses the CLI it was started from -- a
 # plain terminal, or any doubt, means claude -- also with two CLIs' markers at
 # once (one inside the other), which prints a note saying so.  --resume and --fix
@@ -49,13 +49,14 @@
 # claude; `copilot_model` (default claude-sonnet-5.5) and `copilot_effort`
 # (default high, `off` sends none) for copilot; `opencode_model` (default: none,
 # opencode's own) and `opencode_effort` (default none, appended to the model as
-# `#<variant>`) for opencode.  Started from an opencode session (OPENCODE=1 and no
+# `#<variant>`) for opencode; `codex_model` and `codex_effort` (both default to
+# nothing: Codex's own configuration decides) for codex.  Started from an opencode session (OPENCODE=1 and no
 # other CLI's marker) the driver runs on opencode when nothing says otherwise; the
 # usage guard takes no reading for its runs unless the model is a `claude-agent` one
 # (engine_settings of scripts/engines/opencode.sh tells the guard).  A model or effort the CLI refuses
 # stops the run with exit 78, naming the setting, and costs no attempt.
 #
-# --engine <claude|copilot|opencode> chooses the engine of this one run, whatever the
+# --engine <claude|copilot|opencode|codex> chooses the engine of this one run, whatever the
 # settings say and whichever CLI the driver was started from (a run prepared in
 # Claude Code can be executed by Copilot, and the reverse).  Strongest first:
 # --engine, then, on --resume and --fix, the engine a run started with --engine
@@ -67,6 +68,7 @@
 #   issues_run.sh --from-head 165 166   # cut it from HEAD instead (offline, or on purpose)
 #   issues_run.sh --engine copilot 165 166     # the sessions run on Copilot CLI, from any CLI
 #   issues_run.sh --engine opencode 165 166    # the sessions run on opencode (`opencode run`)
+#   issues_run.sh --engine codex 165 166       # the sessions run on Codex CLI (`codex exec`)
 #   issues_run.sh --notes "answers agreed elsewhere" 165 166  # skips phase 1
 #   issues_run.sh --notes-file notes.txt 165 166              # the same, from a file
 #   issues_run.sh --no-interview 165 166                      # no phase 1 at all
@@ -126,8 +128,8 @@ while [[ $# -gt 0 ]]; do
     --engine)
       # Checked here, before anything is created or touched.
       case "${2:-}" in
-        claude|copilot|opencode) ENGINE_OPT="$2"; shift 2;;
-        *) echo "error: --engine needs a value, claude or copilot, or opencode${2:+ (got '$2')}." >&2; exit 2;;
+        claude|copilot|opencode|codex) ENGINE_OPT="$2"; shift 2;;
+        *) echo "error: --engine needs a value, claude or copilot, or opencode, or codex${2:+ (got '$2')}." >&2; exit 2;;
       esac;;
     --from-head) FROM_HEAD=1; shift;;   # cut the run branch from HEAD, not origin
     --sync)   shift;;                    # accepted for old habits: it is now the default
@@ -150,13 +152,13 @@ if [[ $FIX -eq 1 && ( ${#ARGS[@]} -gt 0 || $RESUME -eq 1 || $PLAN_ONLY -eq 1 ) ]
 fi
 
 # --------------------------------------------------------------- the engine
-# Everything specific to the tool that runs the sessions (`claude`, `copilot` or `opencode`)
+# Everything specific to the tool that runs the sessions (`claude`, `copilot`, `opencode` or `codex`)
 # lives in scripts/engines/<engine>.sh, behind functions the driver calls
 # whichever the engine is.  Which one: the `engine` setting (ISSUE_PILOT_ENGINE,
 # then .issue-pilot.json) when it is set; otherwise, on --resume and --fix, the
 # engine the run was started with (a conversation id belongs to one CLI); otherwise
-# the CLI the driver was started from (pilot_host.py).  Only a positive Copilot
-# or opencode answer selects that engine: a plain terminal, and any failure to
+# the CLI the driver was started from (pilot_host.py).  Only a positive Copilot,
+# opencode or Codex answer selects that engine: a plain terminal, and any failure to
 # tell, mean claude.
 # Look for the file before anything is created or touched, so a broken install
 # fails here and not on the first issue.
@@ -190,19 +192,20 @@ elif [[ -z "$ENGINE" ]]; then
     case "$(python3 "$SCRIPTS/pilot_host.py" shell 2>/dev/null || true)" in
       copilot) ENGINE=copilot;;
       opencode) ENGINE=opencode;;
+      codex) ENGINE=codex;;
       ambiguous)
         # One CLI inside another's shell.  In doubt, claude: as before engines
         # existed, so a Claude run whose terminal was opened from Copilot or
         # opencode does not start failing; whoever wants another sets `engine`.
-        echo "note: more than one of CLAUDECODE, COPILOT_CLI and OPENCODE is set; this run uses claude. Set \`engine\` or ISSUE_PILOT_ENGINE (copilot, opencode) to use another." >&2
+        echo "note: more than one of CLAUDECODE, COPILOT_CLI, OPENCODE and CODEX_THREAD_ID is set; this run uses claude. Set \`engine\` or ISSUE_PILOT_ENGINE (copilot, opencode, codex) to use another." >&2
         ENGINE=claude;;
       *) ENGINE=claude;;
     esac
   fi
 fi
 case "$ENGINE" in
-  claude|copilot|opencode) ;;
-  *) echo "error: engine is '$ENGINE'; it must be claude or copilot, or opencode (setting \`engine\`, or ISSUE_PILOT_ENGINE)." >&2
+  claude|copilot|opencode|codex) ;;
+  *) echo "error: engine is '$ENGINE'; it must be claude or copilot, or opencode, or codex (setting \`engine\`, or ISSUE_PILOT_ENGINE)." >&2
      exit 78;;
 esac
 ENGINE_FILE="$SCRIPTS/engines/$ENGINE.sh"
@@ -645,13 +648,23 @@ new_session() {
 # A usage window that cannot be waited out is the one thing that should stop a
 # run between issues rather than in the middle of one.
 check_usage() {
-  # opencode runs take no usage reading (see hooks/usage-guard.sh), so a halt
-  # recorded for the Claude or Copilot windows of someone else's run is not theirs
-  # -- unless the run's model is a claude-agent one: the local Claude Code serves
-  # it, so the Claude windows are what it spends (engine_settings says so).
-  [[ "$ENGINE" != opencode || "${ISSUE_PILOT_OPENCODE_PROVIDER:-}" == claude-agent ]] || return 0
-  [[ -r "$PILOT_HOME/usage-guard.halt" ]] || return 0
-  echo "stopping: the usage guard halted this run -- $(cat "$PILOT_HOME/usage-guard.halt")" >&2
+  local halt_file="$PILOT_HOME/usage-guard.halt"
+  if [[ "$ENGINE" == codex ]]; then
+    # A Codex run has a halt file of its own and never reads Claude's, and no hook
+    # runs inside its sessions, so the engine takes the reading here, between
+    # sessions (it may sleep, or record a halt).  Not while a halt is already on
+    # record: that is only to be reported.
+    halt_file="$PILOT_HOME/usage-guard-codex.halt"
+    if [[ ! -r "$halt_file" ]] && declare -F engine_check_usage >/dev/null; then engine_check_usage; fi
+  else
+    # opencode runs take no usage reading (see hooks/usage-guard.sh), so a halt
+    # recorded for the Claude or Copilot windows of someone else's run is not theirs
+    # -- unless the run's model is a claude-agent one: the local Claude Code serves
+    # it, so the Claude windows are what it spends (engine_settings says so).
+    [[ "$ENGINE" != opencode || "${ISSUE_PILOT_OPENCODE_PROVIDER:-}" == claude-agent ]] || return 0
+  fi
+  [[ -r "$halt_file" ]] || return 0
+  echo "stopping: the usage guard halted this run -- $(cat "$halt_file")" >&2
   echo "resume it when the window resets with: $0 --resume" >&2
   echo "(clear the halt with: $GUARD --clear)" >&2
   exit 1
@@ -715,7 +728,11 @@ while next_json=$(python3 "$STATE" next); do
     # read afterwards instead of guessed at.
     rc=0
     engine_session_print "$prompt" "$log" "${session_args[@]}" || rc=$?
-    echo "--- $ENGINE_NAME exited with status $rc (session ${session_args[1]})" | tee -a "$log"
+    # The id the state holds after the session: the one the driver gave, except for an
+    # engine that learns it from its CLI (Codex stores its thread_id).  With none
+    # stored, the one that was asked for.
+    shown_session="$(current_session)"
+    echo "--- $ENGINE_NAME exited with status $rc (session ${shown_session:-${session_args[1]}})" | tee -a "$log"
 
     # An engine may recognise a session that was refused before it began (a
     # model its CLI does not offer): that is not an attempt, and it stops the run.

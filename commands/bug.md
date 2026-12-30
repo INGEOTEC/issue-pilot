@@ -43,8 +43,8 @@ Read-only, one line each:
 - the issue-pilot version, from
   `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pilot_config.py" version`. Keep the
   version only: the path it prints is redacted (step 4);
-- the host and its version: `claude --version`, `copilot --version` or
-  `opencode --version`, whichever this session runs in;
+- the host and its version: `claude --version`, `copilot --version`,
+  `opencode --version` or `codex --version`, whichever this session runs in;
 - `uname -sr` (no hostname: never the full `uname`, and never its `-n` option);
 - `python3 --version`, `git --version` and `gh --version` (first line only);
 - `node --version`, when the host is opencode.
@@ -70,7 +70,7 @@ path or the branch name. If it prints no run, there is no "Run state" section.
 
 If the project is configured and it matters to the problem, include the settings'
 **kinds**, not their values: `tracker`, `landing`, `engine`, whether
-`test_command`, `notes_marker`, `copilot_model` and `opencode_model` are set, and
+`test_command`, `notes_marker`, `copilot_model`, `opencode_model` and `codex_model` are set, and
 `watch`. The `model` and `effort` values may be included: they are public model
 names.
 
@@ -163,7 +163,7 @@ see, and an unattended session then has no draft file to report.)
 - Show the user the **exact** title and body that would be published, and say
   plainly that INGEOTEC/issue-pilot is **public**.
 - Ask with the host's question tool (`AskUserQuestion`; it is `ask_user` in Copilot
-  CLI and `question` in opencode). The choices are:
+  CLI and `question` in opencode; Codex CLI has none, so there put the choices in one plain-text message and wait for the reply). The choices are:
   - **Send it**;
   - **Change something**: apply the change, show the draft again and ask again;
   - **Cancel**.

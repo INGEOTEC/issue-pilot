@@ -3,10 +3,12 @@ title: "Install"
 ---
 
 issue-pilot works in [Claude Code](https://claude.com/product/claude-code),
-[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
-and [opencode](https://opencode.ai). Install it in the one you use (each has its
-own section below), and note that opencode spells the commands `/issue-pilot/<name>` where the others use
-`/issue-pilot:<name>`. The pages of this site write `/issue-pilot:<name>`.
+[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli),
+[opencode](https://opencode.ai) and [Codex CLI](https://developers.openai.com/codex/cli).
+Install it in the one you use (each has its own section below), and note that
+opencode spells the commands `/issue-pilot/<name>` and Codex makes them skills,
+typed `$issue-pilot-<name>`, where the others use `/issue-pilot:<name>`. The pages
+of this site write `/issue-pilot:<name>`.
 
 ## Requirements
 
@@ -19,8 +21,8 @@ What every install needs:
   unless the project uses no GitHub at all (`tracker` `local` and a `landing`
   other than `pull_request`; see [Without GitHub](without-github.qmd)).
 
-What the engine needs. The unattended run is executed by `claude`, `copilot` or
-`opencode` (see [Choosing the engine](configuration.qmd#choosing-the-engine)), which by
+What the engine needs. The unattended run is executed by `claude`, `copilot`, `opencode` or
+`codex` (see [Choosing the engine](configuration.qmd#choosing-the-engine)), which by
 default is the CLI you typed `/issue-pilot:run` in, so the CLI of the engine has
 to be installed on the machine that runs it:
 
@@ -43,6 +45,9 @@ to be installed on the machine that runs it:
   logged in. Its [Claude Agent provider](https://opencode.ai/docs/claude-agent)
   runs the models through a Claude Code login on the same machine, and is not
   required.
+- **`codex`**: `codex` on the `PATH`, and logged in. The driver checks that it is
+  installed, not that it is logged in: a session that cannot authenticate changes
+  nothing, and the run stops after two such sessions.
 
 ## Claude Code
 
@@ -206,6 +211,80 @@ plugin passes, and that a command file in a subdirectory is named the same way.
 Typing `opencode run "/issue-pilot/plan ..."` does not run a command (the model
 gets the literal text): the commands are for the interactive session.
 
+## Codex CLI
+
+[Codex CLI](https://developers.openai.com/codex/cli) has a plugin system of its
+own, and issue-pilot ships a plugin for it. This repository is its own Codex
+marketplace, named `ingeotec` (like the catalog of the other hosts, so the install
+id is the same): add it and install the plugin from it, in any terminal, with no
+clone:
+
+```bash
+codex plugin marketplace add INGEOTEC/issue-pilot
+codex plugin add issue-pilot@ingeotec
+```
+
+Open a new Codex session, then configure the repository and plan:
+
+```
+$issue-pilot-init
+$issue-pilot-plan <what you want built>
+```
+
+Codex has no plugin commands, only skills, so each of the nine commands is a skill
+named `issue-pilot-<name>`, generated from the same `commands/*.md` as the other
+hosts' commands (`codex/skills/`, which is committed). You type `$` and its name,
+followed by the request: `$issue-pilot-plan <what you want built>`,
+`$issue-pilot-run 165 166`. The messages and the rest of this documentation still
+write `/issue-pilot:plan`; read it as `$issue-pilot-plan` there.
+
+The skills run the toolkit's scripts from the shell Codex gives its commands, so
+`python3`, `git` and, for GitHub projects, `gh` have to be on that shell's `PATH`.
+
+**As plain files, without the plugin system.** From a clone, the way `./install.sh`
+is the alternative to the plugin for Claude Code:
+
+```bash
+git clone https://github.com/INGEOTEC/issue-pilot
+cd issue-pilot
+./install.sh --codex
+```
+
+That copies the toolkit to `~/.claude/issue-pilot/lib` (the same copy the other
+plain-files installers use; `ISSUE_PILOT_HOME` moves it) and writes the same nine
+skills to `~/.codex/skills/` (`$CODEX_HOME/skills` when that is set), never to
+`~/.agents/skills`, which opencode reads too. `--hook` and `--codex` do not go
+together, nor do `--opencode` and `--codex`: that route registers no hooks in
+Codex (the plugin has them) and one call installs one route. Choose one of the two
+Codex routes rather than both.
+
+The unattended run needs `codex` logged in on the machine that runs it; see
+[Requirements](#requirements). Only Codex CLI is documented as supported, not the
+desktop app, the IDE extension or Codex Cloud.
+
+What differs in Codex, and what stands in for it:
+
+- **Questions come as one plain-text message.** issue-pilot relies on no Codex
+  question tool: where the other hosts ask with their question tool, the command
+  asks every question in a single plain-text message, numbered, and waits for your
+  reply.
+- **The hooks run only once you trust them.** The plugin ships hooks (the early
+  refusal of an empty `$issue-pilot-plan` or `$issue-pilot-fix`, and the usage guard
+  before tool calls), but Codex runs a hook only after the user trusts it. Nothing
+  here depends on them: without that trust the commands still refuse by themselves
+  (the `plan` and `fix` skills run the check as their first instruction, a
+  decision made by the same code as in every host), and an unattended run is still
+  protected by the driver, which measures the usage between sessions (see
+  [the usage guard on Codex CLI](usage-guard.qmd#on-codex-cli)). With the plain-files install no
+  hook is registered at all.
+- **An unattended Codex session runs sandboxed**: the `workspace-write` sandbox,
+  with network on, the run's state directory and the repository's git directory
+  writable (so that `git commit` and `git push` work) and approvals never asked.
+  No `--dangerously-…` flag is used, and the sandbox is never turned off.
+- **The autonomous run** started from Codex is driven by `codex exec` (see
+  [Choosing the engine](configuration.qmd#choosing-the-engine) and
+  [Codex as the engine](configuration.qmd#codex-as-the-engine)), with its own model settings.
+
 ## Moving from the old catalog
 
 Until 0.12.0 this repository was itself the `ingeotec` catalog; the catalog now
@@ -239,8 +318,8 @@ copilot plugin install issue-pilot@ingeotec
 Copilot CLI refuses to remove a catalog while a plugin from it is installed,
 hence the uninstall first. Start a new Copilot CLI session afterwards.
 
-opencode does not use catalogs, so nothing changes there. None of this touches
-the run state and logs under `ISSUE_PILOT_HOME` or the `.issue-pilot.json` of
+opencode does not use catalogs, and the Codex marketplace is this repository's
+own, so nothing changes in either. None of this touches the run state and logs under `ISSUE_PILOT_HOME` or the `.issue-pilot.json` of
 each repository.
 
 ## Update
@@ -290,6 +369,27 @@ git pull
 ./install.sh --opencode
 ```
 
+Plugin install in **Codex CLI**: `codex plugin marketplace upgrade` refreshes the
+marketplace. What that does to a plugin that is already installed was not measured,
+so to be sure of the new version remove the plugin and add it again:
+
+```bash
+codex plugin marketplace upgrade
+codex plugin remove issue-pilot@ingeotec
+codex plugin add issue-pilot@ingeotec
+```
+
+Open a new Codex session afterwards, since the skills are read at start-up.
+
+Plain-files install in **Codex CLI**: pull the checkout and re-run the installer. It
+replaces the skills in `~/.codex/skills/` and the toolkit copy, and starts no Codex
+session; open a new Codex session afterwards.
+
+```bash
+git pull
+./install.sh --codex
+```
+
 Plain-files install in Claude Code: pull the checkout and run the installer again,
 with `--hook` again if you registered the hooks the first time. It overwrites the
 copy under `~/.claude/issue-pilot/lib` and the commands in
@@ -303,7 +403,7 @@ git pull
 
 None of these paths touches `.issue-pilot.json` in your repositories or the run
 state under `ISSUE_PILOT_HOME`, so a run in progress survives an update of the
-tooling, in Copilot CLI and opencode as in Claude Code.
+tooling, in Copilot CLI, opencode and Codex CLI as in Claude Code.
 
 ## Uninstall
 
@@ -343,7 +443,8 @@ Plain-files install in Claude Code, from the checkout:
 
 which removes `~/.claude/issue-pilot/lib` and `~/.claude/commands/issue-pilot`
 (only the commands, with a note saying the toolkit was left, while the opencode
-commands in `~/.config/opencode/commands/issue-pilot` still use it).
+commands in `~/.config/opencode/commands/issue-pilot` or the Codex skills in
+`~/.codex/skills` still use it).
 
 Plugin install in opencode (the same specifier it was added with):
 
@@ -365,7 +466,28 @@ toolkit in `~/.claude/issue-pilot/lib` while the Claude Code commands in
 the same the other way round: `./install.sh --uninstall` keeps the toolkit while
 the opencode commands exist, so removing both takes both commands.
 
-Restart Claude Code (or start a new Copilot CLI or opencode session) afterwards.
+Plugin install in Codex CLI, in this order (the plugin first, then its marketplace):
+
+```bash
+codex plugin remove issue-pilot@ingeotec
+codex plugin marketplace remove ingeotec   # only if you do not want the marketplace either
+```
+
+The marketplace added for issue-pilot holds only issue-pilot. Start a new Codex
+session afterwards.
+
+Plain-files install in Codex CLI, from the checkout:
+
+```bash
+./install.sh --codex --uninstall
+```
+
+which removes the `issue-pilot-*` skills it wrote to `~/.codex/skills` (only
+directories that hold a `SKILL.md`, and nothing else in that directory), says how
+many, and leaves the toolkit in `~/.claude/issue-pilot/lib` while the Claude Code
+commands or the opencode commands still use it (it removes it otherwise).
+
+Restart Claude Code (or start a new Copilot CLI, opencode or Codex session) afterwards.
 
 **What is left behind**, because nobody discovers this on their own:
 
@@ -373,11 +495,12 @@ Restart Claude Code (or start a new Copilot CLI or opencode session) afterwards.
   `~/.claude/settings.json` — the `PreToolUse` usage guard and the
   `UserPromptSubmit` request check — have to be removed by hand. A plugin
   install, in Claude Code or in Copilot CLI, carries its hooks in the plugin's
-  own `hooks/hooks.json`, and uninstalling the plugin removes them.
+  own `hooks/hooks.json`, and uninstalling the plugin removes them. The Codex
+  plain-files install registers no hooks, so it leaves none.
 - Every install: the run state and logs under `ISSUE_PILOT_HOME`
   (`~/.claude/issue-pilot` unless `ISSUE_PILOT_HOME` or `CLAUDE_CONFIG_DIR` says
   otherwise, holding `state/` and `logs/`, also when the runs were started from
-  Copilot CLI or opencode) are deliberately kept; delete them yourself once no run
+  Copilot CLI, opencode or Codex CLI) are deliberately kept; delete them yourself once no run
   matters.
 - Every install: `.issue-pilot.json` in each repository is a project file that
   none of these install paths touches.

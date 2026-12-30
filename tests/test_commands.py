@@ -222,7 +222,7 @@ class InitCommandOpencodeQuestion(unittest.TestCase):
     def test_the_engine_lists_of_init_and_run_name_the_third_one(self):
         run = " ".join((ROOT / "commands" / "run.md").read_text(encoding="utf-8").split())
         self.assertIn("`opencode_model` and `opencode_effort`", run)
-        self.assertIn("--engine <claude|copilot|opencode>", run)
+        self.assertIn("--engine <claude|copilot|opencode|codex>", run)
 
 
 class InitCommandFlowsByTopic(unittest.TestCase):
@@ -492,6 +492,123 @@ class CheckerTests(unittest.TestCase):
             problems("no frontmatter\n")
         with self.assertRaises(AssertionError):
             problems("---\ndescription: never closed\n")
+
+
+class CodexInTheCommandFiles(unittest.TestCase):
+    """Codex CLI is the fourth host and engine in the command files (issue 101).
+
+    The files are edited once for every host: only the sentences that list the hosts,
+    their question tools and the engines name Codex."""
+
+    def text(self, name):
+        return (ROOT / "commands" / f"{name}.md").read_text(encoding="utf-8")
+
+    def flat(self, name):
+        return " ".join(self.text(name).split())
+
+    def round3(self):
+        step = " ".join(self.text("init").split("## 4.")[1].split("## 5.")[0].split())
+        return step.split("### Round 3", 1)[1]
+
+    def test_init_detects_codex_with_the_engines_command(self):
+        flat = self.flat("init")
+        self.assertIn("what a shell can learn about the four engines", flat)
+        for needle in ("`codex` is on `PATH`", "ids `codex app-server` lists",
+                       "`default_model`", "starts no Codex session"):
+            self.assertIn(needle, flat)
+        self.assertNotIn("the three engines", flat)
+
+    def test_init_asks_for_codex_last_and_only_when_it_is_installed(self):
+        round3 = self.round3()
+        positions = [round3.index(name) for name in
+                     ("**Claude Code** (`model` and `effort`)",
+                      "**GitHub Copilot CLI** (`copilot_model` and `copilot_effort`)",
+                      "**opencode** (`opencode_model` and `opencode_effort`)",
+                      "**Codex CLI** (`codex_model` and `codex_effort`)")]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("Claude, Copilot CLI, opencode, Codex CLI (four at most)", round3)
+        self.assertIn("asked only if `codex.installed` is `true`", round3)
+        self.assertNotIn("three at most", round3)
+
+    def test_the_four_engines_stay_in_one_round(self):
+        round3 = self.round3()
+        self.assertIn("All four engines go in the same question round", round3)
+        self.assertIn("four questions is the limit of one call of the question tool", round3)
+        self.assertNotIn("follow-up", round3)
+        self.assertIn("Codex CLI: id1, id2", round3)
+
+    def test_the_codex_question_offers_its_own_default_first_and_writes_nothing_for_it(self):
+        question = self.round3().split("**Codex CLI** (`codex_model` and `codex_effort`)", 1)[1]
+        question = question.split("Do not ask about", 1)[0]
+        self.assertLess(question.index("Codex's own default"), question.index("the first ids of `codex.models`"))
+        self.assertIn('**"Codex\'s own default"**, recommended, which writes neither key', question)
+        self.assertIn("only when something other than the default was chosen", question)
+        self.assertIn("`codex.default_model`", question)
+        self.assertIn("`low`, `medium`, `high`, `xhigh` or `max`", question)
+        self.assertIn("names the model and the effort together", question)
+        self.assertIn("with the current `codex_effort` if one is set, else `high`", question)
+        self.assertIn("cannot check", question)
+
+    def test_a_typed_codex_id_is_checked_before_writing(self):
+        text = self.text("init")
+        self.assertIn('pilot_config.py" codex-models --check <id>', text)
+        self.assertLess(text.index("codex-models --check"), text.index("## 5. Write it"))
+
+    def test_init_writes_and_reports_the_codex_keys(self):
+        text = self.text("init")
+        write = " ".join(text.split("## 5. Write it", 1)[1].split("## 6.", 1)[0].split())
+        self.assertIn("`codex_model`, `codex_effort`", write)
+        report = " ".join(text.split("## 7. Report", 1)[1].split())
+        for needle in ("Codex CLI), each saying", "`codex_model` and `codex_effort`",
+                       "Codex's own model", "the Codex settings were not asked about"):
+            self.assertIn(needle, report)
+
+    def test_init_says_codex_has_no_question_tool(self):
+        flat = self.flat("init")
+        self.assertIn("Codex CLI has none, so there the questions of a round go in one "
+                      "plain-text message, numbered", flat)
+
+    def test_run_names_the_engine_and_the_keys(self):
+        run = self.text("run")
+        hint = [l for l in frontmatter_lines(run) if l.startswith("argument-hint: ")][0]
+        self.assertIn("--engine claude|copilot|opencode|codex", hint)
+        self.assertEqual(problems(run), [])
+        flat = self.flat("run")
+        for needle in ("--engine <claude|copilot|opencode|codex>", "`codex_model` and `codex_effort`",
+                       "or by Codex CLI", "`--engine codex`", "`copilot`, `opencode` or `codex` by the engine"):
+            self.assertIn(needle, flat)
+
+    def test_bug_reports_codexs_version_and_setting(self):
+        flat = self.flat("bug")
+        self.assertIn("`codex --version`", flat)
+        self.assertIn("`opencode_model` and `codex_model` are set", flat)
+        self.assertIn("`ask_user` in Copilot CLI and `question` in opencode; Codex CLI has none", flat)
+
+    def test_usage_shows_codexs_windows_and_what_the_guard_cannot_do_there(self):
+        flat = self.flat("usage")
+        for needle in ("`codex_rate_limits`", "`5h` and `7d`", "`source` — `oauth_usage`, `headers`, `copilot_plan`, "
+                       "`codex_rate_limits`, or `null`", "no usage spent", "runs hooks only once the user has trusted them",
+                       "The driver takes this same reading itself, between sessions"):
+            self.assertIn(needle, flat)
+        self.assertIn("read-only", flat)
+
+    def test_plan_and_fix_say_codex_has_no_question_tool_and_nothing_else_changed(self):
+        for name in ("plan", "fix"):
+            with self.subTest(command=name):
+                flat = self.flat(name)
+                self.assertIn("`ask_user` in Copilot CLI; Codex CLI has none, so there ask every "
+                              "question in one plain-text message, numbered, and wait for the reply", flat)
+                self.assertEqual(problems(self.text(name)), [])
+
+    def test_the_codex_skills_say_the_same_in_codex_spelling(self):
+        # The skills are generated from the files above (tests/test_codex_commands.py pins
+        # that); here only that what was said about Codex reached them.
+        skills = ROOT / "codex" / "skills"
+        run = (skills / "issue-pilot-run" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("--engine <claude|copilot|opencode|codex>", run)
+        init = (skills / "issue-pilot-init" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("**Codex CLI** (`codex_model` and `codex_effort`)", init)
+        self.assertNotIn("/issue-pilot:", init)
 
 
 if __name__ == "__main__":

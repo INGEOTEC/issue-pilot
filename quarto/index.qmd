@@ -6,8 +6,9 @@ toc: false
 
 ::: {.home-lead}
 **issue-pilot** is a plugin for [Claude Code](https://claude.com/product/claude-code),
-[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
-and [opencode](https://opencode.ai) that turns a list of issues into working,
+[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli),
+[opencode](https://opencode.ai) and [Codex CLI](https://developers.openai.com/codex/cli)
+that turns a list of issues into working,
 tested code without requiring supervision. You describe each change as an issue,
 on GitHub or as a markdown file in the project, and answer the questions it has
 once, at the start. A run then
@@ -23,7 +24,7 @@ server of your own, or no remote at all works too. See
 
 ## Where it runs
 
-issue-pilot works in three hosts, and any of the three can also be the *engine*
+issue-pilot works in four hosts, and any of the four can also be the *engine*
 that runs the unattended sessions (see [Choosing the
 engine](pages/configuration.qmd#choosing-the-engine)).
 
@@ -32,9 +33,11 @@ engine](pages/configuration.qmd#choosing-the-engine)).
 | [Claude Code](https://claude.com/product/claude-code) | [`/plugin install`](pages/install.qmd#claude-code), as a plugin, or as plain files | `/issue-pilot:plan` | `claude` | The 5-hour and weekly usage windows |
 | [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) | [`copilot plugin install`](pages/install.qmd#github-copilot-cli) | `/issue-pilot:plan` | `copilot` | The plan's monthly AI-credit budget |
 | [opencode](https://opencode.ai) | [`opencode plugin add`](pages/install.qmd#opencode), or plain files | `/issue-pilot/plan` | `opencode` | With the plugin, the Claude windows for `claude-agent` models; nothing for any other provider |
+| [Codex CLI](https://developers.openai.com/codex/cli) | [`codex plugin add`](pages/install.qmd#codex-cli), or plain files | `$issue-pilot-plan` | `codex` | The plan's five-hour and weekly windows, read through `codex` |
 
 The pages write the commands as `/issue-pilot:<name>`; in opencode they are
-spelled `/issue-pilot/<name>`, with a `/`. See [the usage
+spelled `/issue-pilot/<name>`, with a `/`, and in Codex they are skills, typed
+`$issue-pilot-<name>` followed by the request. See [the usage
 guard](pages/usage-guard.qmd) for what each host measures.
 
 ## Design principles
@@ -48,7 +51,8 @@ whichever host you use, so it uses the model you have selected there. The
 implementation, started with `/issue-pilot:run`, does not use that model: it
 always uses the one named in `.issue-pilot.json` for the engine that runs it
 (`model` and `effort` for Claude Code, `copilot_model` and `copilot_effort` for
-Copilot CLI, `opencode_model` and `opencode_effort` for opencode), and the engine
+Copilot CLI, `opencode_model` and `opencode_effort` for opencode, `codex_model`
+and `codex_effort` for Codex CLI), and the engine
 can be a different CLI from the one you planned in (`--engine`). You can
 therefore plan with the most capable model, in the short part where the decisions
 are made, and leave the long, unattended part to a more economical one. See [how
@@ -85,8 +89,10 @@ A bundled guard measures what the run spends. With Claude Code it is your 5-hour
 and weekly usage windows: over the 5-hour threshold it pauses until the window
 resets, instead of failing in the middle of an issue; over the weekly one it halts
 the run cleanly and tells you when to come back. With Copilot CLI it is the plan's
-monthly AI-credit budget, and with opencode it is the same Claude windows when
-the model is a `claude-agent` one (any other provider has no reading). See
+monthly AI-credit budget, with opencode it is the same Claude windows when
+the model is a `claude-agent` one (any other provider has no reading), and with
+Codex CLI it is the plan's five-hour and weekly windows, read through the `codex`
+binary and measured by the driver between sessions. See
 [the usage guard](pages/usage-guard.qmd).
 :::
 ::: {.pillar}
@@ -124,15 +130,16 @@ merge or push, so a project without GitHub is served as well as one with it. See
 
 `git`, `python3` and `curl`, with the standard library only, and `gh` only when
 GitHub is used; plus the CLI of the engine that runs the sessions (`claude`,
-`copilot` or `opencode`).
+`copilot`, `opencode` or `codex`).
 :::
 :::
 
 ## How it differs from a plan mode {#plan-mode}
 
-Each of the three hosts already separates planning from doing: [Claude Code](https://code.claude.com/docs/en/permission-modes) has a plan
-mode, [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) has a plan mode, and [opencode](https://opencode.ai/docs/agents) has a Plan agent that explores and plans without
-editing project files. A plan made in any of them can then be carried out in the
+Each of the four hosts already separates planning from doing: [Claude Code](https://code.claude.com/docs/en/permission-modes) has a plan
+mode, [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) has a plan mode, [opencode](https://opencode.ai/docs/agents) has a Plan agent that explores and plans without
+editing project files, and [Codex CLI](https://developers.openai.com/codex/cli/slash-commands#switch-to-plan-mode-with-plan) has a `/plan` mode that proposes a
+plan before the work starts. A plan made in any of them can then be carried out in the
 same conversation. issue-pilot builds on that idea and extends it to work that is
 long, spans several issues and runs without anyone present. The plan becomes a
 document that outlives the conversation, and the doing becomes a process that
@@ -210,11 +217,27 @@ Open a new opencode session, then, with a `/` where the others have a `:`:
 /issue-pilot/run <the number of the issue it opened>
 ```
 
+In Codex CLI, in a terminal:
+
+```bash
+codex plugin marketplace add INGEOTEC/issue-pilot
+codex plugin add issue-pilot@ingeotec
+```
+
+Open a new Codex session. Codex has skills, not commands, so each command is typed
+`$issue-pilot-<name>` followed by the request:
+
+```
+$issue-pilot-init
+$issue-pilot-plan add a --format flag to the export command
+$issue-pilot-run <the number of the issue it opened>
+```
+
 ## Where to go next
 
 - [Install](pages/install.qmd): requirements, and the install in Claude Code,
-  GitHub Copilot CLI and opencode, as a plugin or as plain files, and what each
-  engine needs to run.
+  GitHub Copilot CLI, opencode and Codex CLI, as a plugin or as plain files, and
+  what each engine needs to run.
 - [Usage](pages/usage.qmd): the loop step by step, the commands and a minimal
   configuration.
 - [Without GitHub](pages/without-github.qmd): `tracker`, `landing`, issues as

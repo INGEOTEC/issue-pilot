@@ -2,7 +2,7 @@
 title: "The usage guard"
 ---
 
-A run is unattended for hours, so something has to watch what it spends. That is the usage guard: a bundled hook that measures what the run is consuming every few minutes and pauses or halts the run before a limit is hit. What it measures depends on the host and on the engine: the 5-hour and weekly usage windows on Claude Code, the plan's monthly AI-credit budget on GitHub Copilot CLI, and, on opencode, the same Claude windows when the model is a `claude-agent` one (every other provider has no reading). The guard on Claude Code is described first, since the others build on it; what differs on Copilot CLI and on opencode follows.
+A run is unattended for hours, so something has to watch what it spends. That is the usage guard: a bundled hook that measures what the run is consuming every few minutes and pauses or halts the run before a limit is hit. What it measures depends on the host and on the engine: the 5-hour and weekly usage windows on Claude Code, the plan's monthly AI-credit budget on GitHub Copilot CLI, on opencode, the same Claude windows when the model is a `claude-agent` one (every other provider has no reading), and, on Codex CLI, the plan's five-hour and weekly windows. The guard on Claude Code is described first, since the others build on it; what differs on Copilot CLI, on opencode and on Codex CLI follows.
 
 ## On Claude Code {#on-claude-code}
 
@@ -80,8 +80,9 @@ it never sleeps and never writes a halt:
 }
 ```
 
-- `source` — `oauth_usage` or `headers`, whichever produced the reading, or
-  `null` when none did (for instance a 429).
+- `source` — `oauth_usage` or `headers`, whichever produced the reading (on the other
+  hosts `copilot_plan` or `codex_rate_limits`), or `null` when none did (for instance a
+  429).
 - `reason` — `null` when there is a reading; otherwise one sentence naming what
   refused and the HTTP status (`usage endpoint rate limited (HTTP 429), retry in
   2457s; headers probe answered HTTP 500`).
@@ -103,10 +104,11 @@ prints `{"error": ...}` instead, and the guard lets every call through.
 | `USAGE_GUARD_THRESHOLD` | `70` | Percent of a short window at which to start waiting. |
 | `USAGE_GUARD_LONG_THRESHOLD` | `90` | Percent of a long (weekly) window at which to halt. |
 | `USAGE_GUARD_LONG_ACTION` | `halt` | `halt`, `warn` or `ignore`. |
-| `USAGE_GUARD_SOURCE` | `auto` | `auto`, `headers`, `oauth` or `copilot`: which reading to take (see above). |
+| `USAGE_GUARD_SOURCE` | `auto` | `auto`, `headers`, `oauth`, `copilot` or `codex`: which reading to take (see above). |
 | `USAGE_GUARD_GITHUB_API` | `https://api.github.com` | Base URL of the Copilot plan reading (tests, GitHub Enterprise). |
-| `ISSUE_PILOT_RATE_LIMIT_WAIT` | `1800` | Seconds the driver waits after a Copilot rate limit that is not the weekly or plan one. |
+| `ISSUE_PILOT_RATE_LIMIT_WAIT` | `1800` | Seconds the driver waits after a Copilot rate limit that is not the weekly or plan one, or after a Codex usage limit it has no reading for. |
 | `ISSUE_PILOT_RATE_LIMIT_RETRIES` | `4` | Such waits on one issue before the run halts. |
+| `ISSUE_PILOT_RATE_LIMIT_BUFFER` | `60` | Seconds added to a window's reset when the driver sleeps until it, after a Codex session ended on its usage limit. |
 | `USAGE_GUARD_OAUTH_RETRY` | `86400` | Seconds to leave `/api/oauth/usage` alone after a 401/403 (a 429 uses its own `retry-after`). Only in `auto`. |
 | `USAGE_GUARD_INTERVAL` | `300` | Seconds between real measurements. |
 | `USAGE_GUARD_MAX_WAIT` | `21600` | Longest single sleep, and the line between a short and a long window. |
@@ -203,3 +205,66 @@ the model (`opencode_model`, `provider/model`):
   ends normally, and any older than 30 days is pruned when a new one is written.
   If you move `ISSUE_PILOT_HOME`, the server needs the same variable in its
   environment, or the plugin will not recognise the run's sessions.
+
+## On Codex CLI {#on-codex-cli}
+
+
+A run on Codex CLI (see [Choosing the engine](configuration.qmd#choosing-the-engine)) spends the
+usage of the plan Codex is logged in with, not Claude's windows or Copilot's
+budget, so the guard reads that instead. A ChatGPT plan has two windows, a
+**five-hour** one and a **weekly** one. With `ISSUE_PILOT_ENGINE=codex` (the driver
+sets it), or with no engine set and Codex as the host (`USAGE_GUARD_SOURCE=codex`
+pins it), the reading is the plan's rate limits as `codex app-server` reports them,
+asked of the `codex` binary itself: the request spends no usage and answers in about
+a second, and `--check` reports the source `codex_rate_limits`. The windows are named
+`5h` and `7d` like Claude's, by their length (a window of 1440 minutes or less is
+`5h`, a longer one `7d`), so the same decision applies. No credential file is read
+and no OpenAI endpoint is called: everything goes through `codex`. An API-key login
+has no windows, so then there is no reading and nothing is measured: every call goes
+through, and `--check` says why.
+
+The thresholds are the guard's own, with the same variables ([the table of variables](#on-claude-code)):
+a short window over `USAGE_GUARD_THRESHOLD` (70 %) is waited out until it resets, a
+long one over `USAGE_GUARD_LONG_THRESHOLD` (90 %) halts the run
+(`USAGE_GUARD_LONG_ACTION`), and `USAGE_GUARD_MAX_WAIT` is the line between the two.
+`--check` and `/issue-pilot:usage` (typed `$issue-pilot-usage` in Codex) show the
+reading and what the guard would do about it; in a Codex session they take the Codex
+reading by themselves, and `ISSUE_PILOT_ENGINE=codex usage-guard.sh --check` takes it
+from anywhere. A run on Codex is never measured on Claude's or Copilot's windows, nor
+the other way round: Codex has a halt file of its own, `usage-guard-codex.halt`
+(and a state file), so a Codex halt never stops a Claude run and the reverse.
+
+How an unattended run is kept inside the windows:
+
+- **The driver measures between sessions.** No hook runs inside an unattended Codex
+  session (Codex runs hooks only once the user trusts them, and the driver does not
+  force them), so before each issue and before each retry the driver takes the
+  reading itself, through `usage-guard.sh --check`. A short window over its threshold
+  is slept out until it resets, then the session starts. A long window over its
+  threshold is recorded in `usage-guard-codex.halt` and the run stops cleanly
+  between issues, saying so.
+- **A session that ends on Codex's usage-limit message** (`You've hit your usage
+  limit`; the wording was read from the binary, not seen in a live session) did not
+  fail its issue: the attempt is taken back and the windows are read again. A window
+  at 100 %, or one the guard would wait on, that resets within `USAGE_GUARD_MAX_WAIT`
+  is slept out until its reset plus `ISSUE_PILOT_RATE_LIMIT_BUFFER` seconds (60) and
+  the same conversation continues. With no reading the driver waits
+  `ISSUE_PILOT_RATE_LIMIT_WAIT` seconds (1800) and resumes, at most
+  `ISSUE_PILOT_RATE_LIMIT_RETRIES` times (4) on one issue; anything else is a halt.
+  A wait is not an attempt.
+- **To resume a halted run**, once the window has reset: clear the halt with
+  `usage-guard.sh --clear` (it forgets the recorded halts, Claude's and Codex's),
+  then `issues_run.sh --resume`; the driver prints both lines when it stops. The
+  issue is still pending and no attempt was used.
+- **The plugin's hooks** (`codex/hooks.json`) also register the guard before tool
+  calls, but only once you have trusted the hooks in Codex, and what a Codex hook
+  sees was not measured: nothing here depends on them.
+
+What it cannot do:
+
+- **Nothing pauses a session while it runs.** A single unattended session that
+  spends the rest of a window does so in the middle of a session: nothing can stop
+  it there, and the driver deals with the consequence afterwards, by the message
+  above.
+- **The hooks need your trust.** Without it the guard does not run inside Codex at
+  all, and only the driver's reading between sessions protects a run.

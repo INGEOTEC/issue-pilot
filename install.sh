@@ -14,13 +14,22 @@
 #   ./install.sh              install or update
 #   ./install.sh --hook       also register the hooks in settings.json
 #   ./install.sh --uninstall  remove everything this script installed (the toolkit
-#                             stays while the opencode commands still use it)
+#                             stays while the opencode commands or the Codex skills
+#                             still use it)
 #
 #   ./install.sh --opencode              install into opencode instead: the toolkit,
 #                                        and the commands as /issue-pilot/<name> in
 #                                        ~/.config/opencode/commands/issue-pilot/
 #   ./install.sh --opencode --uninstall  remove those commands (and the toolkit,
-#                                        when no Claude commands are left using it)
+#                                        when no Claude commands or Codex skills are
+#                                        left using it)
+#
+#   ./install.sh --codex                 install into Codex CLI instead: the toolkit,
+#                                        and the commands as skills, typed
+#                                        $issue-pilot-<name>, in ~/.codex/skills/
+#                                        (or $CODEX_HOME/skills)
+#   ./install.sh --codex --uninstall     remove those skills (and the toolkit, when no
+#                                        Claude or opencode commands are left using it)
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,14 +39,19 @@ COMMANDS="$CLAUDE_DIR/commands/issue-pilot"
 SETTINGS="$CLAUDE_DIR/settings.json"
 OPENCODE_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
 OPENCODE_COMMANDS="$OPENCODE_CONFIG/commands/issue-pilot"
+# Codex reads ~/.codex/skills and also ~/.agents/skills (codex-cli 0.180.0,
+# 2026-12-30), but opencode reads ~/.agents/skills too: installing there would give
+# opencode's users a second set of commands, so this route uses Codex's own.
+CODEX_SKILLS="${CODEX_HOME:-$HOME/.codex}/skills"
 
-WITH_HOOK=0; UNINSTALL=0; WITH_OPENCODE=0
+WITH_HOOK=0; UNINSTALL=0; WITH_OPENCODE=0; WITH_CODEX=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --hook) WITH_HOOK=1; shift;;
     --uninstall) UNINSTALL=1; shift;;
     --opencode) WITH_OPENCODE=1; shift;;
-    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \?//'; exit 0;;
+    --codex) WITH_CODEX=1; shift;;
+    -h|--help) sed -n '2,32p' "$0" | sed 's/^# \?//'; exit 0;;
     *) echo "unknown option: $1" >&2; exit 2;;
   esac
 done
@@ -47,30 +61,85 @@ if [[ $WITH_OPENCODE -eq 1 && $WITH_HOOK -eq 1 ]]; then
   exit 2
 fi
 
+if [[ $WITH_CODEX -eq 1 && $WITH_HOOK -eq 1 ]]; then
+  echo "error: --hook and --codex do not go together: this route registers no hooks in Codex (the Codex plugin has them)." >&2
+  exit 2
+fi
+
+if [[ $WITH_CODEX -eq 1 && $WITH_OPENCODE -eq 1 ]]; then
+  echo "error: --codex and --opencode do not go together: one route per call." >&2
+  exit 2
+fi
+
+# The Codex skills this script wrote: the issue-pilot-* directories that hold a
+# SKILL.md.  Nothing else under the skills directory is ever listed or removed.
+codex_skill_dirs() {
+  local d
+  for d in "$CODEX_SKILLS"/issue-pilot-*/; do
+    [[ -f "${d}SKILL.md" ]] && printf '%s\n' "${d%/}"
+  done
+  return 0
+}
+
+# The toolkit is shared by the three plain-files routes, which point into it:
+# an uninstall keeps it while one of the others is still installed.  Prints one
+# line per route still using it, and nothing when none does.  ($1 is the route
+# being uninstalled, and is not counted.)  (Review fix-1, then the third route.)
+toolkit_users() {
+  [[ "$1" != claude && -d "$COMMANDS" ]] && echo "the Claude commands in $COMMANDS"
+  [[ "$1" != opencode && -d "$OPENCODE_COMMANDS" ]] && echo "the opencode commands in $OPENCODE_COMMANDS"
+  [[ "$1" != codex && -n "$(codex_skill_dirs)" ]] && echo "the Codex skills in $CODEX_SKILLS"
+  return 0
+}
+
+# Remove the toolkit, or say what keeps it.  ($1: the route being uninstalled.)
+release_toolkit() {
+  local users first=1 line
+  users="$(toolkit_users "$1")"
+  if [[ -z "$users" ]]; then
+    rm -rf "$LIB"
+    echo "removed $LIB (nothing else uses it)"
+    return 0
+  fi
+  while IFS= read -r line; do
+    if [[ $first -eq 1 ]]; then
+      echo "left $LIB: $line still use it."
+      first=0
+    else
+      echo "      $line also use it."
+    fi
+  done <<< "$users"
+}
+
 if [[ $WITH_OPENCODE -eq 1 && $UNINSTALL -eq 1 ]]; then
   rm -rf "$OPENCODE_COMMANDS"
   echo "removed $OPENCODE_COMMANDS"
-  if [[ -d "$COMMANDS" ]]; then
-    echo "left $LIB: the Claude commands in $COMMANDS still use it."
-  else
-    rm -rf "$LIB"
-    echo "removed $LIB (nothing else uses it)"
-  fi
+  release_toolkit opencode
+  echo "note: run state in ${ISSUE_PILOT_HOME:-$CLAUDE_DIR/issue-pilot} was left alone."
+  exit 0
+fi
+
+if [[ $WITH_CODEX -eq 1 && $UNINSTALL -eq 1 ]]; then
+  removed=0
+  while IFS= read -r dir; do
+    [[ -n "$dir" ]] || continue
+    rm -rf "$dir"
+    removed=$((removed + 1))
+  done <<< "$(codex_skill_dirs)"
+  echo "removed $removed issue-pilot skills from $CODEX_SKILLS"
+  release_toolkit codex
   echo "note: run state in ${ISSUE_PILOT_HOME:-$CLAUDE_DIR/issue-pilot} was left alone."
   exit 0
 fi
 
 if [[ $UNINSTALL -eq 1 ]]; then
-  # The toolkit is shared with the opencode commands (./install.sh --opencode),
-  # which point into it: keep it while they exist, as --opencode --uninstall keeps
-  # it while the Claude commands do.  (Review fix-1.)
-  if [[ -d "$OPENCODE_COMMANDS" ]]; then
-    rm -rf "$COMMANDS"
-    echo "removed $COMMANDS"
-    echo "left $LIB: the opencode commands in $OPENCODE_COMMANDS still use it."
-  else
-    rm -rf "$LIB" "$COMMANDS"
+  rm -rf "$COMMANDS"
+  if [[ -z "$(toolkit_users claude)" ]]; then
+    rm -rf "$LIB"
     echo "removed $LIB and $COMMANDS"
+  else
+    echo "removed $COMMANDS"
+    release_toolkit claude
   fi
   echo "note: the hooks, if you registered them, are still in $SETTINGS;"
   echo "      remove the issue-pilot entries from its PreToolUse and UserPromptSubmit lists by hand."
@@ -128,6 +197,29 @@ if [[ $WITH_OPENCODE -eq 1 ]]; then
       break
     fi
   done
+  exit 0
+fi
+
+if [[ $WITH_CODEX -eq 1 ]]; then
+  for tool in git codex python3 curl; do
+    command -v "$tool" >/dev/null 2>&1 || echo "warning: \`$tool\` is not on PATH; issue-pilot needs it" >&2
+  done
+  command -v gh >/dev/null 2>&1 || echo "warning: \`gh\` is not on PATH; issue-pilot needs it for projects on GitHub" >&2
+
+  install_toolkit
+  mkdir -p "$CODEX_SKILLS"
+  # Codex has no plugin commands, only skills: each command becomes
+  # issue-pilot-<name>/SKILL.md, typed $issue-pilot-<name> <request>, with the
+  # toolkit's path baked in and, for plan and fix, the check a hook makes elsewhere
+  # (Codex hooks run only once the user trusts them, so nothing depends on one).
+  # commands/*.md are not edited for this; the code is scripts/codex_commands.py,
+  # which also generates the skills of the Codex plugin (codex/skills/).
+  python3 "$SRC/scripts/codex_commands.py" write --root "$LIB" "$CODEX_SKILLS"
+  echo "installed:"
+  echo "  toolkit  -> $LIB"
+  echo "  skills   -> $CODEX_SKILLS  (\$issue-pilot-run, \$issue-pilot-plan, ...)"
+  echo
+  echo "Open a new Codex session, then try:  \$issue-pilot-plan <what you want built>"
   exit 0
 fi
 

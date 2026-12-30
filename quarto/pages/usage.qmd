@@ -5,11 +5,13 @@ title: "Usage"
 issue-pilot is a loop. Each step is a command; the first is done once per
 repository and the rest as often as there is work. The loop is the same in
 [Claude Code](https://claude.com/product/claude-code), [GitHub Copilot
-CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
-and [opencode](https://opencode.ai). This page writes the commands as
-`/issue-pilot:<name>`, which is how Claude Code and Copilot CLI spell them; **in
-opencode they are `/issue-pilot/<name>`**, with a `/` (`/issue-pilot/plan`,
-`/issue-pilot/run`, ...).
+CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli),
+[opencode](https://opencode.ai) and [Codex CLI](https://developers.openai.com/codex/cli).
+This page writes the commands as `/issue-pilot:<name>`, which is how Claude Code
+and Copilot CLI spell them; **in opencode they are `/issue-pilot/<name>`**, with a
+`/` (`/issue-pilot/plan`, `/issue-pilot/run`, ...), and **in Codex they are skills,
+`$issue-pilot-<name>`** followed by the request (`$issue-pilot-plan <what you want
+built>`, `$issue-pilot-run 165 166`).
 
 ```
   /issue-pilot:init        ->  .issue-pilot.json, once per repository
@@ -70,14 +72,18 @@ A typical `.issue-pilot.json`:
   "copilot_model": "claude-sonnet-5.5",
   "copilot_effort": "high",
   "opencode_model": "claude-agent/sonnet",
-  "opencode_effort": "high"
+  "opencode_effort": "high",
+  "codex_model": "gpt-6.2-sol",
+  "codex_effort": "high"
 }
 ```
 
 Each engine reads only its own pair: `model` and `effort` for Claude Code,
 `copilot_model` and `copilot_effort` for Copilot CLI, `opencode_model` and
-`opencode_effort` for opencode. One file therefore serves the three, and a project
-that uses a single engine may omit the other pairs.
+`opencode_effort` for opencode, `codex_model` and `codex_effort` for Codex CLI. One
+file therefore serves the four, and a project that uses a single engine may omit
+the other pairs (Codex's pair may be omitted anyway: unset, Codex's own default
+applies).
 
 `test_command` is the one setting with no sensible fallback: it is the suite that
 has to be green before a commit. A project with no tests can set it to a command
@@ -86,8 +92,8 @@ that exits 0. Every other setting has a default, listed in
 
 ### The engine
 
-The autonomous sessions are run by Claude Code, by GitHub Copilot CLI or by
-opencode, whichever CLI you typed `/issue-pilot:run` in unless the `engine`
+The autonomous sessions are run by Claude Code, by GitHub Copilot CLI, by
+opencode or by Codex CLI, whichever CLI you typed `/issue-pilot:run` in unless the `engine`
 setting or `--engine` says otherwise, each with its own model settings. How it is
 chosen, and how to run the plan from one CLI and the run in another, is in
 [Configuration](configuration.qmd#choosing-the-engine).
@@ -179,11 +185,13 @@ run. The guard itself is described in [The usage guard](usage-guard.qmd).
 
 What is read depends on the engine of the run: the Claude usage windows (the
 5-hour and the weekly one) on the `claude` engine, the plan's monthly AI-credit
-budget on Copilot CLI, and, on opencode, the Claude windows for `claude-agent`
-models and nothing for any other provider. Each case has its own section in
+budget on Copilot CLI, on opencode the Claude windows for `claude-agent`
+models and nothing for any other provider, and on Codex CLI the plan's five-hour
+and weekly windows (`$issue-pilot-usage` there). Each case has its own section in
 [The usage guard](usage-guard.qmd): [on Claude Code](usage-guard.qmd#on-claude-code),
-[on Copilot CLI](usage-guard.qmd#on-copilot-cli) and
-[on opencode](usage-guard.qmd#on-opencode).
+[on Copilot CLI](usage-guard.qmd#on-copilot-cli),
+[on opencode](usage-guard.qmd#on-opencode) and
+[on Codex CLI](usage-guard.qmd#on-codex-cli).
 
 ## fix
 
@@ -260,14 +268,14 @@ branch.
 /issue-pilot:bug the driver died with a traceback
 ```
 
-In opencode it is `/issue-pilot/bug`. When issue-pilot itself fails (a command that
+In opencode it is `/issue-pilot/bug` and in Codex `$issue-pilot-bug`. When issue-pilot itself fails (a command that
 refuses wrongly, a driver that dies, a run blocked for no good reason, a hook that
 misfires), run this right after it, with a line saying what went wrong if you
 like. It works in a repository that is not configured, and with or without a
 description. It is a prompt, with no script behind it.
 
 - **What it collects.** The command that failed and its error output; the
-  versions of issue-pilot, of the host (Claude Code, Copilot CLI or opencode), of
+  versions of issue-pilot, of the host (Claude Code, Copilot CLI, opencode or Codex CLI), of
   Python, git and `gh` (and of Node.js, when the host is opencode), and the
   operating system (no hostname); and, when there is
   a run, its state: the engine, the model, the driver, and each item's state and
@@ -292,7 +300,7 @@ description. It is a prompt, with no script behind it.
 
 ## The commands
 
-In opencode the same commands are spelled `/issue-pilot/<name>`. The driver
+In opencode the same commands are spelled `/issue-pilot/<name>`, and in Codex they are skills, `$issue-pilot-<name>`. The driver
 underneath them, for the times you want it directly, is described in
 [How a run behaves](run.qmd#driver).
 

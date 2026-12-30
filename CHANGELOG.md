@@ -6,6 +6,72 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-30
+
+### Added
+
+- **Codex CLI as the fourth engine of unattended runs** (`scripts/engines/codex.sh`).
+  `engine: codex`, `--engine codex` and `ISSUE_PILOT_ENGINE=codex` run each session
+  as `codex exec`, with `codex_model` and `codex_effort` (`ISSUE_PILOT_CODEX_MODEL`,
+  `ISSUE_PILOT_CODEX_EFFORT`; unset, Codex's own default applies, and `model` and
+  `effort` are never read there). A run started from a Codex session selects the
+  engine by itself. An unattended Codex session is sandboxed (`workspace-write`,
+  network on, the run's state directory and the git directory writable, approvals
+  never asked) and never uses a `--dangerously-…` flag. The thread id Codex reports
+  is what a retry or a dependent issue resumes, a model or effort Codex refuses stops
+  the run with a message naming the setting, and the raw events are kept next to each
+  log as `issue-<n>-attempt-<k>.codex.jsonl`. `pilot_config.py codex-models` lists the
+  models (asked of `codex app-server`, which spends no usage).
+- **Codex usage limits.** The plan's five-hour and weekly windows are read through
+  `codex app-server` (source `codex_rate_limits`, windows `5h` and `7d`; an API-key
+  login has none), with the guard's thresholds and variables, a halt file of its own
+  (`usage-guard-codex.halt`) and no credential file touched. No hook runs inside an
+  unattended Codex session, so the driver measures between sessions: it waits out a
+  short window, halts at a long one, and a session that ends on Codex's usage-limit
+  message is not an attempt and is repeated after the reset (or the run halts).
+  `ISSUE_PILOT_RATE_LIMIT_BUFFER` (60) and `ISSUE_PILOT_CODEX_TIMEOUT` (10) are new.
+- **The Codex plugin** (`.codex-plugin/plugin.json`, the marketplace `ingeotec` of this
+  repository, `codex/hooks.json`): `codex plugin marketplace add INGEOTEC/issue-pilot`
+  and `codex plugin add issue-pilot@ingeotec`. The nine commands are skills generated
+  from `commands/*.md` (`scripts/codex_commands.py`, committed in `codex/skills/`),
+  typed `$issue-pilot-<name>` followed by the request. The plugin's hooks (the early
+  refusal of an empty plan or fix, the usage guard before tool calls) run only once
+  the user trusts them in Codex, so nothing depends on them: the `plan` and `fix`
+  skills check the request themselves.
+- `./install.sh --codex` (and `--codex --uninstall`): the plain-files route, with the
+  skills in `${CODEX_HOME:-~/.codex}/skills` and no hooks. `--hook` and `--codex` do
+  not go together.
+- `/issue-pilot:init` asks which Codex model and effort the unattended sessions use
+  when `codex` is installed; `/issue-pilot:usage` and `/issue-pilot:bug` know Codex.
+- The README and the website describe four hosts and engines, with the install,
+  update and uninstall lines of both Codex routes and a section on the usage guard on
+  Codex CLI.
+
+### Changed
+
+- `/issue-pilot:init` now also asks about Codex on a machine that has `codex`
+  installed (nothing is written for "Codex's own default"), and `pilot_config.py
+  engines` reports four engines.
+- `usage-guard.sh --clear` also forgets a Codex halt, and a Codex halt never stops a
+  Claude, Copilot or opencode run.
+- A script started from a shell that has both `CODEX_THREAD_ID` and another CLI's
+  marker (one CLI inside another's shell) is "ambiguous" and means Claude, with the
+  usual note, as for the other CLIs. Nothing changes for the Claude, Copilot and
+  opencode hosts and engines otherwise.
+- `./install.sh --uninstall` and `--opencode --uninstall` keep the toolkit while Codex
+  skills still use it.
+- `pilot_host.py shell` knows a fourth marker, `CODEX_THREAD_ID`: a shell with only
+  that one is `codex` (it was `none`), which makes a driver or `usage-guard.sh
+  --check` started from a Codex session take the Codex engine and reading. `pilot_host.py
+  hook` is not changed: a Codex hook carries no `CODEX_*` variable, so the plugin's
+  hooks say the host on their own command line.
+- `issues_state.py session --clear` forgets the stored conversation id (the Codex
+  engine uses it when it could not learn the thread id), and the driver's
+  `--- <engine> exited with status N (session <id>)` line names the id the state
+  holds after the session (for Claude, Copilot and opencode the one it always showed).
+- `/issue-pilot:usage`'s description now names the Copilot and Codex readings, not only
+  Claude's.
+
 ## [0.15.0] - 2026-12-23
 
 ### Added
