@@ -297,6 +297,11 @@ class Sessions(CodexCase):
         first = json.loads([l for l in raw.splitlines() if l.startswith("{")][0])
         self.assertEqual(stored, first["thread_id"])
 
+    def test_the_exit_line_names_the_thread_id_and_not_the_id_the_driver_made_up(self):
+        out = self.run_driver("--no-interview", "1", check=True)
+        stored = self.state()["session"]
+        self.assertIn("--- codex exited with status 0 (session %s)" % stored, out.stdout)
+
     def test_a_retry_resumes_that_thread_with_the_overrides_and_no_sandbox_flags(self):
         self.run_driver("--no-interview", "1", env=self.plan("touch", "done"), check=True)
         first, retry = self.codex_calls()

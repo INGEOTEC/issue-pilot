@@ -777,7 +777,7 @@ def cmd_session(args):
     # the next attempt must start a new one instead of resuming a made-up id.
     state["session"] = None if args.clear else args.uuid
     save(state)
-    print(f"session {args.uuid} recorded")
+    print("session cleared" if args.clear else f"session {args.uuid} recorded")
 
 
 def cmd_attempt(args):
@@ -1040,8 +1040,9 @@ def latest_attempt_log(state):
 def guard_check(state=None):
     """Output of `usage-guard.sh --check`, or a one-line error; never raises.
 
-    A run on Copilot is read as one (its plan budget).  One on Codex takes no
-    Claude reading either (the guard stands aside; Codex has no reading yet).  One on opencode takes no
+    A run on Copilot is read as one (its plan budget), and one on Codex on Codex's
+    own two windows (never Claude's; the guard takes that reading when it is told
+    ISSUE_PILOT_ENGINE=codex).  One on opencode takes no
     reading, whichever CLI this report is asked from, unless its model is a
     `claude-agent/...` one: those are served by the local Claude Code, so the
     Claude windows are what the run spends and they are read as for a Claude run.

@@ -728,7 +728,11 @@ while next_json=$(python3 "$STATE" next); do
     # read afterwards instead of guessed at.
     rc=0
     engine_session_print "$prompt" "$log" "${session_args[@]}" || rc=$?
-    echo "--- $ENGINE_NAME exited with status $rc (session ${session_args[1]})" | tee -a "$log"
+    # The id the state holds after the session: the one the driver gave, except for an
+    # engine that learns it from its CLI (Codex stores its thread_id).  With none
+    # stored, the one that was asked for.
+    shown_session="$(current_session)"
+    echo "--- $ENGINE_NAME exited with status $rc (session ${shown_session:-${session_args[1]}})" | tee -a "$log"
 
     # An engine may recognise a session that was refused before it began (a
     # model its CLI does not offer): that is not an attempt, and it stops the run.

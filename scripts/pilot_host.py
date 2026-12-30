@@ -39,10 +39,12 @@ Codex CLI (measured on codex-cli 0.180.0, 2026-12-30) sets CODEX_THREAD_ID,
 CODEX_SESSION_ID, CODEX_CI, CODEX_SANDBOX, CODEX_TOOL_CALL_ID and CODEX_VERSION in
 the shell of the agent's commands; markers of a surrounding CLI (OPENCODE,
 CLAUDECODE) are inherited there like the others.  CODEX_THREAD_ID is the one
-relied on: it is set in every agent shell and belongs to one session.  Not
-measured: what a Codex hook sees.  Nothing here depends on Codex hooks (they run
-only once the user trusts them), so `hook_host` is not changed and never answers
-"codex".
+relied on: it is set in every agent shell and belongs to one session.  A Codex
+hook, measured on the same version and day, gets PLUGIN_ROOT, CLAUDE_PLUGIN_ROOT,
+PLUGIN_DATA and CLAUDE_PLUGIN_DATA and no CODEX_* variable, so nothing marks it as
+Codex's.  That is why `hook_host` is not changed and never answers "codex" (the
+Codex plugin's hooks say which host they are on their own command line), and
+nothing here depends on Codex hooks anyway: they run only once the user trusts them.
 
 So a hook asks `hook_host` ("who launched me?"), and a script started from an
 agent's shell or a terminal asks `shell_host`.

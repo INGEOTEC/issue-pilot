@@ -122,8 +122,9 @@ class RunState(PilotTestCase):
         # stored one is forgotten so the next attempt starts a new conversation.
         self.init()
         self.run_script("issues_state.py", "session", "0f0f0f0f-0000-4000-8000-000000000001")
-        self.run_script("issues_state.py", "session", "--clear")
+        out = self.run_script("issues_state.py", "session", "--clear")
         self.assertIsNone(self.state()["session"])
+        self.assertEqual(out.stdout.strip(), "session cleared")
         self.run_script("issues_state.py", "session", "--clear")       # and again: harmless
         self.assertIsNone(self.state()["session"])
 

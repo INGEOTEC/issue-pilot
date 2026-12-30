@@ -60,6 +60,17 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   opencode hosts and engines otherwise.
 - `./install.sh --uninstall` and `--opencode --uninstall` keep the toolkit while Codex
   skills still use it.
+- `pilot_host.py shell` knows a fourth marker, `CODEX_THREAD_ID`: a shell with only
+  that one is `codex` (it was `none`), which makes a driver or `usage-guard.sh
+  --check` started from a Codex session take the Codex engine and reading. `pilot_host.py
+  hook` is not changed: a Codex hook carries no `CODEX_*` variable, so the plugin's
+  hooks say the host on their own command line.
+- `issues_state.py session --clear` forgets the stored conversation id (the Codex
+  engine uses it when it could not learn the thread id), and the driver's
+  `--- <engine> exited with status N (session <id>)` line names the id the state
+  holds after the session (for Claude, Copilot and opencode the one it always showed).
+- `/issue-pilot:usage`'s description now names the Copilot and Codex readings, not only
+  Claude's.
 
 ## [0.15.0] - 2026-12-23
 

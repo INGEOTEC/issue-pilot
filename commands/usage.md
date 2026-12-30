@@ -1,5 +1,5 @@
 ---
-description: Show how much of the Claude usage windows is left and what the usage guard would do about it
+description: Show how much of the usage windows (Claude's, the Copilot plan's or Codex's) is left and what the usage guard would do about it
 allowed-tools: Bash
 ---
 

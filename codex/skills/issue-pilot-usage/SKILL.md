@@ -1,6 +1,6 @@
 ---
 name: issue-pilot-usage
-description: "Show how much of the Claude usage windows is left and what the usage guard would do about it. An issue-pilot command: use it only when the user invokes $issue-pilot-usage by name."
+description: "Show how much of the usage windows (Claude's, the Copilot plan's or Codex's) is left and what the usage guard would do about it. An issue-pilot command: use it only when the user invokes $issue-pilot-usage by name."
 ---
 
 **This command runs in Codex CLI.** Read what follows as part of the instructions below, and where it differs from them, it wins:
