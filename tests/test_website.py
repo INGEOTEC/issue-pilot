@@ -100,6 +100,10 @@ COPILOT_MIGRATION = [
     "copilot plugin marketplace add INGEOTEC/plugins",
     "copilot plugin install issue-pilot@ingeotec",
 ]
+# What the pages said while this repository still kept the old catalog (removed in 0.16.1,
+# review fix-1 of issue 103): none of it may come back.
+KEPT_CATALOG = ("catalog is kept in", "will be removed in a later release",
+                "work with the old catalog", "Nothing breaks in the meantime")
 STALE_CATALOG = ("marketplace add INGEOTEC/issue-pilot",
                  "marketplace add /path/to/issue-pilot",
                  "is its own marketplace",
@@ -112,6 +116,15 @@ def qmd_files():
 
 def documentation_files():
     return [ROOT / "README.md", ROOT / "CONTRIBUTING.md", *qmd_files()]
+
+
+def section_of(text, heading):
+    """The body of the section whose heading line is `heading` (any level), up to the next
+    heading of the same or a higher level."""
+    level = len(heading) - len(heading.lstrip("#"))
+    match = re.search(r"^" + re.escape(heading) + r"\n(.*?)(?=^#{1,%d} |\Z)" % level, text, re.M | re.S)
+    assert match, heading
+    return match.group(1)
 
 
 def anchors_of(path):
@@ -242,6 +255,58 @@ class QuartoContentTests(unittest.TestCase):
                 after = flat[flat.index("copilot plugin marketplace remove ingeotec"):]
                 self.assertIn("refuses", after)
                 self.assertIn("other plugins", after)
+
+    def test_the_migration_section_says_the_old_catalog_was_removed(self):
+        # Review fix-1 of issue 103: 0.16.1 removed the last catalog this repository kept
+        # (.claude-plugin/marketplace.json); the section says so, in the README and the site.
+        for path, heading in ((ROOT / "README.md", "### Moving from the old catalog"),
+                              (QUARTO / "pages" / "install.qmd", "## Moving from the old catalog")):
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                section = re.sub(r"\s+", " ", section_of(path.read_text(), heading))
+                self.assertIn("removed in 0.16.1", section)
+                self.assertIn("no longer offers anything", section)
+                self.assertIn("no longer updates", section)
+                for host in ("Claude Code", "Copilot CLI", "Codex CLI"):
+                    self.assertIn(host, section)
+
+    def test_no_page_says_the_old_catalog_is_still_kept(self):
+        for path in (ROOT / "README.md", ROOT / "CONTRIBUTING.md", *qmd_files()):
+            text = re.sub(r"\s+", " ", path.read_text())
+            for phrase in KEPT_CATALOG:
+                with self.subTest(path=str(path.relative_to(ROOT)), phrase=phrase):
+                    self.assertNotIn(phrase, text)
+
+    def test_the_three_catalog_hosts_install_from_the_one_catalog_and_opencode_names_none(self):
+        # The catalog is INGEOTEC/plugins; this repository holds none (review fix-1 of issue 103).
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            text = path.read_text()
+            hosts = (("Claude Code", "/plugin marketplace add INGEOTEC/plugins"),
+                     ("GitHub Copilot CLI", COPILOT_INSTALL),
+                     ("Codex CLI", CODEX_COMMANDS[0]))
+            for name, command in hosts:
+                for level in ("### ", "## "):
+                    if re.search(r"^" + level + name + r"$", text, re.M):
+                        section = section_of(text, level + name)
+                        break
+                with self.subTest(file=path.name, host=name):
+                    self.assertIn("INGEOTEC/plugins", section)
+                    self.assertIn(command, section)
+            for level in ("### ", "## "):
+                if re.search(r"^" + level + r"opencode$", text, re.M):
+                    opencode = section_of(text, level + "opencode")
+                    break
+            with self.subTest(file=path.name, host="opencode"):
+                self.assertNotIn("marketplace", opencode)
+                self.assertNotIn("INGEOTEC/plugins", opencode)
+                self.assertIn(OPENCODE_PLUGIN, opencode)
+
+    def test_the_update_sections_do_not_send_anyone_to_the_removed_catalog(self):
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            update = re.sub(r"\s+", " ", re.search(r"^## Update\n(.*?)^## ", path.read_text(),
+                                                  re.M | re.S).group(1))
+            with self.subTest(file=path.name):
+                self.assertIn("no longer updates", update)
+                self.assertIn("#moving-from-the-old-catalog", update)
 
     def test_the_home_page_links_to_the_migration_section(self):
         self.assertIn("pages/install.qmd#moving-from-the-old-catalog",

@@ -8,6 +8,29 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.16.1] - 2026-12-30
 
+### Removed
+
+- **`.claude-plugin/marketplace.json`, the old `ingeotec` catalog this repository kept
+  since 0.13.0 for Claude Code and Copilot CLI, is gone.** The catalog is
+  `INGEOTEC/plugins` for every host that uses one, and this repository holds the
+  plugin and no catalog at all. A marketplace added from `INGEOTEC/issue-pilot` no
+  longer offers the plugin and no longer updates. Whoever added it switches:
+
+  ```
+  /plugin marketplace remove ingeotec
+  /plugin marketplace add INGEOTEC/plugins
+  /plugin install issue-pilot@ingeotec
+  ```
+
+  in Claude Code, and in a terminal for Copilot CLI:
+
+  ```bash
+  copilot plugin uninstall issue-pilot@ingeotec
+  copilot plugin marketplace remove ingeotec
+  copilot plugin marketplace add INGEOTEC/plugins
+  copilot plugin install issue-pilot@ingeotec
+  ```
+
 ### Changed
 
 - **The Codex plugin is installed from the `ingeotec` catalog in `INGEOTEC/plugins`,
@@ -29,7 +52,7 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 - The plain-files route, `./install.sh --codex` (and `--codex --uninstall`), is
   unchanged, and is how a checkout is tried in Codex: it needs no catalog.
-- A test fails if a Codex catalog is added back to this repository.
+- A test fails if a catalog (a `marketplace.json`, of any host) is added back to this repository.
 
 ## [0.16.0] - 2026-12-30
 

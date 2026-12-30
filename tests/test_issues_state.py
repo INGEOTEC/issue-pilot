@@ -2202,17 +2202,13 @@ class WorksWithOrWithoutGithubText(unittest.TestCase):
     def read(self, name):
         return (self.ROOT / name).read_text()
 
-    def test_plugin_and_marketplace_carry_the_same_description(self):
+    def test_the_plugin_description_does_not_present_github_as_the_only_way(self):
+        # The catalog lives in INGEOTEC/plugins and holds a copy of this description
+        # (kept equal by hand there); this repository holds no catalog at all.
         plugin = json.loads(self.read(".claude-plugin/plugin.json"))
-        market = json.loads(self.read(".claude-plugin/marketplace.json"))
-        entry = [p for p in market["plugins"] if p["name"] == "issue-pilot"][0]
-        self.assertEqual(plugin["description"], entry["description"])
         self.assertNotIn("GitHub issues into", plugin["description"])
         self.assertNotIn("list of GitHub issues", plugin["description"])
         self.assertIn("without it", plugin["description"])
-        self.assertNotIn("GitHub issues", market["description"])
-        # The catalog moved to INGEOTEC/plugins (issue 79).
-        self.assertIn("INGEOTEC/plugins", market["description"])
         for keyword in ("git", "local-issues", "overleaf"):
             self.assertIn(keyword, plugin["keywords"])
 
@@ -2231,7 +2227,7 @@ class WorksWithOrWithoutGithubText(unittest.TestCase):
 
     def test_no_text_presents_github_as_the_only_way(self):
         phrases = ("list of GitHub issues", "not a GitHub issue", "no GitHub comment")
-        for name in (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
+        for name in (".claude-plugin/plugin.json",
                      "commands/run.md", "commands/fix.md", "commands/plan.md",
                      "commands/pr.md", "commands/close.md", "commands/init.md",
                      "scripts/prompts/one.md", "README.md", "CONTRIBUTING.md"):

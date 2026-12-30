@@ -356,13 +356,19 @@ class PluginFiles(unittest.TestCase):
                          ["PreToolUse", "UserPromptSubmit"])
         self.assertFalse((ROOT / "skills").exists(), "a root skills/ would change Claude Code")
 
-    def test_this_repository_holds_no_codex_catalog(self):
+    def test_this_repository_holds_no_catalog_of_any_host(self):
         # The catalog lives in INGEOTEC/plugins, one for every host that uses one (0.16.1
-        # removed the one 0.16.0 had put here); two catalogs named alike cannot be added at once.
-        self.assertFalse((ROOT / ".agents" / "plugins" / "marketplace.json").exists(),
-                         "the catalog lives in INGEOTEC/plugins, not in this repository")
-        self.assertFalse((ROOT / ".agents").exists(),
-                         "the catalog lives in INGEOTEC/plugins: no .agents/ here")
+        # removed the one 0.16.0 had put here for Codex, and the old one of Claude Code and
+        # Copilot CLI); two catalogs named alike cannot be added at once.
+        message = "the catalog lives in INGEOTEC/plugins, not in this repository"
+        for name in (".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json"):
+            self.assertFalse((ROOT / name).exists(), f"{name}: {message}")
+        self.assertFalse((ROOT / ".agents").exists(), f"no .agents/ here: {message}")
+        found = []
+        for folder, subfolders, files in os.walk(ROOT):
+            subfolders[:] = [name for name in subfolders if name not in (".git", "node_modules")]
+            found += [os.path.join(folder, name) for name in files if name == "marketplace.json"]
+        self.assertEqual(found, [], f"{message}: {found}")
 
 
 if __name__ == "__main__":

@@ -126,10 +126,11 @@ base, so the rules are:
   app-server` through `scripts/codex_rpc.py`, the one place that talks to it), and
   Codex has a halt file of its own, `usage-guard-codex.halt`.  The plugin is
   `.codex-plugin/plugin.json` (its manifest, at the version of the other two) with
-  `codex/hooks.json`.  It has **no catalog in this repository**: the catalog is
-  `INGEOTEC/plugins`, one for the whole group and for every host that uses one,
-  because two catalogs with the same name cannot be added at once (a second
-  catalog here is what 0.16.1 removed).  Codex has no plugin commands, only skills, so
+  `codex/hooks.json`.  This repository holds **no catalog for any host** (Claude Code,
+  Copilot CLI and Codex alike): the catalog is `INGEOTEC/plugins`, one for the whole
+  group and for every host that uses one, because two catalogs with the same name
+  cannot be added at once (the Codex one and the old Claude Code and Copilot CLI one
+  are what 0.16.1 removed).  Codex has no plugin commands, only skills, so
   the nine commands are rendered by `scripts/codex_commands.py` from the same `commands/*.md`, never
   forked, into `codex/skills/issue-pilot-<name>/SKILL.md`, which is **committed**
   because a plugin is installed as the repository is.  `tests/test_codex_commands.py`
@@ -267,7 +268,7 @@ checkout as it is, with nothing installed: `copilot --plugin-dir
 /path/to/issue-pilot`. For opencode, `./install.sh --opencode` writes the plain
 files from a checkout. For Codex CLI, `./install.sh --codex` writes the plain
 files from a checkout, which needs no catalog (and `./install.sh --codex --uninstall`
-removes them); this repository has no Codex catalog to add a checkout from.  Every
+removes them); this repository has no catalog, for any host, to add a checkout from.  Every
 real `codex` command needs its standard input closed and a time limit, or it can
 hang: `perl -e 'alarm 60; exec @ARGV' codex ... </dev/null`.
 
@@ -303,11 +304,12 @@ unattended session gets. Two habits pay off there:
    "backfill": every version of `main` that has no tag is tagged on the commit
    where it first appeared.
 
-When the plugin's `description` in `.claude-plugin/plugin.json` changes, change
-the `description` of the `issue-pilot` entry in the same way in
-`.claude-plugin/marketplace.json` here (a test requires the two to be equal) and
-in the catalog repository, [INGEOTEC/plugins](https://github.com/INGEOTEC/plugins),
-with a pull request there (nothing here checks that one).
+This repository holds no catalog (marketplace) for any host: the `ingeotec`
+catalog is [INGEOTEC/plugins](https://github.com/INGEOTEC/plugins), and a test
+fails if a `marketplace.json` is added here. When the plugin's `description` in
+`.claude-plugin/plugin.json` changes, keep it equal in `.codex-plugin/plugin.json`
+here, and have the copy in the catalog repository updated there by
+its maintainer (nothing here checks that one).
 
 A change that only touches documentation, tests or other files that are not the
 plugin does not need a release: leave the version alone and add no changelog
