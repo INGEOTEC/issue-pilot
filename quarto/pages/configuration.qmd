@@ -45,7 +45,7 @@ who does the work. The last round has one question
 per engine, all together, each answer giving a model and an effort, and each one
 asked only when that engine is installed, Claude Code included: when `claude` is
 not found, `model` and `effort` keep their value, or `sonnet` and `high` on a new
-file. `pilot_config.py engines` shows what init sees of the three engines.
+file. `pilot_config.py engines` shows what init sees of the four engines.
 
 When `copilot` is on the `PATH` and lists its models (`pilot_config.py
 engines` shows what init sees: no session is started and no AI credits
@@ -71,6 +71,17 @@ it), and any variant, or none, can be typed. `opencode_model` and
 `opencode_effort` are written only for a non-default answer, and without opencode
 nothing is asked or written.
 
+When `codex` is on the `PATH`, `/issue-pilot:init` also asks which Codex model and
+effort the autonomous sessions use, whichever CLI it runs in (`pilot_config.py
+engines` shows what init sees; `codex-models` prints the ids `codex app-server` lists,
+starts no session and spends no usage, and prints none when they cannot be read).
+The first answer is "Codex's own default", which writes nothing: an unset
+`codex_model` means exactly that, since what an account may use depends on its plan
+and the names change with each release. Any listed id can be picked or typed, with an
+effort (`codex_effort` is written only for a non-default answer); Codex does not list
+which efforts a model accepts, so init proposes one and cannot check it. Without Codex
+nothing is asked or written.
+
 ## Settings {#settings}
 
 Every setting can be overridden for a single run by an environment variable
@@ -82,7 +93,7 @@ Every setting can be overridden for a single run by an environment variable
 | `base_branch` | the repository's default branch on GitHub, when it is on GitHub | Branch a run starts from and its pull request or landing targets. Required without GitHub. |
 | `branch_prefix` | `issues` | The issue numbers are appended: `issues-165-166`. |
 | `test_command` | inferred from the project | The suite that has to be green before a commit. |
-| `engine` | the CLI the run is started from | CLI that runs the autonomous sessions: `claude`, `copilot` or `opencode`. A plain terminal means `claude`; see [Choosing the engine](#choosing-the-engine). |
+| `engine` | the CLI the run is started from | CLI that runs the autonomous sessions: `claude`, `copilot`, `opencode` or `codex`. A plain terminal means `claude`; see [Choosing the engine](#choosing-the-engine). |
 | `model` | `sonnet` | Model every autonomous session runs on when the engine is `claude`, whatever your interactive default is. |
 | `effort` | `high` | Effort level of those sessions when the engine is `claude`. |
 | `copilot_model` | `claude-sonnet-5.5` | Model of the autonomous sessions when the engine is `copilot` (a full id; `copilot help config` lists them). `model` is not read there. |
@@ -107,20 +118,21 @@ Every setting can be overridden for a single run by an environment variable
 ## Choosing the engine {#choosing-the-engine}
 
 The autonomous sessions are run by Claude Code (`claude`), by GitHub Copilot
-CLI (`copilot`) or by opencode (`opencode`). The `engine` setting (`claude`,
-`copilot` or `opencode`, in `.issue-pilot.json` or as `ISSUE_PILOT_ENGINE` for
-one run) says which. When it is not set, the driver uses the CLI it was started
-from: `/issue-pilot:run` typed in Copilot CLI runs on Copilot, typed in opencode
-(`/issue-pilot/run`) runs on opencode, typed in Claude Code runs on Claude, and a
-plain terminal means Claude. If two CLIs' markers are in the environment (one
+CLI (`copilot`), by opencode (`opencode`) or by Codex CLI (`codex`). The `engine`
+setting (`claude`, `copilot`, `opencode` or `codex`, in `.issue-pilot.json` or as
+`ISSUE_PILOT_ENGINE` for one run) says which. When it is not set, the driver uses
+the CLI it was started from: `/issue-pilot:run` typed in Copilot CLI runs on
+Copilot, typed in opencode (`/issue-pilot/run`) runs on opencode, typed in Codex
+(`$issue-pilot-run`) runs on Codex, typed in Claude Code runs on Claude, and a plain
+terminal means Claude. If two CLIs' markers are in the environment (one
 running inside another's shell) the driver does not guess: in doubt it uses
 Claude, says so on stderr, and `engine` selects another there. `--resume` and
 `--fix` stay on the engine the run was started with, and `/issue-pilot:status`
-names it for a Copilot or an opencode run.
+names it for a Copilot, an opencode or a Codex run.
 
 ### Choosing it for one run: `--engine` {#engine-option}
 
-`/issue-pilot:run --engine <claude|copilot|opencode> <issues>` (or `issues_run.sh
+`/issue-pilot:run --engine <claude|copilot|opencode|codex> <issues>` (or `issues_run.sh
 --engine <name> <issues>`) chooses the engine of that one run, whichever CLI you
 typed it in. The conversation that reads the issues and asks its questions runs
 in the CLI you are in; only the unattended sessions change engine. The option is
@@ -137,10 +149,11 @@ this order, strongest first:
 6. the CLI the driver was started from (a plain terminal, or any doubt, means `claude`).
 
 A run started without the option follows 3 to 6 exactly as before. A value other
-than `claude`, `copilot` or `opencode`, or none, stops with exit 2 before anything
-is created. `--engine copilot` uses `copilot_model` and `copilot_effort`, never
-`model` and `effort`, and the other way round; `--engine opencode` uses
-`opencode_model` and `opencode_effort`.
+than `claude`, `copilot`, `opencode` or `codex`, or none, stops with exit 2 before
+anything is created. `--engine copilot` uses `copilot_model` and `copilot_effort`,
+never `model` and `effort`, and the other way round; `--engine opencode` uses
+`opencode_model` and `opencode_effort`; `--engine codex` uses `codex_model` and
+`codex_effort`.
 
 Typed in Claude Code, to have Copilot execute the run:
 
@@ -160,6 +173,12 @@ Typed in Claude Code, to have opencode execute it:
 /issue-pilot:run --engine opencode 12 13
 ```
 
+Typed in Claude Code, to have Codex execute it:
+
+```
+/issue-pilot:run --engine codex 12 13
+```
+
 `/issue-pilot:status` names the engine and the model, and a later
 `issues_run.sh --resume --detach` needs no option: the run remembers.
 
@@ -171,6 +190,7 @@ Each engine has its own model settings, and neither reads the other's, so one
 | `claude` | `model` (default `sonnet`) | `effort` (default `high`) | `ISSUE_PILOT_MODEL`, `ISSUE_PILOT_EFFORT` |
 | `copilot` | `copilot_model` (default `claude-sonnet-5.5`) | `copilot_effort` (default `high`; `off` sends none) | `ISSUE_PILOT_COPILOT_MODEL`, `ISSUE_PILOT_COPILOT_EFFORT` |
 | `opencode` | `opencode_model` (default: opencode's own) | `opencode_effort` (default none) | `ISSUE_PILOT_OPENCODE_MODEL`, `ISSUE_PILOT_OPENCODE_EFFORT` |
+| `codex` | `codex_model` (default: Codex's own) | `codex_effort` (default: Codex's own) | `ISSUE_PILOT_CODEX_MODEL`, `ISSUE_PILOT_CODEX_EFFORT` |
 
 Copilot wants a full model id, not an alias such as `sonnet`; `copilot help
 config` lists them under `model` (`claude-sonnet-5.5`, `claude-opus-5.5`,
@@ -199,6 +219,13 @@ the same repository and type `/issue-pilot/run 12 13`, which needs no option). T
 driver reads the same file and runs `opencode` on whatever model `opencode_model`
 names, or on opencode's own default; a project that wants a particular one adds
 `"opencode_model": "claude-agent/sonnet"`.
+
+The same works towards Codex: plan in Claude Code, then
+`/issue-pilot:run --engine codex 12 13` (or open Codex in the same repository and
+type `$issue-pilot-run 12 13`, which needs no option), or set `"engine": "codex"`
+in `.issue-pilot.json` to make it the engine of every run started from anywhere.
+The driver reads the same file and runs `codex` on whatever `codex_model` names, or
+on Codex's own default.
 
 ### opencode as the engine {#opencode-as-the-engine}
 
@@ -256,3 +283,59 @@ Limitations, as built:
   `--model`.
 - **The pull request** session is given the body of `/issue-pilot:pr` as its
   prompt, since `opencode run` is not given the command itself.
+
+### Codex as the engine {#codex-as-the-engine}
+
+`codex_model` is a model id as Codex lists it (`python3 scripts/pilot_config.py
+codex-models` prints them, asking `codex app-server`, which spends nothing), and
+with it unset no `-m` is passed at all, so Codex's own configuration applies: what
+an account can use depends on its plan and the names change with each release,
+hence no default of issue-pilot's. `codex_effort` is passed as `--effort` and is
+checked against the efforts Codex's service knows (`none`, `minimal`, `low`,
+`medium`, `high`, `xhigh`, `max`, `ultra`, `persistent`); an effort the model does
+not list is accepted silently by Codex. When Codex refuses the model (`The '<id>'
+model is not supported when using Codex with a ChatGPT account.`) or an effort the
+service does not know, the run stops at once with a message naming `codex_model` or
+`codex_effort`; that costs no attempt and `--resume` continues once it is fixed.
+
+Each autonomous session is `codex exec` with its standard input closed (Codex waits
+for more input otherwise), and its events as JSON Lines: they are kept next to the
+log as `issue-<n>-attempt-<k>.codex.jsonl`, and the readable log is made from them.
+The conversation id belongs to Codex, not to the driver: after each session the
+driver records the `thread_id` Codex reported, and a retry or a dependent issue
+continues the conversation with `codex exec resume <thread_id>`. When no id could be
+read the next attempt starts a new conversation rather than resuming one that does
+not exist.
+
+An unattended session is **sandboxed**: `workspace-write`, with the network on, the
+run's state directory and the repository's git directory writable (so that commits
+and pushes work), and `approval_policy="never"`. The driver never passes
+`--dangerously-bypass-approvals-and-sandbox` or `--dangerously-bypass-hook-trust`,
+and nothing it does depends on Codex hooks. Codex has no flag for an extra system
+prompt and does not expand a slash command given to `exec`, so the rules of an
+unattended run travel in the prompt, and the pull request session is given the body
+of `/issue-pilot:pr` as its prompt.
+
+`ISSUE_PILOT_CODEX_TIMEOUT` (default 10, in seconds) is how long the exchange with
+`codex app-server` may take: it bounds the model list and the usage reading, which
+let the call through when it is not met.
+
+Limitations, as built:
+
+- **The usage limits** are read through the `codex` binary and measured by the driver
+  between sessions, and a halt is recorded in `usage-guard-codex.halt`; nothing pauses
+  a single session in the middle, and the hooks run only once you trust them (see
+  [the usage guard on Codex CLI](usage-guard.qmd#on-codex-cli)).
+- **A login is not checked** before the run, because nothing verifies one without a
+  model request: a session that cannot authenticate changes nothing, and the run
+  stops after two such sessions.
+- **Not verified:** whether background processes survive the end of a `codex exec`
+  turn (assumed not: the rules say never to end a turn to wait, and a session that
+  does is retried as on every engine), and the names of the agent's tools, which the
+  rules do not rely on.
+- **The interview** (phase 1 of `/issue-pilot:run`, the only interactive step) runs
+  in Codex's own TUI, sandboxed, with the run's state directory writable, on
+  `codex_model` (`codex_effort` is not passed there), and asks its questions in a
+  plain-text message because Codex has no question tool the driver relies on.
+- **The pull request** session is given the body of `/issue-pilot:pr` as its prompt,
+  since `codex exec` does not expand a command.

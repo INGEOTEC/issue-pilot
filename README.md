@@ -11,8 +11,9 @@ Implements your issues one by one, unattended, on a single branch ready for
 review — on GitHub (ending in a pull request), or without it (see [Without GitHub](#without-github)).
 
 `issue-pilot` is a plugin for [Claude Code](https://claude.com/product/claude-code),
-[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
-and [opencode](https://opencode.ai) that turns a list of issues into working,
+[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli),
+[opencode](https://opencode.ai) and [Codex CLI](https://developers.openai.com/codex/cli)
+that turns a list of issues into working,
 tested code without requiring supervision. You describe each change as an issue
 (on GitHub, or as a markdown file in the project) and answer the questions it has
 once, at the start. A run then implements the issues one after another — reading each one, writing the code
@@ -34,13 +35,15 @@ started with `/issue-pilot:run`, does not use that model: every autonomous
 session always uses the model and effort that `.issue-pilot.json` names for the
 engine that runs it — `model` and `effort` for Claude Code (`sonnet` and `high`
 by default), `copilot_model` and `copilot_effort` for Copilot CLI,
-`opencode_model` and `opencode_effort` for opencode — and the engine can be a
+`opencode_model` and `opencode_effort` for opencode, `codex_model` and
+`codex_effort` for Codex CLI — and the engine can be a
 different CLI from the one you planned in (`--engine`). The most capable model is
 spent on the plan, and a more economical one on the long, unattended part.
 
-**How this differs from a plan mode.** Each of the three hosts already separates
-planning from doing: [Claude Code](https://code.claude.com/docs/en/permission-modes) has a plan mode, [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) has a plan mode, and [opencode](https://opencode.ai/docs/agents) has a Plan
-agent that explores and plans without editing project files, and a plan made in
+**How this differs from a plan mode.** Each of the four hosts already separates
+planning from doing: [Claude Code](https://code.claude.com/docs/en/permission-modes) has a plan mode, [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) has a plan mode, [opencode](https://opencode.ai/docs/agents) has a Plan
+agent that explores and plans without editing project files, and [Codex CLI](https://developers.openai.com/codex/cli/slash-commands#switch-to-plan-mode-with-plan)
+has a `/plan` mode that proposes a plan before the work starts. A plan made in
 any of them can be carried out in the same conversation. issue-pilot extends that
 to work that is long, spans several issues and runs with nobody present: the plan
 is an issue that can be read, edited and reviewed by others and implemented days
@@ -56,7 +59,7 @@ compiles, a Quarto book that renders, a site that builds.
 
 ## Where it runs
 
-issue-pilot works in three hosts, and any of the three can also be the *engine*
+issue-pilot works in four hosts, and any of the four can also be the *engine*
 that runs the unattended sessions (see [Choosing the engine](#choosing-the-engine)).
 
 | Host | Installed with | Commands | Engine it selects by default | What guards the usage |
@@ -64,9 +67,11 @@ that runs the unattended sessions (see [Choosing the engine](#choosing-the-engin
 | [Claude Code](https://claude.com/product/claude-code) | [`/plugin install`](#claude-code), as a plugin, or as plain files | `/issue-pilot:plan` | `claude` | The 5-hour and weekly usage windows |
 | [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) | [`copilot plugin install`](#github-copilot-cli) | `/issue-pilot:plan` | `copilot` | The plan's monthly AI-credit budget |
 | [opencode](https://opencode.ai) | [`opencode plugin add`](#opencode), or plain files | `/issue-pilot/plan` | `opencode` | With the plugin, the Claude windows for `claude-agent` models; nothing for any other provider |
+| [Codex CLI](https://developers.openai.com/codex/cli) | [`codex plugin add`](#codex-cli), or plain files | `$issue-pilot-plan` | `codex` | The plan's five-hour and weekly windows, read through `codex` |
 
 This README writes the commands as `/issue-pilot:<name>`; in opencode they are
-spelled `/issue-pilot/<name>`, with a `/`. See [the usage guard](#the-usage-guard)
+spelled `/issue-pilot/<name>`, with a `/`, and in Codex they are skills, typed
+`$issue-pilot-<name>` followed by the request. See [the usage guard](#the-usage-guard)
 for what each host measures.
 
 ## Where it works
@@ -99,7 +104,7 @@ conversation, anything else starts clean. It is not a judgement the model makes
 mid-run, so it is the same every time and you can read it off the plan.
 
 **A long run has to survive its own sessions dying.** In a non-interactive
-session (`claude -p`, `copilot -p`, `opencode run`), ending a turn ends the
+session (`claude -p`, `copilot -p`, `opencode run`, `codex exec`), ending a turn ends the
 process, and every background job with it. A session that ends
 its turn to "wait for the download to finish" takes finished, green,
 uncommitted work down with it. issue-pilot keeps the plan, the answers you gave up front,
@@ -114,16 +119,19 @@ windows: over the 5-hour threshold it sleeps until the window resets, so the run
 pauses instead of hitting a hard limit mid-issue, and the weekly window cannot be
 waited out, so over *its* threshold it halts the run cleanly and tells you when
 to come back. With Copilot CLI it measures the plan's monthly AI-credit budget,
-and with opencode the same Claude windows when the model is a `claude-agent` one
-(any other provider has no reading); see [the usage guard](#the-usage-guard).
+with opencode the same Claude windows when the model is a `claude-agent` one
+(any other provider has no reading), and with Codex CLI the plan's five-hour and
+weekly windows, read through the `codex` binary and measured by the driver between
+sessions; see [the usage guard](#the-usage-guard).
 
 ---
 
 ## Install
 
 Install it in the host you use: [Claude Code](#claude-code), [GitHub Copilot
-CLI](#github-copilot-cli) or [opencode](#opencode). The unattended run is
-executed by an engine (`claude`, `copilot` or `opencode`), which by default is the
+CLI](#github-copilot-cli), [opencode](#opencode) or [Codex CLI](#codex-cli). The
+unattended run is executed by an engine (`claude`, `copilot`, `opencode` or
+`codex`), which by default is the
 CLI you typed `/issue-pilot:run` in, so the requirements below say what each
 engine needs.
 
@@ -152,6 +160,9 @@ sessions, on the machine that runs them:
   logged in. Its [Claude Agent provider](https://opencode.ai/docs/claude-agent)
   runs the models through a Claude Code login on the same machine, and is not
   required.
+- **`codex`**: `codex` on the `PATH`, and logged in. The driver checks that it is
+  installed, not that it is logged in: a session that cannot authenticate changes
+  nothing, and the run stops after two such sessions.
 
 ### Claude Code
 
@@ -310,6 +321,80 @@ plugin passes, and that a command file in a subdirectory is named the same way.
 Typing `opencode run "/issue-pilot/plan ..."` does not run a command (the model
 gets the literal text): the commands are for the interactive session.
 
+### Codex CLI
+
+[Codex CLI](https://developers.openai.com/codex/cli) has a plugin system of its
+own, and issue-pilot ships a plugin for it. This repository is its own Codex
+marketplace, named `ingeotec` (like the catalog of the other hosts, so the install
+id is the same): add it and install the plugin from it, in any terminal, with no
+clone:
+
+```bash
+codex plugin marketplace add INGEOTEC/issue-pilot
+codex plugin add issue-pilot@ingeotec
+```
+
+Open a new Codex session, then configure the repository and plan:
+
+```
+$issue-pilot-init
+$issue-pilot-plan <what you want built>
+```
+
+Codex has no plugin commands, only skills, so each of the nine commands is a skill
+named `issue-pilot-<name>`, generated from the same `commands/*.md` as the other
+hosts' commands (`codex/skills/`, which is committed). You type `$` and its name,
+followed by the request: `$issue-pilot-plan <what you want built>`,
+`$issue-pilot-run 165 166`. The messages and the rest of this documentation still
+write `/issue-pilot:plan`; read it as `$issue-pilot-plan` there.
+
+The skills run the toolkit's scripts from the shell Codex gives its commands, so
+`python3`, `git` and, for GitHub projects, `gh` have to be on that shell's `PATH`.
+
+**As plain files, without the plugin system.** From a clone, the way `./install.sh`
+is the alternative to the plugin for Claude Code:
+
+```bash
+git clone https://github.com/INGEOTEC/issue-pilot
+cd issue-pilot
+./install.sh --codex
+```
+
+That copies the toolkit to `~/.claude/issue-pilot/lib` (the same copy the other
+plain-files installers use; `ISSUE_PILOT_HOME` moves it) and writes the same nine
+skills to `~/.codex/skills/` (`$CODEX_HOME/skills` when that is set), never to
+`~/.agents/skills`, which opencode reads too. `--hook` and `--codex` do not go
+together, nor do `--opencode` and `--codex`: that route registers no hooks in
+Codex (the plugin has them) and one call installs one route. Choose one of the two
+Codex routes rather than both.
+
+The unattended run needs `codex` logged in on the machine that runs it; see
+[Requirements](#install). Only Codex CLI is documented as supported, not the
+desktop app, the IDE extension or Codex Cloud.
+
+What differs in Codex, and what stands in for it:
+
+- **Questions come as one plain-text message.** issue-pilot relies on no Codex
+  question tool: where the other hosts ask with their question tool, the command
+  asks every question in a single plain-text message, numbered, and waits for your
+  reply.
+- **The hooks run only once you trust them.** The plugin ships hooks (the early
+  refusal of an empty `$issue-pilot-plan` or `$issue-pilot-fix`, and the usage guard
+  before tool calls), but Codex runs a hook only after the user trusts it. Nothing
+  here depends on them: without that trust the commands still refuse by themselves
+  (the `plan` and `fix` skills run the check as their first instruction, a
+  decision made by the same code as in every host), and an unattended run is still
+  protected by the driver, which measures the usage between sessions (see
+  [the usage guard on Codex CLI](#on-codex-cli)). With the plain-files install no
+  hook is registered at all.
+- **An unattended Codex session runs sandboxed**: the `workspace-write` sandbox,
+  with network on, the run's state directory and the repository's git directory
+  writable (so that `git commit` and `git push` work) and approvals never asked.
+  No `--dangerously-…` flag is used, and the sandbox is never turned off.
+- **The autonomous run** started from Codex is driven by `codex exec` (see
+  [Choosing the engine](#choosing-the-engine) and
+  [Codex as the engine](#codex-as-the-engine)), with its own model settings.
+
 ### Moving from the old catalog
 
 Until 0.12.0 this repository was itself the `ingeotec` catalog; the catalog now
@@ -342,8 +427,8 @@ copilot plugin install issue-pilot@ingeotec
 Copilot CLI refuses to remove a catalog while a plugin from it is installed,
 hence the uninstall first. Start a new Copilot CLI session afterwards.
 
-opencode does not use catalogs, so nothing changes there. None of this touches
-the run state and logs under `ISSUE_PILOT_HOME` or the `.issue-pilot.json` of
+opencode does not use catalogs, and the Codex marketplace is this repository's
+own, so nothing changes in either. None of this touches the run state and logs under `ISSUE_PILOT_HOME` or the `.issue-pilot.json` of
 each repository.
 
 ## Update
@@ -392,6 +477,27 @@ git pull
 ./install.sh --opencode
 ```
 
+Plugin install in **Codex CLI**: `codex plugin marketplace upgrade` refreshes the
+marketplace. What that does to a plugin that is already installed was not measured,
+so to be sure of the new version remove the plugin and add it again:
+
+```bash
+codex plugin marketplace upgrade
+codex plugin remove issue-pilot@ingeotec
+codex plugin add issue-pilot@ingeotec
+```
+
+Open a new Codex session afterwards, since the skills are read at start-up.
+
+Plain-files install in **Codex CLI**: pull the checkout and re-run the installer. It
+replaces the skills in `~/.codex/skills/` and the toolkit copy, and starts no Codex
+session; open a new Codex session afterwards.
+
+```bash
+git pull
+./install.sh --codex
+```
+
 Plain-files install in Claude Code: pull the checkout and re-run the installer, with `--hook`
 again if you registered the hooks the first time. It overwrites the copy under
 `~/.claude/issue-pilot/lib` and the commands in `~/.claude/commands/issue-pilot/`,
@@ -405,7 +511,7 @@ git pull
 
 None of these paths touches `.issue-pilot.json` in your repositories or the run
 state under `ISSUE_PILOT_HOME`, so a run in progress survives an update of the
-tooling, in Copilot CLI and opencode as in Claude Code. Iterating on a local checkout at an unchanged version is a different
+tooling, in Copilot CLI, opencode and Codex CLI as in Claude Code. Iterating on a local checkout at an unchanged version is a different
 problem, covered in **Developing**.
 
 ## Uninstall
@@ -446,7 +552,8 @@ Plain-files install, from the checkout:
 
 which removes `~/.claude/issue-pilot/lib` and `~/.claude/commands/issue-pilot`
 (only the commands, with a note saying the toolkit was left, while the opencode
-commands in `~/.config/opencode/commands/issue-pilot` still use it).
+commands in `~/.config/opencode/commands/issue-pilot` or the Codex skills in
+`~/.codex/skills` still use it).
 
 Plugin install in opencode:
 
@@ -468,17 +575,39 @@ toolkit in `~/.claude/issue-pilot/lib` while the Claude Code commands in
 same the other way round: `./install.sh --uninstall` keeps the toolkit while the
 opencode commands exist, so removing both takes both commands.
 
+Plugin install in Codex CLI, in this order (the plugin first, then its marketplace):
+
+```bash
+codex plugin remove issue-pilot@ingeotec
+codex plugin marketplace remove ingeotec   # only if you do not want the marketplace either
+```
+
+The marketplace added for issue-pilot holds only issue-pilot. Start a new Codex
+session afterwards.
+
+Plain-files install in Codex CLI, from the checkout:
+
+```bash
+./install.sh --codex --uninstall
+```
+
+which removes the `issue-pilot-*` skills it wrote to `~/.codex/skills` (only
+directories that hold a `SKILL.md`, and nothing else in that directory), says how
+many, and leaves the toolkit in `~/.claude/issue-pilot/lib` while the Claude Code
+commands or the opencode commands still use it (it removes it otherwise).
+
 **What is left behind**, because nobody discovers this on their own:
 
 - Plain-files install only: the hook entries that `./install.sh --hook` added to
   `~/.claude/settings.json` — the `PreToolUse` usage guard and the
   `UserPromptSubmit` request check — have to be removed by hand. A plugin
   install, in Claude Code or in Copilot CLI, carries its hooks in the plugin's
-  own `hooks/hooks.json`, and uninstalling the plugin removes them.
+  own `hooks/hooks.json`, and uninstalling the plugin removes them. The Codex
+  plain-files install registers no hooks, so it leaves none.
 - Every install: the run state and logs under `ISSUE_PILOT_HOME`
   (`~/.claude/issue-pilot` unless `ISSUE_PILOT_HOME` or `CLAUDE_CONFIG_DIR` says
   otherwise, holding `state/` and `logs/`, also when the runs were started from
-  Copilot CLI or opencode) are deliberately kept; delete them yourself once no run matters.
+  Copilot CLI, opencode or Codex CLI) are deliberately kept; delete them yourself once no run matters.
 - Every install: `.issue-pilot.json` in each repository is a project file that
   none of these install paths touches.
 
@@ -665,8 +794,9 @@ one session that still has somebody to ask.
 `.issue-pilot.json` for its engine, never on whatever the session that started
 the run happens to be using: `model` and `effort` (`sonnet` and `high` by default)
 on the Claude engine, `copilot_model` and `copilot_effort` on the Copilot engine
-and `opencode_model` and `opencode_effort` on the opencode engine, which
-`/issue-pilot:init` asks for when it finds Copilot CLI or opencode; see
+and `opencode_model` and `opencode_effort` on the opencode engine and `codex_model` and
+`codex_effort` on the Codex engine, which `/issue-pilot:init` asks for when it
+finds Copilot CLI, opencode or Codex CLI; see
 [Choosing the engine](#choosing-the-engine).
 
 **Retries.** A session that ends without marking its issue done has almost never
@@ -778,14 +908,16 @@ earlier fix of that kind is still pending or applied but not yet published
 **Logs.** The driver's own output goes to
 `~/.claude/issue-pilot/logs/<branch>/driver.log`, and every attempt is kept
 whole, with the exit status of the engine's CLI at the end, in
-`issue-<n>-attempt-<k>.log` next to it. Those are the first things to read when
-a run ends badly.
+`issue-<n>-attempt-<k>.log` next to it (a Codex run also keeps the engine's raw
+events beside each, as `issue-<n>-attempt-<k>.codex.jsonl`). Those are the first
+things to read when a run ends badly.
 
 ## The usage guard
 
 This section describes the guard as it works for Claude Code (and for the Claude
 windows wherever they are what a run spends); what differs on
-[Copilot CLI](#on-copilot-cli) and on [opencode](#on-opencode) follows it.
+[Copilot CLI](#on-copilot-cli), on [opencode](#on-opencode) and on
+[Codex CLI](#on-codex-cli) follows it.
 
 Registered as a `PreToolUse` hook, so it is reached on every tool call, but it
 only measures once every five minutes. It reads every window the API reports,
@@ -884,10 +1016,11 @@ prints `{"error": ...}` instead, and the guard lets every call through.
 | `USAGE_GUARD_THRESHOLD` | `70` | Percent of a short window at which to start waiting. |
 | `USAGE_GUARD_LONG_THRESHOLD` | `90` | Percent of a long (weekly) window at which to halt. |
 | `USAGE_GUARD_LONG_ACTION` | `halt` | `halt`, `warn` or `ignore`. |
-| `USAGE_GUARD_SOURCE` | `auto` | `auto`, `headers`, `oauth` or `copilot`: which reading to take (see above). |
+| `USAGE_GUARD_SOURCE` | `auto` | `auto`, `headers`, `oauth`, `copilot` or `codex`: which reading to take (see above). |
 | `USAGE_GUARD_GITHUB_API` | `https://api.github.com` | Base URL of the Copilot plan reading (tests, GitHub Enterprise). |
-| `ISSUE_PILOT_RATE_LIMIT_WAIT` | `1800` | Seconds the driver waits after a Copilot rate limit that is not the weekly or plan one. |
+| `ISSUE_PILOT_RATE_LIMIT_WAIT` | `1800` | Seconds the driver waits after a Copilot rate limit that is not the weekly or plan one, or after a Codex usage limit it has no reading for. |
 | `ISSUE_PILOT_RATE_LIMIT_RETRIES` | `4` | Such waits on one issue before the run halts. |
+| `ISSUE_PILOT_RATE_LIMIT_BUFFER` | `60` | Seconds added to a window's reset when the driver sleeps until it, after a Codex session ended on its usage limit. |
 | `USAGE_GUARD_OAUTH_RETRY` | `86400` | Seconds to leave `/api/oauth/usage` alone after a 401/403 (a 429 uses its own `retry-after`). Only in `auto`. |
 | `USAGE_GUARD_INTERVAL` | `300` | Seconds between real measurements. |
 | `USAGE_GUARD_MAX_WAIT` | `21600` | Longest single sleep, and the line between a short and a long window. |
@@ -985,6 +1118,68 @@ the model (`opencode_model`, `provider/model`):
   If you move `ISSUE_PILOT_HOME`, the server needs the same variable in its
   environment, or the plugin will not recognise the run's sessions.
 
+### On Codex CLI
+
+A run on Codex CLI (see [Choosing the engine](#choosing-the-engine)) spends the
+usage of the plan Codex is logged in with, not Claude's windows or Copilot's
+budget, so the guard reads that instead. A ChatGPT plan has two windows, a
+**five-hour** one and a **weekly** one. With `ISSUE_PILOT_ENGINE=codex` (the driver
+sets it), or with no engine set and Codex as the host (`USAGE_GUARD_SOURCE=codex`
+pins it), the reading is the plan's rate limits as `codex app-server` reports them,
+asked of the `codex` binary itself: the request spends no usage and answers in about
+a second, and `--check` reports the source `codex_rate_limits`. The windows are named
+`5h` and `7d` like Claude's, by their length (a window of 1440 minutes or less is
+`5h`, a longer one `7d`), so the same decision applies. No credential file is read
+and no OpenAI endpoint is called: everything goes through `codex`. An API-key login
+has no windows, so then there is no reading and nothing is measured: every call goes
+through, and `--check` says why.
+
+The thresholds are the guard's own, with the same variables ([the table above](#the-usage-guard)):
+a short window over `USAGE_GUARD_THRESHOLD` (70 %) is waited out until it resets, a
+long one over `USAGE_GUARD_LONG_THRESHOLD` (90 %) halts the run
+(`USAGE_GUARD_LONG_ACTION`), and `USAGE_GUARD_MAX_WAIT` is the line between the two.
+`--check` and `/issue-pilot:usage` (typed `$issue-pilot-usage` in Codex) show the
+reading and what the guard would do about it; in a Codex session they take the Codex
+reading by themselves, and `ISSUE_PILOT_ENGINE=codex usage-guard.sh --check` takes it
+from anywhere. A run on Codex is never measured on Claude's or Copilot's windows, nor
+the other way round: Codex has a halt file of its own, `usage-guard-codex.halt`
+(and a state file), so a Codex halt never stops a Claude run and the reverse.
+
+How an unattended run is kept inside the windows:
+
+- **The driver measures between sessions.** No hook runs inside an unattended Codex
+  session (Codex runs hooks only once the user trusts them, and the driver does not
+  force them), so before each issue and before each retry the driver takes the
+  reading itself, through `usage-guard.sh --check`. A short window over its threshold
+  is slept out until it resets, then the session starts. A long window over its
+  threshold is recorded in `usage-guard-codex.halt` and the run stops cleanly
+  between issues, saying so.
+- **A session that ends on Codex's usage-limit message** (`You've hit your usage
+  limit`; the wording was read from the binary, not seen in a live session) did not
+  fail its issue: the attempt is taken back and the windows are read again. A window
+  at 100 %, or one the guard would wait on, that resets within `USAGE_GUARD_MAX_WAIT`
+  is slept out until its reset plus `ISSUE_PILOT_RATE_LIMIT_BUFFER` seconds (60) and
+  the same conversation continues. With no reading the driver waits
+  `ISSUE_PILOT_RATE_LIMIT_WAIT` seconds (1800) and resumes, at most
+  `ISSUE_PILOT_RATE_LIMIT_RETRIES` times (4) on one issue; anything else is a halt.
+  A wait is not an attempt.
+- **To resume a halted run**, once the window has reset: clear the halt with
+  `usage-guard.sh --clear` (it forgets the recorded halts, Claude's and Codex's),
+  then `issues_run.sh --resume`; the driver prints both lines when it stops. The
+  issue is still pending and no attempt was used.
+- **The plugin's hooks** (`codex/hooks.json`) also register the guard before tool
+  calls, but only once you have trusted the hooks in Codex, and what a Codex hook
+  sees was not measured: nothing here depends on them.
+
+What it cannot do:
+
+- **Nothing pauses a session while it runs.** A single unattended session that
+  spends the rest of a window does so in the middle of a session: nothing can stop
+  it there, and the driver deals with the consequence afterwards, by the message
+  above.
+- **The hooks need your trust.** Without it the guard does not run inside Codex at
+  all, and only the driver's reading between sessions protects a run.
+
 ## Configuration
 
 **Required**, per repository, in `.issue-pilot.json` at its root — write it with
@@ -1015,7 +1210,7 @@ who does the work. The last round has one question
 per engine, all together, each answer giving a model and an effort, and each one
 asked only when that engine is installed, Claude Code included: when `claude` is
 not found, `model` and `effort` keep their value, or `sonnet` and `high` on a new
-file. `pilot_config.py engines` shows what init sees of the three engines.
+file. `pilot_config.py engines` shows what init sees of the four engines.
 
 When `copilot` is on the `PATH` and lists its models (`pilot_config.py
 engines` shows what init sees: no session is started and no AI credits
@@ -1041,6 +1236,17 @@ it), and any variant, or none, can be typed. `opencode_model` and
 `opencode_effort` are written only for a non-default answer, and without opencode
 nothing is asked or written.
 
+When `codex` is on the `PATH`, `/issue-pilot:init` also asks which Codex model and
+effort the autonomous sessions use, whichever CLI it runs in (`pilot_config.py
+engines` shows what init sees; `codex-models` prints the ids `codex app-server` lists,
+starts no session and spends no usage, and prints none when they cannot be read).
+The first answer is "Codex's own default", which writes nothing: an unset
+`codex_model` means exactly that, since what an account may use depends on its plan
+and the names change with each release. Any listed id can be picked or typed, with an
+effort (`codex_effort` is written only for a non-default answer); Codex does not list
+which efforts a model accepts, so init proposes one and cannot check it. Without Codex
+nothing is asked or written.
+
 Every setting can be overridden for a single run by an environment variable
 (`ISSUE_PILOT_TEST_COMMAND`, `ISSUE_PILOT_MODEL`, ...). See
 `.issue-pilot.example.json`.
@@ -1050,7 +1256,7 @@ Every setting can be overridden for a single run by an environment variable
 | `base_branch` | the repository's default branch on GitHub, when it is on GitHub | Branch a run starts from and its pull request or landing targets. Required without GitHub. |
 | `branch_prefix` | `issues` | The issue numbers are appended: `issues-165-166`. |
 | `test_command` | inferred from the project | The suite that has to be green before a commit. |
-| `engine` | the CLI the run is started from | CLI that runs the autonomous sessions: `claude`, `copilot` or `opencode`. A plain terminal means `claude`; see [Choosing the engine](#choosing-the-engine). |
+| `engine` | the CLI the run is started from | CLI that runs the autonomous sessions: `claude`, `copilot`, `opencode` or `codex`. A plain terminal means `claude`; see [Choosing the engine](#choosing-the-engine). |
 | `model` | `sonnet` | Model every autonomous session runs on when the engine is `claude`, whatever your interactive default is. |
 | `effort` | `high` | Effort level of those sessions when the engine is `claude`. |
 | `copilot_model` | `claude-sonnet-5.5` | Model of the autonomous sessions when the engine is `copilot` (a full id; `copilot help config` lists them). `model` is not read there. |
@@ -1075,20 +1281,21 @@ Every setting can be overridden for a single run by an environment variable
 ### Choosing the engine
 
 The autonomous sessions are run by Claude Code (`claude`), by GitHub Copilot
-CLI (`copilot`) or by opencode (`opencode`). The `engine` setting (`claude`,
-`copilot` or `opencode`, in `.issue-pilot.json` or as `ISSUE_PILOT_ENGINE` for
-one run) says which. When it is not set, the driver uses the CLI it was started
-from: `/issue-pilot:run` typed in Copilot CLI runs on Copilot, typed in opencode
-(`/issue-pilot/run`) runs on opencode, typed in Claude Code runs on Claude, and a
-plain terminal means Claude. If two CLIs' markers are in the environment (one
+CLI (`copilot`), by opencode (`opencode`) or by Codex CLI (`codex`). The `engine`
+setting (`claude`, `copilot`, `opencode` or `codex`, in `.issue-pilot.json` or as
+`ISSUE_PILOT_ENGINE` for one run) says which. When it is not set, the driver uses
+the CLI it was started from: `/issue-pilot:run` typed in Copilot CLI runs on
+Copilot, typed in opencode (`/issue-pilot/run`) runs on opencode, typed in Codex
+(`$issue-pilot-run`) runs on Codex, typed in Claude Code runs on Claude, and a plain
+terminal means Claude. If two CLIs' markers are in the environment (one
 running inside another's shell) the driver does not guess: in doubt it uses
 Claude, says so on stderr, and `engine` selects another there. `--resume` and
 `--fix` stay on the engine the run was started with, and `/issue-pilot:status`
-names it for a Copilot or an opencode run.
+names it for a Copilot, an opencode or a Codex run.
 
 #### Choosing it for one run: `--engine`
 
-`/issue-pilot:run --engine <claude|copilot|opencode> <issues>` (or `issues_run.sh
+`/issue-pilot:run --engine <claude|copilot|opencode|codex> <issues>` (or `issues_run.sh
 --engine <name> <issues>`) chooses the engine of that one run, whichever CLI you
 typed it in. The conversation that reads the issues and asks its questions runs
 in the CLI you are in; only the unattended sessions change engine. The option is
@@ -1105,10 +1312,11 @@ this order, strongest first:
 6. the CLI the driver was started from (a plain terminal, or any doubt, means `claude`).
 
 A run started without the option follows 3 to 6 exactly as before. A value other
-than `claude`, `copilot` or `opencode`, or none, stops with exit 2 before anything
-is created. `--engine copilot` uses `copilot_model` and `copilot_effort`, never
-`model` and `effort`, and the other way round; `--engine opencode` uses
-`opencode_model` and `opencode_effort`.
+than `claude`, `copilot`, `opencode` or `codex`, or none, stops with exit 2 before
+anything is created. `--engine copilot` uses `copilot_model` and `copilot_effort`,
+never `model` and `effort`, and the other way round; `--engine opencode` uses
+`opencode_model` and `opencode_effort`; `--engine codex` uses `codex_model` and
+`codex_effort`.
 
 Typed in Claude Code, to have Copilot execute the run:
 
@@ -1128,6 +1336,12 @@ Typed in Claude Code, to have opencode execute it:
 /issue-pilot:run --engine opencode 12 13
 ```
 
+Typed in Claude Code, to have Codex execute it:
+
+```
+/issue-pilot:run --engine codex 12 13
+```
+
 `/issue-pilot:status` names the engine and the model, and a later
 `issues_run.sh --resume --detach` needs no option: the run remembers.
 
@@ -1139,6 +1353,7 @@ Each engine has its own model settings, and neither reads the other's, so one
 | `claude` | `model` (default `sonnet`) | `effort` (default `high`) | `ISSUE_PILOT_MODEL`, `ISSUE_PILOT_EFFORT` |
 | `copilot` | `copilot_model` (default `claude-sonnet-5.5`) | `copilot_effort` (default `high`; `off` sends none) | `ISSUE_PILOT_COPILOT_MODEL`, `ISSUE_PILOT_COPILOT_EFFORT` |
 | `opencode` | `opencode_model` (default: opencode's own) | `opencode_effort` (default none) | `ISSUE_PILOT_OPENCODE_MODEL`, `ISSUE_PILOT_OPENCODE_EFFORT` |
+| `codex` | `codex_model` (default: Codex's own) | `codex_effort` (default: Codex's own) | `ISSUE_PILOT_CODEX_MODEL`, `ISSUE_PILOT_CODEX_EFFORT` |
 
 Copilot wants a full model id, not an alias such as `sonnet`; `copilot help
 config` lists them under `model` (`claude-sonnet-5.5`, `claude-opus-5.5`,
@@ -1167,6 +1382,13 @@ the same repository and type `/issue-pilot/run 12 13`, which needs no option). T
 driver reads the same file and runs `opencode` on whatever model `opencode_model`
 names, or on opencode's own default; a project that wants a particular one adds
 `"opencode_model": "claude-agent/sonnet"`.
+
+The same works towards Codex: plan in Claude Code, then
+`/issue-pilot:run --engine codex 12 13` (or open Codex in the same repository and
+type `$issue-pilot-run 12 13`, which needs no option), or set `"engine": "codex"`
+in `.issue-pilot.json` to make it the engine of every run started from anywhere.
+The driver reads the same file and runs `codex` on whatever `codex_model` names, or
+on Codex's own default.
 
 #### opencode as the engine
 
@@ -1225,6 +1447,62 @@ Limitations, as built:
 - **The pull request** session is given the body of `/issue-pilot:pr` as its
   prompt, since `opencode run` is not given the command itself.
 
+#### Codex as the engine
+
+`codex_model` is a model id as Codex lists it (`python3 scripts/pilot_config.py
+codex-models` prints them, asking `codex app-server`, which spends nothing), and
+with it unset no `-m` is passed at all, so Codex's own configuration applies: what
+an account can use depends on its plan and the names change with each release,
+hence no default of issue-pilot's. `codex_effort` is passed as `--effort` and is
+checked against the efforts Codex's service knows (`none`, `minimal`, `low`,
+`medium`, `high`, `xhigh`, `max`, `ultra`, `persistent`); an effort the model does
+not list is accepted silently by Codex. When Codex refuses the model (`The '<id>'
+model is not supported when using Codex with a ChatGPT account.`) or an effort the
+service does not know, the run stops at once with a message naming `codex_model` or
+`codex_effort`; that costs no attempt and `--resume` continues once it is fixed.
+
+Each autonomous session is `codex exec` with its standard input closed (Codex waits
+for more input otherwise), and its events as JSON Lines: they are kept next to the
+log as `issue-<n>-attempt-<k>.codex.jsonl`, and the readable log is made from them.
+The conversation id belongs to Codex, not to the driver: after each session the
+driver records the `thread_id` Codex reported, and a retry or a dependent issue
+continues the conversation with `codex exec resume <thread_id>`. When no id could be
+read the next attempt starts a new conversation rather than resuming one that does
+not exist.
+
+An unattended session is **sandboxed**: `workspace-write`, with the network on, the
+run's state directory and the repository's git directory writable (so that commits
+and pushes work), and `approval_policy="never"`. The driver never passes
+`--dangerously-bypass-approvals-and-sandbox` or `--dangerously-bypass-hook-trust`,
+and nothing it does depends on Codex hooks. Codex has no flag for an extra system
+prompt and does not expand a slash command given to `exec`, so the rules of an
+unattended run travel in the prompt, and the pull request session is given the body
+of `/issue-pilot:pr` as its prompt.
+
+`ISSUE_PILOT_CODEX_TIMEOUT` (default 10, in seconds) is how long the exchange with
+`codex app-server` may take: it bounds the model list and the usage reading, which
+let the call through when it is not met.
+
+Limitations, as built:
+
+- **The usage limits** are read through the `codex` binary and measured by the driver
+  between sessions, and a halt is recorded in `usage-guard-codex.halt`; nothing pauses
+  a single session in the middle, and the hooks run only once you trust them (see
+  [the usage guard on Codex CLI](#on-codex-cli)).
+- **A login is not checked** before the run, because nothing verifies one without a
+  model request: a session that cannot authenticate changes nothing, and the run
+  stops after two such sessions.
+- **Not verified:** whether background processes survive the end of a `codex exec`
+  turn (assumed not: the rules say never to end a turn to wait, and a session that
+  does is retried as on every engine), and the names of the agent's tools, which the
+  rules do not rely on.
+- **The interview** (phase 1 of `/issue-pilot:run`, the only interactive step) runs
+  in Codex's own TUI, sandboxed, with the run's state directory writable, on
+  `codex_model` (`codex_effort` is not passed there), and asks its questions in a
+  plain-text message because Codex has no question tool the driver relies on.
+- **The pull request** session is given the body of `/issue-pilot:pr` as its prompt,
+  since `codex exec` does not expand a command.
+
 ## Commands
 
 | Command | What it does |
@@ -1265,12 +1543,12 @@ ask, so it requires the answers up front or none at all.
 When issue-pilot itself fails (a command that refuses wrongly, a driver that
 dies, a run blocked for no good reason, a hook that misfires), run
 `/issue-pilot:bug` right after it, with a line saying what went wrong if you like
-(`/issue-pilot/bug` in opencode). It works in a repository that is not
+(`/issue-pilot/bug` in opencode, `$issue-pilot-bug` in Codex). It works in a repository that is not
 configured, and with or without a description. It is a prompt, with no script
 behind it.
 
 - **What it collects.** The command that failed and its error output; the
-  versions of issue-pilot, of the host (Claude Code, Copilot CLI or opencode), of
+  versions of issue-pilot, of the host (Claude Code, Copilot CLI, opencode or Codex CLI), of
   Python, git and `gh` (and of Node.js, when the host is opencode), and the
   operating system (no hostname); and, when there is
   a run, its state: the engine, the model, the driver, and each item's state and
@@ -1536,7 +1814,9 @@ issue-pilot is also installed from the catalog, both copies are loaded: disable
 the installed one while you test (`/plugin disable issue-pilot@ingeotec`, and
 `/plugin enable issue-pilot@ingeotec` afterwards). In Copilot CLI, `copilot --plugin-dir /path/to/issue-pilot`
 loads the checkout as it is, with nothing installed (see
-[GitHub Copilot CLI](#github-copilot-cli)).
+[GitHub Copilot CLI](#github-copilot-cli)). In Codex CLI a checkout is added as a
+marketplace, `codex plugin marketplace add <the path of the checkout>`, and the plugin
+installed from it (see [CONTRIBUTING.md](CONTRIBUTING.md#checking-the-plugin)).
 
 The toolkit has no dependencies beyond the standard library, and Node.js is needed
 only to *develop* it, never to run it: the tests run the real scripts against a

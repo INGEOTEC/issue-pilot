@@ -76,8 +76,9 @@ one session that still has somebody to ask.
 `.issue-pilot.json` for its engine, never on whatever the session that started
 the run happens to be using: `model` and `effort` (`sonnet` and `high` by default)
 on the Claude engine, `copilot_model` and `copilot_effort` on the Copilot engine
-and `opencode_model` and `opencode_effort` on the opencode engine, which
-`/issue-pilot:init` asks for when it finds Copilot CLI or opencode; see
+and `opencode_model` and `opencode_effort` on the opencode engine and `codex_model` and
+`codex_effort` on the Codex engine, which `/issue-pilot:init` asks for when it
+finds Copilot CLI, opencode or Codex CLI; see
 [Choosing the engine](configuration.qmd#choosing-the-engine).
 
 **Retries.** A session that ends without marking its issue done has almost never
@@ -189,8 +190,9 @@ earlier fix of that kind is still pending or applied but not yet published
 **Logs.** The driver's own output goes to
 `~/.claude/issue-pilot/logs/<branch>/driver.log`, and every attempt is kept
 whole, with the exit status of the engine's CLI at the end, in
-`issue-<n>-attempt-<k>.log` next to it. Those are the first things to read when
-a run ends badly.
+`issue-<n>-attempt-<k>.log` next to it (a Codex run also keeps the engine's raw
+events beside each, as `issue-<n>-attempt-<k>.codex.jsonl`). Those are the first
+things to read when a run ends badly.
 
 
 ## The driver's own command line {#driver}

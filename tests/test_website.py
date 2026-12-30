@@ -41,17 +41,41 @@ OPENCODE_PLUGIN_COMMANDS = [
 ]
 
 
-# The three hosts, as the documentation names and links them (issue 77). Claude Code
-# has two addresses: the old one redirects to the product page and may stay.
+# What a Codex CLI user types to install, update and remove: on the install page and in
+# the README alike. The plugin route first (the marketplace is this repository's own
+# `ingeotec`), then the plain-files route of `install.sh --codex`.
+CODEX_PLUGIN = "codex plugin add issue-pilot@ingeotec"
+CODEX_COMMANDS = [
+    "codex plugin marketplace add INGEOTEC/issue-pilot",
+    CODEX_PLUGIN,
+    "codex plugin marketplace upgrade",
+    "codex plugin remove issue-pilot@ingeotec",
+    "codex plugin marketplace remove ingeotec",
+]
+CODEX_FILES_COMMANDS = [
+    "./install.sh --codex",
+    "./install.sh --codex --uninstall",
+]
+# What the Codex engine adds to the settings: every one of them is in the README's
+# Configuration section and on the configuration page.
+CODEX_SETTINGS = ("codex_model", "codex_effort", "ISSUE_PILOT_CODEX_MODEL", "ISSUE_PILOT_CODEX_EFFORT",
+                  "ISSUE_PILOT_CODEX_TIMEOUT", "--engine codex", '"engine": "codex"', "usage-guard-codex.halt")
+
+
+# The four hosts, as the documentation names and links them (issue 77; Codex CLI, the
+# fourth, with its own documentation as the link). Claude Code has two addresses: the
+# old one redirects to the product page and may stay.
 HOST_LINKS = {
     "Claude Code": ("https://claude.com/claude-code", "https://claude.com/product/claude-code"),
     "GitHub Copilot CLI": ("https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli",),
     "opencode": ("https://opencode.ai",),
+    "Codex CLI": ("https://developers.openai.com/codex/cli",),
 }
 HOST_INSTALL_LINES = [
     "/plugin install issue-pilot@ingeotec",
     "copilot plugin install issue-pilot@ingeotec",
     OPENCODE_PLUGIN,
+    CODEX_PLUGIN,
 ]
 
 
@@ -162,6 +186,8 @@ class QuartoContentTests(unittest.TestCase):
     def test_no_documentation_file_points_at_the_old_catalog(self):
         for path in documentation_files():
             text = re.sub(r"\s+", " ", path.read_text())
+            # Codex CLI's marketplace IS this repository: its install line is not the old catalog.
+            text = text.replace(CODEX_COMMANDS[0], "")
             for stale in STALE_CATALOG:
                 with self.subTest(path=str(path.relative_to(ROOT)), stale=stale):
                     self.assertNotIn(stale, text)
@@ -288,6 +314,105 @@ class QuartoContentTests(unittest.TestCase):
                 self.assertIn(OPENCODE_PLUGIN_COMMANDS[0], update)
                 self.assertIn(OPENCODE_PLUGIN_COMMANDS[1], uninstall)
 
+    def test_the_codex_lines_are_in_the_readme_and_the_install_page(self):
+        for name, text in (("README.md", (ROOT / "README.md").read_text()),
+                           ("install.qmd", (QUARTO / "pages" / "install.qmd").read_text())):
+            for command in (*CODEX_COMMANDS, *CODEX_FILES_COMMANDS):
+                with self.subTest(file=name, command=command):
+                    self.assertIn(command, text)
+
+    def test_the_codex_lines_sit_in_the_install_update_and_uninstall_sections(self):
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            text = path.read_text()
+            install = re.search(r"^#+ Codex CLI\n(.*?)^## ", text, re.M | re.S).group(1)
+            update = re.search(r"^## Update\n(.*?)^## ", text, re.M | re.S).group(1)
+            uninstall = re.search(r"^## Uninstall\n(.*?)^## ", text, re.M | re.S).group(1)
+            with self.subTest(file=path.name):
+                # The plugin first, with its marketplace; then the plain files.
+                for command in CODEX_COMMANDS[:2]:
+                    self.assertIn(command, install)
+                self.assertLess(install.index(CODEX_COMMANDS[0]), install.index(CODEX_PLUGIN))
+                self.assertLess(install.index(CODEX_PLUGIN), install.index(CODEX_FILES_COMMANDS[0]))
+                self.assertIn("$issue-pilot-plan <what you want built>", install)
+                self.assertIn("python3", install)
+                self.assertIn(CODEX_COMMANDS[2], update)
+                self.assertIn(CODEX_FILES_COMMANDS[0], update)
+                for command in CODEX_COMMANDS[3:]:
+                    self.assertIn(command, uninstall)
+                self.assertIn(CODEX_FILES_COMMANDS[1], uninstall)
+                # The order matters: the plugin goes before its marketplace.
+                self.assertLess(uninstall.index(CODEX_COMMANDS[3]), uninstall.index(CODEX_COMMANDS[4]))
+
+    def test_the_pages_say_what_a_codex_user_needs_to_know(self):
+        # The facts of the Codex route, in the README and the install page alike: skills
+        # typed `$issue-pilot-<name>`, no question tool, hooks only once trusted, and the
+        # permissions of an unattended session. Each is something a Codex user cannot guess.
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            text = re.sub(r"\s+", " ", path.read_text())
+            install = re.search(r"#+ Codex CLI (.*?) ## ", text).group(1)
+            with self.subTest(file=path.name):
+                for needle in ("skills", "$issue-pilot-run", "plain-text message", "trust",
+                               "workspace-write", "~/.codex/skills", "CODEX_HOME"):
+                    self.assertIn(needle, install)
+                self.assertNotIn("--dangerously-bypass", install)
+
+    def test_the_settings_of_the_codex_engine_are_in_the_readme_and_the_configuration_page(self):
+        for name, text in (("README.md", (ROOT / "README.md").read_text()),
+                           ("configuration.qmd", (QUARTO / "pages" / "configuration.qmd").read_text())):
+            for needle in CODEX_SETTINGS:
+                with self.subTest(file=name, needle=needle):
+                    self.assertIn(needle, text)
+
+    def test_every_codex_variable_of_the_code_is_in_the_readme_and_the_configuration_page(self):
+        names = set()
+        for sub in ("scripts", "hooks", "commands"):
+            for path in (ROOT / sub).rglob("*"):
+                if path.is_file() and path.suffix in (".sh", ".py", ".md"):
+                    names |= set(re.findall(r"\bISSUE_PILOT_CODEX_[A-Z_]*[A-Z]\b", path.read_text()))
+        self.assertGreaterEqual(len(names), 3)
+        for name in sorted(names):
+            for doc in (ROOT / "README.md", QUARTO / "pages" / "configuration.qmd"):
+                with self.subTest(file=doc.name, name=name):
+                    self.assertIn(name, doc.read_text())
+
+    def test_the_codex_guard_is_described_in_the_readme_and_on_the_usage_guard_page(self):
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn("### On Codex CLI\n", readme)
+        self.assertIn("on-codex-cli", anchors_of(QUARTO / "pages" / "usage-guard.qmd"))
+        for path in (ROOT / "README.md", QUARTO / "pages" / "usage-guard.qmd"):
+            text = path.read_text()
+            section = re.sub(r"\s+", " ", re.search(r"^#+ On Codex CLI[^\n]*\n(.*?)(?=^#{1,3} |\Z)", text, re.M | re.S).group(1))
+            with self.subTest(file=path.name):
+                for needle in ("codex_rate_limits", "five-hour", "weekly", "codex app-server",
+                               "usage-guard.sh --clear", "--resume", "/issue-pilot:usage",
+                               "USAGE_GUARD_THRESHOLD", "USAGE_GUARD_LONG_THRESHOLD",
+                               "usage-guard-codex.halt", "trust", "API-key", "ISSUE_PILOT_RATE_LIMIT_WAIT",
+                               "ISSUE_PILOT_RATE_LIMIT_BUFFER", "in the middle of a session"):
+                    self.assertIn(needle, section)
+
+    def test_the_codex_anchors_exist_on_the_site(self):
+        links = "".join(path.read_text() for path in qmd_files())
+        self.assertIn("codex-cli", anchors_of(QUARTO / "pages" / "install.qmd"))
+        self.assertIn("codex-as-the-engine", anchors_of(QUARTO / "pages" / "configuration.qmd"))
+        for target in ("usage-guard.qmd#on-codex-cli", "configuration.qmd#codex-as-the-engine",
+                       "install.qmd#codex-cli"):
+            self.assertIn(target, links)
+        readme = (ROOT / "README.md").read_text()
+        for heading in ("### Codex CLI", "#### Codex as the engine"):
+            self.assertIn(heading + "\n", readme)
+
+    def test_nothing_promises_what_the_codex_code_marks_as_not_measured(self):
+        # codex.sh and pilot_host.py say what was NOT measured: whether background processes
+        # survive the end of a `codex exec` turn, what a Codex hook sees, the effect of a
+        # marketplace upgrade on an installed plugin, and the usage-limit message seen live.
+        for path in documentation_files():
+            text = re.sub(r"\s+", " ", path.read_text())
+            with self.subTest(file=path.name):
+                for promise in ("marketplace upgrade updates the plugin", "marketplace upgrade also updates",
+                                "background processes do survive", "background processes keep running",
+                                "Codex hooks always run", "hooks always run"):
+                    self.assertNotIn(promise, text)
+
     def test_the_pages_say_what_the_opencode_hooks_do_and_for_which_providers(self):
         # The guard's description moved from usage.qmd to usage-guard.qmd (review fix-1).
         for path in (ROOT / "README.md", QUARTO / "pages" / "usage-guard.qmd", QUARTO / "pages" / "install.qmd"):
@@ -408,7 +533,7 @@ class QuartoContentTests(unittest.TestCase):
                                         for r in rows))
 
     # The home page's comparison with the hosts' plan modes (issue 53; reworded for the
-    # three hosts in review fix-2). These
+    # hosts in review fix-2). These
     # pin that the content exists, not its wording.
     def plan_mode_section(self):
         text = (QUARTO / "index.qmd").read_text()
@@ -466,10 +591,10 @@ class ConfigurationRecommendationTests(unittest.TestCase):
                 self.assertIn("If you choose to version it, on GitHub init opens a pull request", text)
 
 
-class ThreeHostsTests(unittest.TestCase):
-    """The documentation describes Claude Code, GitHub Copilot CLI and opencode alike (issue 77)."""
+class HostsTests(unittest.TestCase):
+    """The documentation describes Claude Code, GitHub Copilot CLI, opencode and Codex CLI alike (issue 77, then Codex)."""
 
-    def test_the_home_page_and_the_readme_name_the_three_hosts_with_their_links(self):
+    def test_the_home_page_and_the_readme_name_the_hosts_with_their_links(self):
         for path in (QUARTO / "index.qmd", ROOT / "README.md"):
             text = path.read_text()
             for host, links in HOST_LINKS.items():
@@ -477,14 +602,14 @@ class ThreeHostsTests(unittest.TestCase):
                     self.assertIn(host, text)
                     self.assertTrue(any("](" + link + ")" in text for link in links), links)
 
-    def test_the_home_page_lead_names_the_three_hosts(self):
+    def test_the_home_page_lead_names_the_hosts(self):
         lead = re.search(r"\{\.home-lead\}\n(.*?)\n:::", (QUARTO / "index.qmd").read_text(), re.S).group(1)
         lead = re.sub(r"\s+", " ", lead)
         for host, links in HOST_LINKS.items():
             with self.subTest(host=host):
                 self.assertTrue(any("[%s](%s)" % (host, link) in lead for link in links), host)
 
-    def test_the_readme_introduction_names_the_three_hosts(self):
+    def test_the_readme_introduction_names_the_hosts(self):
         intro = (ROOT / "README.md").read_text().split("\n## ", 1)[0]
         intro = re.sub(r"\s+", " ", intro)
         for host, links in HOST_LINKS.items():
@@ -502,6 +627,28 @@ class ThreeHostsTests(unittest.TestCase):
         for path in (QUARTO / "index.qmd", QUARTO / "pages" / "usage.qmd"):
             with self.subTest(file=path.name):
                 self.assertIn("/issue-pilot/", path.read_text())
+
+    def test_the_home_page_and_the_usage_page_give_the_codex_spelling(self):
+        # Codex has skills, not commands: `$issue-pilot-<name>` followed by the request.
+        for path in (QUARTO / "index.qmd", QUARTO / "pages" / "usage.qmd", ROOT / "README.md"):
+            text = path.read_text()
+            with self.subTest(file=path.name):
+                self.assertIn("$issue-pilot-<name>", text)
+                self.assertIn("$issue-pilot-plan", text)
+                self.assertIn("$issue-pilot-run", text)
+
+    def test_no_documentation_file_counts_the_hosts_or_the_engines_wrongly(self):
+        # There are four hosts and four engines. Counts of "three" about them went stale
+        # when Codex CLI came; "three problems" and "three rounds" are about something else.
+        stale = ("three hosts", "the three hosts", "three engines", "the three engines",
+                 "all three", "any of the three", "each of the three", "of the three hosts",
+                 "the three CLIs", "three CLIs")
+        for path in documentation_files():
+            text = re.sub(r"\s+", " ", path.read_text())
+            for phrase in stale:
+                with self.subTest(file=path.name, phrase=phrase):
+                    self.assertNotIn(phrase, text)
+                    self.assertNotIn(phrase.capitalize(), text)
 
     def test_no_documentation_file_has_the_stale_names_or_phrases(self):
         stale = ("about-copilot-cli",
@@ -541,7 +688,7 @@ class ThreeHostsTests(unittest.TestCase):
     def test_requirements_say_what_each_engine_needs(self):
         for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
             text = path.read_text()
-            for engine in ("claude", "copilot", "opencode"):
+            for engine in ("claude", "copilot", "opencode", "codex"):
                 with self.subTest(file=path.name, engine=engine):
                     self.assertIn("- **`%s`**:" % engine, text)
 
@@ -590,7 +737,7 @@ class RegisterAndExampleTests(unittest.TestCase):
                 self.assertNotIn("sitting in front of", text)
                 self.assertNotIn("sit in front of", text)
 
-    def test_the_plan_mode_section_is_about_the_three_hosts(self):
+    def test_the_plan_mode_section_is_about_the_hosts(self):
         text = (QUARTO / "index.qmd").read_text()
         heading = re.search(r"^##\s+[^\n]*plan mode[^\n]*$", text, re.M | re.I).group(0)
         self.assertNotIn("Claude Code's", heading)
@@ -600,11 +747,11 @@ class RegisterAndExampleTests(unittest.TestCase):
             with self.subTest(host=host):
                 self.assertIn(host, section)
 
-    def test_the_first_json_example_of_the_usage_page_has_the_three_engines_models(self):
+    def test_the_first_json_example_of_the_usage_page_has_the_engines_models(self):
         import json
         text = (QUARTO / "pages" / "usage.qmd").read_text()
         example = json.loads(re.search(r"```json\n(.*?)\n```", text, re.S).group(1))
-        for key in ("model", "copilot_model", "opencode_model"):
+        for key in ("model", "copilot_model", "opencode_model", "codex_model"):
             with self.subTest(key=key):
                 self.assertIn(key, example)
 

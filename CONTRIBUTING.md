@@ -6,8 +6,8 @@ make yours easy to merge.
 ## Ground rules
 
 - **Standard library only.** The whole point of this toolkit is that it works on
-  any machine that already runs Claude Code, GitHub Copilot CLI or opencode: at
-  run time it needs `git`, `gh`, `python3`, `curl` and the CLI of the engine, and
+  any machine that already runs Claude Code, GitHub Copilot CLI, opencode or Codex
+  CLI: at run time it needs `git`, `gh`, `python3`, `curl` and the CLI of the engine, and
   nothing else. In particular it never needs Node.js: a
   Claude Code or Copilot user does not have it installed, and an opencode user has
   opencode's own runtime. *Developing* it needs the same four plus **Node.js 22 or
@@ -70,26 +70,34 @@ Add a test for any change to:
 
 ## Hosts and engines
 
-The plugin works in three hosts, [Claude Code](https://claude.com/product/claude-code),
-[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
-and [opencode](https://opencode.ai), and each of the three can be the engine of an
-unattended run.  It was written for Claude Code first, which is the installed
+The plugin works in four hosts, [Claude Code](https://claude.com/product/claude-code),
+[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli),
+[opencode](https://opencode.ai) and [Codex CLI](https://developers.openai.com/codex/cli),
+and each of the four can be the engine of an unattended run.  It was written for Claude Code first, which is the installed
 base, so the rules are:
 
 - **Host detection goes through `scripts/pilot_host.py`, and only through it.**
   Python imports `hook_host` / `shell_host`; shell scripts run
   `pilot_host.py hook` / `pilot_host.py shell`.  Nothing else reads
-  `COPILOT_CLI`, `CLAUDECODE`, `OPENCODE` or `COPILOT_HOOK_DEPTH` to decide
-  anything.
-- **Claude is the default.**  Copilot or opencode behaviour is entered only on a
-  positive answer of their own; "none", "ambiguous" and any doubt mean Claude.
+  `COPILOT_CLI`, `CLAUDECODE`, `OPENCODE`, `CODEX_THREAD_ID` or
+  `COPILOT_HOOK_DEPTH` to decide anything.
+- **Claude is the default.**  Copilot, opencode or Codex behaviour is entered only
+  on a positive answer of their own; "none", "ambiguous" and any doubt mean Claude.
   A hook recognises Copilot by `COPILOT_HOOK_DEPTH`, never by `COPILOT_CLI`
   alone, because a Claude session started from a Copilot shell inherits
   `COPILOT_CLI`.  opencode is recognised by `OPENCODE=1` (and no other CLI's
   marker) in a shell, through `pilot_host.py` only; it launches no hooks of the
   kind `hook_host` tells apart (its plugin's hooks are JavaScript and pass what
   they need explicitly), so there is no hook-side detection of it and `hook_host`
-  never answers `opencode`.
+  never answers `opencode`.  Codex CLI is recognised in a shell by
+  `CODEX_THREAD_ID` (set, non-empty and no other CLI's marker), which Codex sets in
+  every shell it gives its agent along with `CODEX_SESSION_ID`, `CODEX_CI`,
+  `CODEX_SANDBOX`, `CODEX_TOOL_CALL_ID` and `CODEX_VERSION`; only `shell_host` learns
+  `codex`.  `hook_host` is never changed and never answers `codex`: what a Codex hook
+  sees was not measured, and Codex runs hooks only once the user trusts them.  So a
+  hook is told its host **on its command line**, not by a marker: `codex/hooks.json`
+  runs `ISSUE_PILOT_ENGINE=codex bash .../usage-guard.sh` and `require_request.py
+  --host codex`.
 - **Engine-specific driver code lives in `scripts/engines/<engine>.sh`.**  The
   driver sources one file and calls the same functions whichever engine it is
   (`engine_prerequisites`, `engine_credentials`, `engine_autonomy_rules`,
@@ -99,10 +107,40 @@ base, so the rules are:
   `engine_item_prompt`, `engine_after_session`, `engine_check_usage` (a reading
   of the plan's windows taken between sessions, for an engine whose sessions run
   no guard hook), `engine_run_finished`;
-  `copilot.sh` and `opencode.sh` have the first four, `opencode.sh` alone
-  `engine_run_finished`, which removes its session markers when the run ends,
-  and `claude.sh` none).  A new engine is a new file, not new branches
-  inside the Claude one.  Each engine reads only its own model settings.
+  `copilot.sh` defines `engine_settings`, `engine_check_item_prompt`,
+  `engine_item_prompt` and `engine_after_session`, `opencode.sh` those four and
+  `engine_run_finished` (which removes its session markers when the run ends),
+  `codex.sh` those four and `engine_check_usage`, and `claude.sh` none).  A new
+  engine is a new file, not new branches inside the Claude one.  Each engine reads
+  only its own model settings.
+- **Codex CLI has its own engine file and its own plugin.**  `scripts/engines/codex.sh`
+  runs `codex exec` sandboxed (`workspace-write`, network on, the state directory and
+  the git directory writable, approvals never asked; never
+  `--dangerously-bypass-approvals-and-sandbox` and never
+  `--dangerously-bypass-hook-trust`) and keeps the thread id Codex reports, since the
+  session id cannot be chosen.  Its header comment says what was measured on which
+  version of `codex` and what was **not**, and the documentation says the same or
+  nothing.  Codex has no hook the engine may rely on, so the driver takes the usage
+  reading itself between sessions (`engine_check_usage`, through `usage-guard.sh
+  --check`, whose Codex half is `hooks/usage-guard-codex.sh`, asking `codex
+  app-server` through `scripts/codex_rpc.py`, the one place that talks to it), and
+  Codex has a halt file of its own, `usage-guard-codex.halt`.  The plugin is
+  `.codex-plugin/plugin.json` (its manifest, at the version of the other two) with
+  `.agents/plugins/marketplace.json` (the marketplace `ingeotec`) and
+  `codex/hooks.json`; Codex has no plugin commands, only skills, so the nine commands
+  are rendered by `scripts/codex_commands.py` from the same `commands/*.md`, never
+  forked, into `codex/skills/issue-pilot-<name>/SKILL.md`, which is **committed**
+  because a plugin is installed as the repository is.  `tests/test_codex_commands.py`
+  requires the committed files to be byte for byte what the generator writes: after
+  changing a command file, run `python3 scripts/codex_commands.py write --plugin
+  codex/skills` and commit the result.  `./install.sh --codex` writes the same skills
+  with the toolkit's path baked in, to `${CODEX_HOME:-~/.codex}/skills` (never
+  `~/.agents/skills`, which opencode reads too).  **What Codex hooks may and may not
+  be relied on for:** only as a convenience (the early refusal of an empty plan or fix,
+  the usage guard before tool calls), never for correctness, because they run only
+  once the user trusts them; the `plan` and `fix` skills therefore run
+  `require_request.py gate` as their first instruction, and the driver measures the
+  usage itself.
 - **opencode has its own plugin system, not Claude's.**  issue-pilot ships a
   plugin for it, `opencode/index.js` (installed with `opencode plugin add
   git+https://github.com/INGEOTEC/issue-pilot`; `package.json` at the root makes
@@ -147,9 +185,10 @@ base, so the rules are:
   It is changed only for a deliberate change to Claude Code's behaviour, never to
   make room for another host.  The same goes for the golden prompts it holds.
 - The tests never inherit a host marker: `tests/support.py` removes
-  `COPILOT_CLI`, `CLAUDECODE`, `OPENCODE`, every `COPILOT_*` and `OPENCODE_*`
-  and `ISSUE_PILOT_ENGINE` from the environment it hands to the scripts, and a
-  test that wants one sets it.
+  `COPILOT_CLI`, `CLAUDECODE`, `OPENCODE`, `CODEX_THREAD_ID`, every `COPILOT_*`,
+  `OPENCODE*` and `CODEX_*` and `ISSUE_PILOT_ENGINE` from the environment it hands
+  to the scripts, and a test that wants one sets it.  Nothing in the suite starts a
+  real `codex`: `tests/stubs/codex` stands in for it.
 
 ## The website
 
@@ -178,17 +217,21 @@ exist; that no page or navbar entry points at the README or at a README anchor o
 GitHub, and that no page uses the word; that every setting in the README's
 Configuration table is on the configuration page and every `USAGE_GUARD_*` and
 `ISSUE_PILOT_*` variable the README names is somewhere on the site; that the
-reference pages are in the navbar; the install lines of the three hosts; that the
-home page and the README name the three hosts with their links; that the opencode
-spelling of the commands (`/issue-pilot/<name>`) is on the home page and the Usage
-page; that no file keeps a stale phrase (the old Copilot CLI link, a capitalised
+reference pages are in the navbar; the install lines of the four hosts; that the
+home page and the README name the four hosts with their links; that the opencode
+spelling of the commands (`/issue-pilot/<name>`) and Codex's (`$issue-pilot-<name>`)
+are on the home page and the Usage page; that every setting and variable of the
+Codex engine is in the README and on the configuration page; that no page counts
+the hosts or the engines wrongly; that no file keeps a stale phrase (the old Copilot CLI link, a capitalised
 product name for opencode, a lead that makes issue-pilot a Claude Code plugin
 only, a claim about opencode's `question` tool that ignores the plugin); and that
 every command in `commands/` is on the Usage page. It also checks that the Use
 cases page shows this repository's own `test_command` and that this file names
 every optional engine hook the driver calls. It does not check the wording.
 Name the hosts as the rest of the documentation does: "Claude Code", "GitHub
-Copilot CLI" (then "Copilot CLI") and lower-case "opencode".
+Copilot CLI" (then "Copilot CLI"), lower-case "opencode" and "Codex CLI" (then
+"Codex"), linked to https://developers.openai.com/codex/cli; only the CLI is
+documented as supported, not the desktop app, the IDE extension or Codex Cloud.
 
 GitHub Pages is enabled once, by a maintainer:
 
@@ -220,7 +263,21 @@ the installed one while you test (`/plugin disable issue-pilot@ingeotec`, and
 `/plugin enable issue-pilot@ingeotec` afterwards). Copilot CLI loads a
 checkout as it is, with nothing installed: `copilot --plugin-dir
 /path/to/issue-pilot`. For opencode, `./install.sh --opencode` writes the plain
-files from a checkout.
+files from a checkout. For Codex CLI, add the checkout as a marketplace and install
+the plugin from it:
+
+```bash
+codex plugin marketplace add <the path of your checkout>
+codex plugin add issue-pilot@ingeotec
+```
+
+(The marketplace is named `ingeotec`, as in the README's install line, so remove one
+added from `INGEOTEC/issue-pilot` first: `codex plugin remove issue-pilot@ingeotec`,
+then `codex plugin marketplace remove ingeotec`.  `codex plugin add` copies the whole
+checkout, so an edit is picked up by removing and adding the plugin again.)
+`./install.sh --codex` writes the plain files instead.  Every real `codex` command
+needs its standard input closed and a time limit, or it can hang:
+`perl -e 'alarm 60; exec @ARGV' codex ... </dev/null`.
 
 ## Changing a command file
 
@@ -239,10 +296,12 @@ unattended session gets. Two habits pay off there:
 ## Releasing
 
 1. In the pull request, add a `## [X.Y.Z] - YYYY-MM-DD` section to
-   `CHANGELOG.md` and bump `version` in `.claude-plugin/plugin.json` **and** in
-   `package.json` (the opencode plugin's package). CI checks that they agree:
-   a version without a changelog section, or a `package.json` at another version,
-   fails the `manifests` job.
+   `CHANGELOG.md` and bump `version` in `.claude-plugin/plugin.json`, in
+   `package.json` (the opencode plugin's package) **and** in
+   `.codex-plugin/plugin.json` (the Codex plugin's manifest). CI checks that they
+   agree (`python3 .github/scripts/release.py manifests` runs the same check):
+   a version without a changelog section, or a `package.json` or Codex manifest at
+   another version, fails the `manifests` job.
 2. Merge. The `Release` workflow (`.github/workflows/release.yml`) tags `vX.Y.Z`
    on the merge commit and publishes the GitHub release, titled
    `issue-pilot X.Y.Z`, with that changelog section as its notes. Nothing is done
