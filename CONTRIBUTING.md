@@ -126,9 +126,11 @@ base, so the rules are:
   app-server` through `scripts/codex_rpc.py`, the one place that talks to it), and
   Codex has a halt file of its own, `usage-guard-codex.halt`.  The plugin is
   `.codex-plugin/plugin.json` (its manifest, at the version of the other two) with
-  `.agents/plugins/marketplace.json` (the marketplace `ingeotec`) and
-  `codex/hooks.json`; Codex has no plugin commands, only skills, so the nine commands
-  are rendered by `scripts/codex_commands.py` from the same `commands/*.md`, never
+  `codex/hooks.json`.  It has **no catalog in this repository**: the catalog is
+  `INGEOTEC/plugins`, one for the whole group and for every host that uses one,
+  because two catalogs with the same name cannot be added at once (a second
+  catalog here is what 0.16.1 removed).  Codex has no plugin commands, only skills, so
+  the nine commands are rendered by `scripts/codex_commands.py` from the same `commands/*.md`, never
   forked, into `codex/skills/issue-pilot-<name>/SKILL.md`, which is **committed**
   because a plugin is installed as the repository is.  `tests/test_codex_commands.py`
   requires the committed files to be byte for byte what the generator writes: after
@@ -263,21 +265,11 @@ the installed one while you test (`/plugin disable issue-pilot@ingeotec`, and
 `/plugin enable issue-pilot@ingeotec` afterwards). Copilot CLI loads a
 checkout as it is, with nothing installed: `copilot --plugin-dir
 /path/to/issue-pilot`. For opencode, `./install.sh --opencode` writes the plain
-files from a checkout. For Codex CLI, add the checkout as a marketplace and install
-the plugin from it:
-
-```bash
-codex plugin marketplace add <the path of your checkout>
-codex plugin add issue-pilot@ingeotec
-```
-
-(The marketplace is named `ingeotec`, as in the README's install line, so remove one
-added from `INGEOTEC/issue-pilot` first: `codex plugin remove issue-pilot@ingeotec`,
-then `codex plugin marketplace remove ingeotec`.  `codex plugin add` copies the whole
-checkout, so an edit is picked up by removing and adding the plugin again.)
-`./install.sh --codex` writes the plain files instead.  Every real `codex` command
-needs its standard input closed and a time limit, or it can hang:
-`perl -e 'alarm 60; exec @ARGV' codex ... </dev/null`.
+files from a checkout. For Codex CLI, `./install.sh --codex` writes the plain
+files from a checkout, which needs no catalog (and `./install.sh --codex --uninstall`
+removes them); this repository has no Codex catalog to add a checkout from.  Every
+real `codex` command needs its standard input closed and a time limit, or it can
+hang: `perl -e 'alarm 60; exec @ARGV' codex ... </dev/null`.
 
 ## Changing a command file
 

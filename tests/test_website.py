@@ -42,11 +42,11 @@ OPENCODE_PLUGIN_COMMANDS = [
 
 
 # What a Codex CLI user types to install, update and remove: on the install page and in
-# the README alike. The plugin route first (the marketplace is this repository's own
-# `ingeotec`), then the plain-files route of `install.sh --codex`.
+# the README alike. The plugin route first (the catalog is the same `ingeotec` as for
+# the other hosts, in INGEOTEC/plugins), then the plain-files route of `install.sh --codex`.
 CODEX_PLUGIN = "codex plugin add issue-pilot@ingeotec"
 CODEX_COMMANDS = [
-    "codex plugin marketplace add INGEOTEC/issue-pilot",
+    "codex plugin marketplace add INGEOTEC/plugins",
     CODEX_PLUGIN,
     "codex plugin marketplace upgrade",
     "codex plugin remove issue-pilot@ingeotec",
@@ -86,6 +86,13 @@ CLAUDE_MIGRATION = [
     "/plugin marketplace remove ingeotec",
     "/plugin marketplace add INGEOTEC/plugins",
     "/plugin install issue-pilot@ingeotec",
+]
+# Whoever added INGEOTEC/issue-pilot as a Codex marketplace with 0.16.0 (issue 103).
+CODEX_MIGRATION = [
+    "codex plugin remove issue-pilot@ingeotec",
+    "codex plugin marketplace remove ingeotec",
+    "codex plugin marketplace add INGEOTEC/plugins",
+    "codex plugin add issue-pilot@ingeotec",
 ]
 COPILOT_MIGRATION = [
     "copilot plugin uninstall issue-pilot@ingeotec",
@@ -186,8 +193,6 @@ class QuartoContentTests(unittest.TestCase):
     def test_no_documentation_file_points_at_the_old_catalog(self):
         for path in documentation_files():
             text = re.sub(r"\s+", " ", path.read_text())
-            # Codex CLI's marketplace IS this repository: its install line is not the old catalog.
-            text = text.replace(CODEX_COMMANDS[0], "")
             for stale in STALE_CATALOG:
                 with self.subTest(path=str(path.relative_to(ROOT)), stale=stale):
                     self.assertNotIn(stale, text)
@@ -204,7 +209,7 @@ class QuartoContentTests(unittest.TestCase):
             with self.subTest(path=str(path.relative_to(ROOT)), needle=CATALOG_URL):
                 self.assertIn(CATALOG_URL, path.read_text())
 
-    def test_the_migration_section_has_both_hosts_commands_in_order(self):
+    def test_the_migration_section_has_every_hosts_commands_in_order(self):
         for path, heading in ((ROOT / "README.md", "### Moving from the old catalog"),
                               (QUARTO / "pages" / "install.qmd", "## Moving from the old catalog")):
             with self.subTest(path=str(path.relative_to(ROOT))):
@@ -212,7 +217,7 @@ class QuartoContentTests(unittest.TestCase):
                 match = re.search(r"^" + re.escape(heading) + r"\n(.*?)^## ", text, re.M | re.S)
                 self.assertIsNotNone(match)
                 section = match.group(1)
-                for commands in (CLAUDE_MIGRATION, COPILOT_MIGRATION):
+                for commands in (CLAUDE_MIGRATION, COPILOT_MIGRATION, CODEX_MIGRATION):
                     for command in commands:
                         self.assertIn(command, section)
                     positions = [section.index(command) for command in commands]
@@ -342,6 +347,18 @@ class QuartoContentTests(unittest.TestCase):
                 self.assertIn(CODEX_FILES_COMMANDS[1], uninstall)
                 # The order matters: the plugin goes before its marketplace.
                 self.assertLess(uninstall.index(CODEX_COMMANDS[3]), uninstall.index(CODEX_COMMANDS[4]))
+
+    def test_the_codex_route_uses_the_one_catalog_and_not_this_repository(self):
+        # Issue 103: the catalog is INGEOTEC/plugins for every host that uses one, Codex
+        # included; this repository is not a Codex marketplace.
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            text = re.sub(r"\s+", " ", path.read_text())
+            install = re.search(r"#+ Codex CLI (.*?) ## ", text).group(1)
+            with self.subTest(file=path.name):
+                self.assertIn("INGEOTEC/plugins", install)
+                self.assertIn(CODEX_COMMANDS[0], install)
+                self.assertNotIn("own Codex marketplace", text)
+                self.assertNotIn("Codex marketplace is this", text)
 
     def test_the_pages_say_what_a_codex_user_needs_to_know(self):
         # The facts of the Codex route, in the README and the install page alike: skills

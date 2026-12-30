@@ -220,7 +220,7 @@ Open a new opencode session, then, with a `/` where the others have a `:`:
 In Codex CLI, in a terminal:
 
 ```bash
-codex plugin marketplace add INGEOTEC/issue-pilot
+codex plugin marketplace add INGEOTEC/plugins
 codex plugin add issue-pilot@ingeotec
 ```
 

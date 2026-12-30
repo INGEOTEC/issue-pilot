@@ -324,13 +324,13 @@ gets the literal text): the commands are for the interactive session.
 ### Codex CLI
 
 [Codex CLI](https://developers.openai.com/codex/cli) has a plugin system of its
-own, and issue-pilot ships a plugin for it. This repository is its own Codex
-marketplace, named `ingeotec` (like the catalog of the other hosts, so the install
-id is the same): add it and install the plugin from it, in any terminal, with no
-clone:
+own, and issue-pilot ships a plugin for it. It installs from the same `ingeotec`
+catalog as for the other hosts, in
+[INGEOTEC/plugins](https://github.com/INGEOTEC/plugins), so the install id is the
+same too; in any terminal, with no clone:
 
 ```bash
-codex plugin marketplace add INGEOTEC/issue-pilot
+codex plugin marketplace add INGEOTEC/plugins
 codex plugin add issue-pilot@ingeotec
 ```
 
@@ -427,9 +427,23 @@ copilot plugin install issue-pilot@ingeotec
 Copilot CLI refuses to remove a catalog while a plugin from it is installed,
 hence the uninstall first. Start a new Copilot CLI session afterwards.
 
-opencode does not use catalogs, and the Codex marketplace is this repository's
-own, so nothing changes in either. None of this touches the run state and logs under `ISSUE_PILOT_HOME` or the `.issue-pilot.json` of
-each repository.
+In Codex CLI, whoever added `INGEOTEC/issue-pilot` as a marketplace with 0.16.0
+(this repository was never a catalog for Codex in any other release), in a
+terminal:
+
+```bash
+codex plugin remove issue-pilot@ingeotec
+codex plugin marketplace remove ingeotec
+codex plugin marketplace add INGEOTEC/plugins
+codex plugin add issue-pilot@ingeotec
+```
+
+The plugin goes first, then its marketplace, the same order as in
+[Uninstall](#uninstall). Open a new Codex session afterwards.
+
+opencode does not use catalogs, so nothing changes there. None of this touches the
+run state and logs under `ISSUE_PILOT_HOME` or the `.issue-pilot.json` of each
+repository.
 
 ## Update
 
@@ -582,8 +596,9 @@ codex plugin remove issue-pilot@ingeotec
 codex plugin marketplace remove ingeotec   # only if you do not want the marketplace either
 ```
 
-The marketplace added for issue-pilot holds only issue-pilot. Start a new Codex
-session afterwards.
+Removing the `ingeotec` catalog also removes INGEOTEC's other plugins, so the
+second line is only for when you want none of them, as in the other hosts. Start a
+new Codex session afterwards.
 
 Plain-files install in Codex CLI, from the checkout:
 
@@ -1814,9 +1829,9 @@ issue-pilot is also installed from the catalog, both copies are loaded: disable
 the installed one while you test (`/plugin disable issue-pilot@ingeotec`, and
 `/plugin enable issue-pilot@ingeotec` afterwards). In Copilot CLI, `copilot --plugin-dir /path/to/issue-pilot`
 loads the checkout as it is, with nothing installed (see
-[GitHub Copilot CLI](#github-copilot-cli)). In Codex CLI a checkout is added as a
-marketplace, `codex plugin marketplace add <the path of the checkout>`, and the plugin
-installed from it (see [CONTRIBUTING.md](CONTRIBUTING.md#checking-the-plugin)).
+[GitHub Copilot CLI](#github-copilot-cli)). In Codex CLI a checkout is tried with
+`./install.sh --codex`, which writes the plain files and needs no catalog (see
+[CONTRIBUTING.md](CONTRIBUTING.md#checking-the-plugin)).
 
 The toolkit has no dependencies beyond the standard library, and Node.js is needed
 only to *develop* it, never to run it: the tests run the real scripts against a

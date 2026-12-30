@@ -1,6 +1,7 @@
 """scripts/codex_commands.py: the commands rendered as Codex CLI skills, from commands/*.md.
 
-Also the files of the Codex plugin (manifest, marketplace, the hooks file) and
+Also the files of the Codex plugin (manifest, the hooks file; no catalog: it is in
+INGEOTEC/plugins) and
 the committed `codex/skills/`, which must be byte for byte what the generator
 writes.  Nothing here starts a real `codex`.
 """
@@ -302,9 +303,8 @@ class PluginFiles(unittest.TestCase):
     def load(self, relative):
         return json.loads((ROOT / relative).read_text())
 
-    def test_the_three_json_files_parse(self):
-        for relative in (".codex-plugin/plugin.json", ".agents/plugins/marketplace.json",
-                         "codex/hooks.json"):
+    def test_the_two_json_files_parse(self):
+        for relative in (".codex-plugin/plugin.json", "codex/hooks.json"):
             with self.subTest(file=relative):
                 self.assertIsInstance(self.load(relative), dict)
 
@@ -356,19 +356,13 @@ class PluginFiles(unittest.TestCase):
                          ["PreToolUse", "UserPromptSubmit"])
         self.assertFalse((ROOT / "skills").exists(), "a root skills/ would change Claude Code")
 
-    def test_the_marketplace_is_ingeotec_and_lists_issue_pilot_at_the_root(self):
-        market = self.load(".agents/plugins/marketplace.json")
-        self.assertEqual(market["name"], "ingeotec")
-        (plugin,) = market["plugins"]
-        self.assertEqual(plugin["name"], "issue-pilot")
-        self.assertEqual(plugin["source"], {"source": "local", "path": "./"})
-        self.assertEqual(plugin["policy"], {"installation": "AVAILABLE",
-                                            "authentication": "ON_INSTALL"})
-        self.assertEqual(plugin["name"], self.load(".codex-plugin/plugin.json")["name"])
-
-    def test_the_marketplace_and_the_manifest_share_the_claude_ones_name(self):
-        self.assertEqual(self.load(".agents/plugins/marketplace.json")["name"],
-                         self.load(".claude-plugin/marketplace.json")["name"])
+    def test_this_repository_holds_no_codex_catalog(self):
+        # The catalog lives in INGEOTEC/plugins, one for every host that uses one (0.16.1
+        # removed the one 0.16.0 had put here); two catalogs named alike cannot be added at once.
+        self.assertFalse((ROOT / ".agents" / "plugins" / "marketplace.json").exists(),
+                         "the catalog lives in INGEOTEC/plugins, not in this repository")
+        self.assertFalse((ROOT / ".agents").exists(),
+                         "the catalog lives in INGEOTEC/plugins: no .agents/ here")
 
 
 if __name__ == "__main__":

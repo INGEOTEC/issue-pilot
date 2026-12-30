@@ -6,6 +6,31 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-30
+
+### Changed
+
+- **The Codex plugin is installed from the `ingeotec` catalog in `INGEOTEC/plugins`,
+  like Claude Code's and Copilot CLI's:** `codex plugin marketplace add INGEOTEC/plugins`
+  and `codex plugin add issue-pilot@ingeotec`. The catalog 0.16.0 put in this
+  repository (`.agents/plugins/marketplace.json`) is removed: INGEOTEC has one catalog,
+  for every host that uses one, and two catalogs with the same name cannot be added at
+  once. The plugin itself (`.codex-plugin/plugin.json`, `codex/skills/`,
+  `codex/hooks.json`) is unchanged.
+- **Migration, for whoever added `INGEOTEC/issue-pilot` as a Codex marketplace with
+  0.16.0:**
+
+  ```bash
+  codex plugin remove issue-pilot@ingeotec
+  codex plugin marketplace remove ingeotec
+  codex plugin marketplace add INGEOTEC/plugins
+  codex plugin add issue-pilot@ingeotec
+  ```
+
+- The plain-files route, `./install.sh --codex` (and `--codex --uninstall`), is
+  unchanged, and is how a checkout is tried in Codex: it needs no catalog.
+- A test fails if a Codex catalog is added back to this repository.
+
 ## [0.16.0] - 2026-12-30
 
 ### Added
