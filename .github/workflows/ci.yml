@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: The plugin and marketplace manifests must be valid JSON
         run: |
-          for f in .claude-plugin/*.json .issue-pilot.example.json package.json; do
+          for f in .claude-plugin/*.json .codex-plugin/*.json .agents/plugins/*.json codex/hooks.json .issue-pilot.example.json package.json; do
             python3 -m json.tool "$f" > /dev/null && echo "ok: $f"
           done
       - name: Every command file must have front matter with a description
@@ -61,7 +61,7 @@ jobs:
               sys.exit("missing front matter or description: " + ", ".join(bad))
           print("ok: every command file has a description")
           PY
-      - name: package.json (the opencode plugin) must have the version of plugin.json
+      - name: package.json (the opencode plugin) and .codex-plugin/plugin.json must have the version of plugin.json
         run: python3 .github/scripts/release.py manifests
       - name: The version in plugin.json must have a CHANGELOG section
         run: |

@@ -76,16 +76,20 @@ class ReleaseTest(PilotTestCase):
                              capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
 
-    def test_the_package_json_has_the_version_of_the_plugin_manifest(self):
+    def test_the_package_json_and_the_codex_manifest_have_the_version_of_the_plugin_manifest(self):
         out = subprocess.run([sys.executable, str(TOOL), "manifests"], cwd=ROOT,
                              capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("are both at", out.stdout)
+        self.assertIn("are all at", out.stdout)
+        self.assertIn(".codex-plugin/plugin.json", out.stdout)
 
     def test_manifests_that_disagree_fail(self):
         (self.repo / ".claude-plugin").mkdir()
         (self.repo / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": "0.2.0"}))
         (self.repo / "package.json").write_text(json.dumps({"version": "0.2.0"}))
+        (self.repo / ".codex-plugin").mkdir()
+        codex = self.repo / ".codex-plugin" / "plugin.json"
+        codex.write_text(json.dumps({"version": "0.2.0"}))
         self.assertEqual(self.release("manifests").returncode, 0)
         (self.repo / "package.json").write_text(json.dumps({"version": "0.1.0"}))
         out = self.release("manifests", check=False)
@@ -99,6 +103,24 @@ class ReleaseTest(PilotTestCase):
             self.assertIn("package.json has no version", out.stderr)
         (self.repo / "package.json").unlink()
         self.assertEqual(self.release("manifests", check=False).returncode, 1)
+
+    def test_the_codex_manifest_is_the_third_that_must_agree(self):
+        (self.repo / ".claude-plugin").mkdir()
+        (self.repo / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": "0.2.0"}))
+        (self.repo / "package.json").write_text(json.dumps({"version": "0.2.0"}))
+        codex = self.repo / ".codex-plugin" / "plugin.json"
+        out = self.release("manifests", check=False)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn(".codex-plugin/plugin.json has no version", out.stderr)
+        codex.parent.mkdir()
+        codex.write_text(json.dumps({"version": "0.1.0"}))
+        out = self.release("manifests", check=False)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("disagree", out.stderr)
+        self.assertIn(".codex-plugin/plugin.json has 0.1.0", out.stderr)
+        codex.write_text(json.dumps({"version": "0.2.0"}))
+        out = self.release("manifests")
+        self.assertIn("are all at 0.2.0", out.stdout)
 
     def test_versions_and_pending(self):
         shas = self.history()

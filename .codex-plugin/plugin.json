@@ -1,0 +1,32 @@
+{
+  "name": "issue-pilot",
+  "version": "0.15.0",
+  "description": "Implements your issues one by one, unattended, on a single branch ready for review — on GitHub (issues and a pull request) or without it (markdown issues in the repository, merged or pushed your way): a deterministic plan decides when the conversation is cleared, on-disk state survives it, and a usage guard keeps the run inside your 5-hour and weekly windows.",
+  "author": {
+    "name": "INGEOTEC",
+    "url": "https://github.com/INGEOTEC"
+  },
+  "homepage": "https://github.com/INGEOTEC/issue-pilot",
+  "repository": "https://github.com/INGEOTEC/issue-pilot",
+  "license": "Apache-2.0",
+  "keywords": [
+    "github",
+    "issues",
+    "automation",
+    "autonomous",
+    "rate-limit",
+    "pull-request",
+    "workflow",
+    "git",
+    "local-issues",
+    "overleaf",
+    "opencode"
+  ],
+  "skills": "./codex/skills/",
+  "hooks": "./codex/hooks.json",
+  "interface": {
+    "displayName": "issue-pilot",
+    "shortDescription": "Implements your issues one by one, unattended",
+    "category": "Developer Tools"
+  }
+}
