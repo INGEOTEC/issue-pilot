@@ -31,6 +31,12 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   copilot plugin install issue-pilot@ingeotec
   ```
 
+- **The "Moving from the old catalog" section** of the README and the install page of
+  the site. The documentation says where the plugin is installed from (the `ingeotec`
+  catalog in `INGEOTEC/plugins`) and no longer talks about the old catalog; the
+  migration commands above, and the Codex ones under Changed, are the only place that
+  note is kept. A test keeps the section out.
+
 ### Changed
 
 - **The Codex plugin is installed from the `ingeotec` catalog in `INGEOTEC/plugins`,

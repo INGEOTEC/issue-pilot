@@ -79,27 +79,9 @@ HOST_INSTALL_LINES = [
 ]
 
 
-# The catalog moved to INGEOTEC/plugins, and how a user of the old one switches (issue 79).
+# The catalog lives in INGEOTEC/plugins (issue 79).
 CATALOG_URL = "https://github.com/INGEOTEC/plugins"
 COPILOT_INSTALL = "copilot plugin marketplace add INGEOTEC/plugins"
-CLAUDE_MIGRATION = [
-    "/plugin marketplace remove ingeotec",
-    "/plugin marketplace add INGEOTEC/plugins",
-    "/plugin install issue-pilot@ingeotec",
-]
-# Whoever added INGEOTEC/issue-pilot as a Codex marketplace with 0.16.0 (issue 103).
-CODEX_MIGRATION = [
-    "codex plugin remove issue-pilot@ingeotec",
-    "codex plugin marketplace remove ingeotec",
-    "codex plugin marketplace add INGEOTEC/plugins",
-    "codex plugin add issue-pilot@ingeotec",
-]
-COPILOT_MIGRATION = [
-    "copilot plugin uninstall issue-pilot@ingeotec",
-    "copilot plugin marketplace remove ingeotec",
-    "copilot plugin marketplace add INGEOTEC/plugins",
-    "copilot plugin install issue-pilot@ingeotec",
-]
 # What the pages said while this repository still kept the old catalog (removed in 0.16.1,
 # review fix-1 of issue 103): none of it may come back.
 KEPT_CATALOG = ("catalog is kept in", "will be removed in a later release",
@@ -222,25 +204,9 @@ class QuartoContentTests(unittest.TestCase):
             with self.subTest(path=str(path.relative_to(ROOT)), needle=CATALOG_URL):
                 self.assertIn(CATALOG_URL, path.read_text())
 
-    def test_the_migration_section_has_every_hosts_commands_in_order(self):
-        for path, heading in ((ROOT / "README.md", "### Moving from the old catalog"),
-                              (QUARTO / "pages" / "install.qmd", "## Moving from the old catalog")):
-            with self.subTest(path=str(path.relative_to(ROOT))):
-                text = path.read_text()
-                match = re.search(r"^" + re.escape(heading) + r"\n(.*?)^## ", text, re.M | re.S)
-                self.assertIsNotNone(match)
-                section = match.group(1)
-                for commands in (CLAUDE_MIGRATION, COPILOT_MIGRATION, CODEX_MIGRATION):
-                    for command in commands:
-                        self.assertIn(command, section)
-                    positions = [section.index(command) for command in commands]
-                    self.assertEqual(positions, sorted(set(positions)))
-                self.assertIn("uninstalls", section)
-                self.assertLess(text.index(heading), text.index("\n## Update\n"))
-
     def test_the_uninstall_section_covers_both_catalogs_and_both_hosts(self):
         # Issue 79, review fix-1 (found after the fact): the Uninstall section must say
-        # the commands apply to either `ingeotec` catalog, that removing the catalog
+        # the commands apply to the `ingeotec` catalog, that removing the catalog
         # also removes INGEOTEC's other plugins in Claude Code and in Copilot CLI, and
         # why Copilot CLI needs the uninstall first; README and install page alike.
         for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
@@ -255,19 +221,6 @@ class QuartoContentTests(unittest.TestCase):
                 after = flat[flat.index("copilot plugin marketplace remove ingeotec"):]
                 self.assertIn("refuses", after)
                 self.assertIn("other plugins", after)
-
-    def test_the_migration_section_says_the_old_catalog_was_removed(self):
-        # Review fix-1 of issue 103: 0.16.1 removed the last catalog this repository kept
-        # (.claude-plugin/marketplace.json); the section says so, in the README and the site.
-        for path, heading in ((ROOT / "README.md", "### Moving from the old catalog"),
-                              (QUARTO / "pages" / "install.qmd", "## Moving from the old catalog")):
-            with self.subTest(path=str(path.relative_to(ROOT))):
-                section = re.sub(r"\s+", " ", section_of(path.read_text(), heading))
-                self.assertIn("removed in 0.16.1", section)
-                self.assertIn("no longer offers anything", section)
-                self.assertIn("no longer updates", section)
-                for host in ("Claude Code", "Copilot CLI", "Codex CLI"):
-                    self.assertIn(host, section)
 
     def test_no_page_says_the_old_catalog_is_still_kept(self):
         for path in (ROOT / "README.md", ROOT / "CONTRIBUTING.md", *qmd_files()):
@@ -300,17 +253,16 @@ class QuartoContentTests(unittest.TestCase):
                 self.assertNotIn("INGEOTEC/plugins", opencode)
                 self.assertIn(OPENCODE_PLUGIN, opencode)
 
-    def test_the_update_sections_do_not_send_anyone_to_the_removed_catalog(self):
-        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
-            update = re.sub(r"\s+", " ", re.search(r"^## Update\n(.*?)^## ", path.read_text(),
-                                                  re.M | re.S).group(1))
-            with self.subTest(file=path.name):
-                self.assertIn("no longer updates", update)
-                self.assertIn("#moving-from-the-old-catalog", update)
-
-    def test_the_home_page_links_to_the_migration_section(self):
-        self.assertIn("pages/install.qmd#moving-from-the-old-catalog",
-                      (QUARTO / "index.qmd").read_text())
+    def test_the_section_about_moving_from_the_old_catalog_stays_out(self):
+        # Review fix-2 of issue 103: the owner removed "Moving from the old catalog" (hardly
+        # anybody is in that situation); the pages say where the plugin is installed from,
+        # and the one place that keeps the migration commands is CHANGELOG.md.
+        for path in (ROOT / "README.md", *qmd_files()):
+            text = path.read_text()
+            for phrase in ("Moving from the old catalog", "moving-from-the-old-catalog",
+                           "old catalog"):
+                with self.subTest(path=str(path.relative_to(ROOT)), phrase=phrase):
+                    self.assertNotIn(phrase, text)
 
     def test_a_checkout_is_tried_with_plugin_dir(self):
         for name in ("README.md", "CONTRIBUTING.md"):

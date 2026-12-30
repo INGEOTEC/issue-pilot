@@ -199,9 +199,6 @@ copilot plugin install issue-pilot@ingeotec
 
 Start a new Copilot CLI session, then use the same commands as in Claude Code:
 `/issue-pilot:init`, `/issue-pilot:plan ...`, `/issue-pilot:run ...`.
-Added `INGEOTEC/issue-pilot` as a marketplace? That catalog was removed in
-0.16.1 and no longer offers anything. See
-[Moving from the old catalog](pages/install.qmd#moving-from-the-old-catalog).
 
 In opencode, in a terminal:
 
