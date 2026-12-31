@@ -6,6 +6,14 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-31
+
+### Fixed
+
+- Detached runs launched from Codex now survive caller cleanup on supported
+  POSIX systems without the `setsid` command. The driver starts in a separate
+  session, including when resuming a run or applying a review fix.
+
 ## [0.16.1] - 2026-12-30
 
 ### Removed
@@ -1167,7 +1175,8 @@ First public release.
 - Tests covering the dependency rule, the run state, configuration precedence
   and the guard's decisions, using only the standard library.
 
-[Unreleased]: https://github.com/INGEOTEC/issue-pilot/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/INGEOTEC/issue-pilot/compare/v0.16.2...HEAD
+[0.16.2]: https://github.com/INGEOTEC/issue-pilot/compare/v0.16.1...v0.16.2
 [0.4.1]: https://github.com/INGEOTEC/issue-pilot/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/INGEOTEC/issue-pilot/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/INGEOTEC/issue-pilot/releases/tag/v0.3.1
