@@ -39,7 +39,9 @@ explore Codex again to rediscover them):
   `perl -e 'alarm 60; exec @ARGV' codex ... </dev/null`.
 * `codex plugin marketplace add <path or owner/repo>` reads
   `.agents/plugins/marketplace.json` at the root and, when that is missing,
-  `.claude-plugin/marketplace.json`; the first wins when both exist.
+  `.claude-plugin/marketplace.json`; the first wins when both exist.  This
+  repository ships neither file: the catalog is `INGEOTEC/plugins`, one for every
+  host that uses one.
 * `codex plugin add <plugin>@<marketplace> --json` copies the whole source
   directory (here the repository root) to
   `~/.codex/plugins/cache/<marketplace>/<plugin>/<version>/` and writes

@@ -177,9 +177,7 @@ The `ingeotec` catalog (marketplace) lives in
 [INGEOTEC/plugins](https://github.com/INGEOTEC/plugins), which also offers
 INGEOTEC's other plugins; the part after the `@` is that catalog, not the GitHub
 organisation. Plain `/plugin install issue-pilot` also works as long as no other
-marketplace you have added offers a plugin of that name. If you added
-`INGEOTEC/issue-pilot` as a marketplace before 0.13.0, see
-[Moving from the old catalog](#moving-from-the-old-catalog).
+marketplace you have added offers a plugin of that name.
 
 Restart Claude Code, then configure the repository you want to use it on:
 
@@ -324,13 +322,13 @@ gets the literal text): the commands are for the interactive session.
 ### Codex CLI
 
 [Codex CLI](https://developers.openai.com/codex/cli) has a plugin system of its
-own, and issue-pilot ships a plugin for it. This repository is its own Codex
-marketplace, named `ingeotec` (like the catalog of the other hosts, so the install
-id is the same): add it and install the plugin from it, in any terminal, with no
-clone:
+own, and issue-pilot ships a plugin for it. It installs from the same `ingeotec`
+catalog as for the other hosts, in
+[INGEOTEC/plugins](https://github.com/INGEOTEC/plugins), so the install id is the
+same too; in any terminal, with no clone:
 
 ```bash
-codex plugin marketplace add INGEOTEC/issue-pilot
+codex plugin marketplace add INGEOTEC/plugins
 codex plugin add issue-pilot@ingeotec
 ```
 
@@ -395,42 +393,6 @@ What differs in Codex, and what stands in for it:
   [Choosing the engine](#choosing-the-engine) and
   [Codex as the engine](#codex-as-the-engine)), with its own model settings.
 
-### Moving from the old catalog
-
-Until 0.12.0 this repository was itself the `ingeotec` catalog; the catalog now
-lives in [INGEOTEC/plugins](https://github.com/INGEOTEC/plugins). The install id,
-`issue-pilot@ingeotec`, does not change. Since two catalogs with the same name
-cannot be added at once, whoever added `INGEOTEC/issue-pilot` as a marketplace
-switches as follows. Nothing breaks in the meantime: the old catalog is kept in
-this repository for a transition period, and will be removed in a later release.
-
-In Claude Code:
-
-```
-/plugin marketplace remove ingeotec
-/plugin marketplace add INGEOTEC/plugins
-/plugin install issue-pilot@ingeotec
-```
-
-Removing a catalog uninstalls the plugins installed from it, hence the
-reinstall. Restart Claude Code afterwards.
-
-In GitHub Copilot CLI, in a terminal:
-
-```bash
-copilot plugin uninstall issue-pilot@ingeotec
-copilot plugin marketplace remove ingeotec
-copilot plugin marketplace add INGEOTEC/plugins
-copilot plugin install issue-pilot@ingeotec
-```
-
-Copilot CLI refuses to remove a catalog while a plugin from it is installed,
-hence the uninstall first. Start a new Copilot CLI session afterwards.
-
-opencode does not use catalogs, and the Codex marketplace is this repository's
-own, so nothing changes in either. None of this touches the run state and logs under `ISSUE_PILOT_HOME` or the `.issue-pilot.json` of
-each repository.
-
 ## Update
 
 Plugin install in **Claude Code**: refresh the marketplace before updating, since
@@ -443,8 +405,6 @@ otherwise it has nothing to do.
 ```
 
 Restart Claude Code afterwards: the commands and hooks are loaded at start-up.
-These commands work with the old catalog too; to switch to the new one, see
-[Moving from the old catalog](#moving-from-the-old-catalog).
 
 Plugin install in **GitHub Copilot CLI**: the same two steps, for the same reason
 (the update only acts when the version in `plugin.json` has changed, so the
@@ -516,10 +476,8 @@ problem, covered in **Developing**.
 
 ## Uninstall
 
-The plugin commands below are the same whether issue-pilot was installed from the
-`ingeotec` catalog in [INGEOTEC/plugins](https://github.com/INGEOTEC/plugins) or
-from the old one in the issue-pilot repository (before 0.13.0), since both are
-named `ingeotec`.
+The plugin commands below apply to issue-pilot installed from the `ingeotec`
+catalog in [INGEOTEC/plugins](https://github.com/INGEOTEC/plugins).
 
 Plugin install in Claude Code:
 
@@ -582,8 +540,9 @@ codex plugin remove issue-pilot@ingeotec
 codex plugin marketplace remove ingeotec   # only if you do not want the marketplace either
 ```
 
-The marketplace added for issue-pilot holds only issue-pilot. Start a new Codex
-session afterwards.
+Removing the `ingeotec` catalog also removes INGEOTEC's other plugins, so the
+second line is only for when you want none of them, as in the other hosts. Start a
+new Codex session afterwards.
 
 Plain-files install in Codex CLI, from the checkout:
 
@@ -1814,9 +1773,9 @@ issue-pilot is also installed from the catalog, both copies are loaded: disable
 the installed one while you test (`/plugin disable issue-pilot@ingeotec`, and
 `/plugin enable issue-pilot@ingeotec` afterwards). In Copilot CLI, `copilot --plugin-dir /path/to/issue-pilot`
 loads the checkout as it is, with nothing installed (see
-[GitHub Copilot CLI](#github-copilot-cli)). In Codex CLI a checkout is added as a
-marketplace, `codex plugin marketplace add <the path of the checkout>`, and the plugin
-installed from it (see [CONTRIBUTING.md](CONTRIBUTING.md#checking-the-plugin)).
+[GitHub Copilot CLI](#github-copilot-cli)). In Codex CLI a checkout is tried with
+`./install.sh --codex`, which writes the plain files and needs no catalog (see
+[CONTRIBUTING.md](CONTRIBUTING.md#checking-the-plugin)).
 
 The toolkit has no dependencies beyond the standard library, and Node.js is needed
 only to *develop* it, never to run it: the tests run the real scripts against a

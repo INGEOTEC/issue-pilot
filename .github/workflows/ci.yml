@@ -43,9 +43,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: The plugin and marketplace manifests must be valid JSON
+      - name: The plugin manifests and the other JSON files must be valid JSON
         run: |
-          for f in .claude-plugin/*.json .codex-plugin/*.json .agents/plugins/*.json codex/hooks.json .issue-pilot.example.json package.json; do
+          for f in .claude-plugin/*.json .codex-plugin/*.json codex/hooks.json .issue-pilot.example.json package.json; do
             python3 -m json.tool "$f" > /dev/null && echo "ok: $f"
           done
       - name: Every command file must have front matter with a description

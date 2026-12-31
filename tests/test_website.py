@@ -42,11 +42,11 @@ OPENCODE_PLUGIN_COMMANDS = [
 
 
 # What a Codex CLI user types to install, update and remove: on the install page and in
-# the README alike. The plugin route first (the marketplace is this repository's own
-# `ingeotec`), then the plain-files route of `install.sh --codex`.
+# the README alike. The plugin route first (the catalog is the same `ingeotec` as for
+# the other hosts, in INGEOTEC/plugins), then the plain-files route of `install.sh --codex`.
 CODEX_PLUGIN = "codex plugin add issue-pilot@ingeotec"
 CODEX_COMMANDS = [
-    "codex plugin marketplace add INGEOTEC/issue-pilot",
+    "codex plugin marketplace add INGEOTEC/plugins",
     CODEX_PLUGIN,
     "codex plugin marketplace upgrade",
     "codex plugin remove issue-pilot@ingeotec",
@@ -79,20 +79,13 @@ HOST_INSTALL_LINES = [
 ]
 
 
-# The catalog moved to INGEOTEC/plugins, and how a user of the old one switches (issue 79).
+# The catalog lives in INGEOTEC/plugins (issue 79).
 CATALOG_URL = "https://github.com/INGEOTEC/plugins"
 COPILOT_INSTALL = "copilot plugin marketplace add INGEOTEC/plugins"
-CLAUDE_MIGRATION = [
-    "/plugin marketplace remove ingeotec",
-    "/plugin marketplace add INGEOTEC/plugins",
-    "/plugin install issue-pilot@ingeotec",
-]
-COPILOT_MIGRATION = [
-    "copilot plugin uninstall issue-pilot@ingeotec",
-    "copilot plugin marketplace remove ingeotec",
-    "copilot plugin marketplace add INGEOTEC/plugins",
-    "copilot plugin install issue-pilot@ingeotec",
-]
+# What the pages said while this repository still kept the old catalog (removed in 0.16.1,
+# review fix-1 of issue 103): none of it may come back.
+KEPT_CATALOG = ("catalog is kept in", "will be removed in a later release",
+                "work with the old catalog", "Nothing breaks in the meantime")
 STALE_CATALOG = ("marketplace add INGEOTEC/issue-pilot",
                  "marketplace add /path/to/issue-pilot",
                  "is its own marketplace",
@@ -105,6 +98,15 @@ def qmd_files():
 
 def documentation_files():
     return [ROOT / "README.md", ROOT / "CONTRIBUTING.md", *qmd_files()]
+
+
+def section_of(text, heading):
+    """The body of the section whose heading line is `heading` (any level), up to the next
+    heading of the same or a higher level."""
+    level = len(heading) - len(heading.lstrip("#"))
+    match = re.search(r"^" + re.escape(heading) + r"\n(.*?)(?=^#{1,%d} |\Z)" % level, text, re.M | re.S)
+    assert match, heading
+    return match.group(1)
 
 
 def anchors_of(path):
@@ -186,8 +188,6 @@ class QuartoContentTests(unittest.TestCase):
     def test_no_documentation_file_points_at_the_old_catalog(self):
         for path in documentation_files():
             text = re.sub(r"\s+", " ", path.read_text())
-            # Codex CLI's marketplace IS this repository: its install line is not the old catalog.
-            text = text.replace(CODEX_COMMANDS[0], "")
             for stale in STALE_CATALOG:
                 with self.subTest(path=str(path.relative_to(ROOT)), stale=stale):
                     self.assertNotIn(stale, text)
@@ -204,25 +204,9 @@ class QuartoContentTests(unittest.TestCase):
             with self.subTest(path=str(path.relative_to(ROOT)), needle=CATALOG_URL):
                 self.assertIn(CATALOG_URL, path.read_text())
 
-    def test_the_migration_section_has_both_hosts_commands_in_order(self):
-        for path, heading in ((ROOT / "README.md", "### Moving from the old catalog"),
-                              (QUARTO / "pages" / "install.qmd", "## Moving from the old catalog")):
-            with self.subTest(path=str(path.relative_to(ROOT))):
-                text = path.read_text()
-                match = re.search(r"^" + re.escape(heading) + r"\n(.*?)^## ", text, re.M | re.S)
-                self.assertIsNotNone(match)
-                section = match.group(1)
-                for commands in (CLAUDE_MIGRATION, COPILOT_MIGRATION):
-                    for command in commands:
-                        self.assertIn(command, section)
-                    positions = [section.index(command) for command in commands]
-                    self.assertEqual(positions, sorted(set(positions)))
-                self.assertIn("uninstalls", section)
-                self.assertLess(text.index(heading), text.index("\n## Update\n"))
-
     def test_the_uninstall_section_covers_both_catalogs_and_both_hosts(self):
         # Issue 79, review fix-1 (found after the fact): the Uninstall section must say
-        # the commands apply to either `ingeotec` catalog, that removing the catalog
+        # the commands apply to the `ingeotec` catalog, that removing the catalog
         # also removes INGEOTEC's other plugins in Claude Code and in Copilot CLI, and
         # why Copilot CLI needs the uninstall first; README and install page alike.
         for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
@@ -238,9 +222,47 @@ class QuartoContentTests(unittest.TestCase):
                 self.assertIn("refuses", after)
                 self.assertIn("other plugins", after)
 
-    def test_the_home_page_links_to_the_migration_section(self):
-        self.assertIn("pages/install.qmd#moving-from-the-old-catalog",
-                      (QUARTO / "index.qmd").read_text())
+    def test_no_page_says_the_old_catalog_is_still_kept(self):
+        for path in (ROOT / "README.md", ROOT / "CONTRIBUTING.md", *qmd_files()):
+            text = re.sub(r"\s+", " ", path.read_text())
+            for phrase in KEPT_CATALOG:
+                with self.subTest(path=str(path.relative_to(ROOT)), phrase=phrase):
+                    self.assertNotIn(phrase, text)
+
+    def test_the_three_catalog_hosts_install_from_the_one_catalog_and_opencode_names_none(self):
+        # The catalog is INGEOTEC/plugins; this repository holds none (review fix-1 of issue 103).
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            text = path.read_text()
+            hosts = (("Claude Code", "/plugin marketplace add INGEOTEC/plugins"),
+                     ("GitHub Copilot CLI", COPILOT_INSTALL),
+                     ("Codex CLI", CODEX_COMMANDS[0]))
+            for name, command in hosts:
+                for level in ("### ", "## "):
+                    if re.search(r"^" + level + name + r"$", text, re.M):
+                        section = section_of(text, level + name)
+                        break
+                with self.subTest(file=path.name, host=name):
+                    self.assertIn("INGEOTEC/plugins", section)
+                    self.assertIn(command, section)
+            for level in ("### ", "## "):
+                if re.search(r"^" + level + r"opencode$", text, re.M):
+                    opencode = section_of(text, level + "opencode")
+                    break
+            with self.subTest(file=path.name, host="opencode"):
+                self.assertNotIn("marketplace", opencode)
+                self.assertNotIn("INGEOTEC/plugins", opencode)
+                self.assertIn(OPENCODE_PLUGIN, opencode)
+
+    def test_the_section_about_moving_from_the_old_catalog_stays_out(self):
+        # Review fix-2 of issue 103: the owner removed "Moving from the old catalog" (hardly
+        # anybody is in that situation); the pages say where the plugin is installed from,
+        # and the one place that keeps the migration commands is CHANGELOG.md.
+        for path in (ROOT / "README.md", *qmd_files()):
+            text = path.read_text()
+            for phrase in ("Moving from the old catalog", "moving-from-the-old-catalog",
+                           "old catalog"):
+                with self.subTest(path=str(path.relative_to(ROOT)), phrase=phrase):
+                    self.assertNotIn(phrase, text)
 
     def test_a_checkout_is_tried_with_plugin_dir(self):
         for name in ("README.md", "CONTRIBUTING.md"):
@@ -342,6 +364,18 @@ class QuartoContentTests(unittest.TestCase):
                 self.assertIn(CODEX_FILES_COMMANDS[1], uninstall)
                 # The order matters: the plugin goes before its marketplace.
                 self.assertLess(uninstall.index(CODEX_COMMANDS[3]), uninstall.index(CODEX_COMMANDS[4]))
+
+    def test_the_codex_route_uses_the_one_catalog_and_not_this_repository(self):
+        # Issue 103: the catalog is INGEOTEC/plugins for every host that uses one, Codex
+        # included; this repository is not a Codex marketplace.
+        for path in (ROOT / "README.md", QUARTO / "pages" / "install.qmd"):
+            text = re.sub(r"\s+", " ", path.read_text())
+            install = re.search(r"#+ Codex CLI (.*?) ## ", text).group(1)
+            with self.subTest(file=path.name):
+                self.assertIn("INGEOTEC/plugins", install)
+                self.assertIn(CODEX_COMMANDS[0], install)
+                self.assertNotIn("own Codex marketplace", text)
+                self.assertNotIn("Codex marketplace is this", text)
 
     def test_the_pages_say_what_a_codex_user_needs_to_know(self):
         # The facts of the Codex route, in the README and the install page alike: skills

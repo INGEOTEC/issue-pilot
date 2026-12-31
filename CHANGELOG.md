@@ -6,6 +6,60 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-30
+
+### Removed
+
+- **`.claude-plugin/marketplace.json`, the old `ingeotec` catalog this repository kept
+  since 0.13.0 for Claude Code and Copilot CLI, is gone.** The catalog is
+  `INGEOTEC/plugins` for every host that uses one, and this repository holds the
+  plugin and no catalog at all. A marketplace added from `INGEOTEC/issue-pilot` no
+  longer offers the plugin and no longer updates. Whoever added it switches:
+
+  ```
+  /plugin marketplace remove ingeotec
+  /plugin marketplace add INGEOTEC/plugins
+  /plugin install issue-pilot@ingeotec
+  ```
+
+  in Claude Code, and in a terminal for Copilot CLI:
+
+  ```bash
+  copilot plugin uninstall issue-pilot@ingeotec
+  copilot plugin marketplace remove ingeotec
+  copilot plugin marketplace add INGEOTEC/plugins
+  copilot plugin install issue-pilot@ingeotec
+  ```
+
+- **The "Moving from the old catalog" section** of the README and the install page of
+  the site. The documentation says where the plugin is installed from (the `ingeotec`
+  catalog in `INGEOTEC/plugins`) and no longer talks about the old catalog; the
+  migration commands above, and the Codex ones under Changed, are the only place that
+  note is kept. A test keeps the section out.
+
+### Changed
+
+- **The Codex plugin is installed from the `ingeotec` catalog in `INGEOTEC/plugins`,
+  like Claude Code's and Copilot CLI's:** `codex plugin marketplace add INGEOTEC/plugins`
+  and `codex plugin add issue-pilot@ingeotec`. The catalog 0.16.0 put in this
+  repository (`.agents/plugins/marketplace.json`) is removed: INGEOTEC has one catalog,
+  for every host that uses one, and two catalogs with the same name cannot be added at
+  once. The plugin itself (`.codex-plugin/plugin.json`, `codex/skills/`,
+  `codex/hooks.json`) is unchanged.
+- **Migration, for whoever added `INGEOTEC/issue-pilot` as a Codex marketplace with
+  0.16.0:**
+
+  ```bash
+  codex plugin remove issue-pilot@ingeotec
+  codex plugin marketplace remove ingeotec
+  codex plugin marketplace add INGEOTEC/plugins
+  codex plugin add issue-pilot@ingeotec
+  ```
+
+- The plain-files route, `./install.sh --codex` (and `--codex --uninstall`), is
+  unchanged, and is how a checkout is tried in Codex: it needs no catalog.
+- A test fails if a catalog (a `marketplace.json`, of any host) is added back to this repository.
+
 ## [0.16.0] - 2026-12-30
 
 ### Added

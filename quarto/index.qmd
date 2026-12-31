@@ -199,9 +199,6 @@ copilot plugin install issue-pilot@ingeotec
 
 Start a new Copilot CLI session, then use the same commands as in Claude Code:
 `/issue-pilot:init`, `/issue-pilot:plan ...`, `/issue-pilot:run ...`.
-Installed issue-pilot before 0.13.0 by adding `INGEOTEC/issue-pilot` as a
-marketplace? See
-[Moving from the old catalog](pages/install.qmd#moving-from-the-old-catalog).
 
 In opencode, in a terminal:
 
@@ -220,7 +217,7 @@ Open a new opencode session, then, with a `/` where the others have a `:`:
 In Codex CLI, in a terminal:
 
 ```bash
-codex plugin marketplace add INGEOTEC/issue-pilot
+codex plugin marketplace add INGEOTEC/plugins
 codex plugin add issue-pilot@ingeotec
 ```
 
