@@ -9,12 +9,19 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 from support import SCRIPTS, PilotTestCase, issue
+
+sys.path.insert(0, str(SCRIPTS))
+import detach_driver  # noqa: E402
 
 
 class Run(PilotTestCase):
@@ -554,6 +561,360 @@ class Run(PilotTestCase):
         self.run_driver("--plan-only", "--detach", "--no-interview", "1", check=True)
         self.assertEqual(self.run_script("issues_state.py", "driver-pointer",
                                          check=False).returncode, 1)
+
+
+@unittest.skipUnless(hasattr(os, "killpg") and hasattr(os, "getsid"),
+                     "needs POSIX process groups")
+class DetachedRun(PilotTestCase):
+    def setUp(self):
+        super().setUp()
+        root = pathlib.Path(self.tmp.name)
+        self.toolkit = root / "issue pilot ; $literal"
+        shutil.copytree(SCRIPTS, self.toolkit / "scripts")
+        shutil.copytree(SCRIPTS.parent / "hooks", self.toolkit / "hooks")
+        self.home = root / "pilot home ; $literal"
+        self.env["ISSUE_PILOT_HOME"] = str(self.home)
+        self.env["ISSUE_PILOT_DETACH_TIMEOUT"] = "45"
+        self.tools = root / "tools"
+        self.tools.mkdir()
+        # Do not rely on the platform having (or lacking) a setsid executable.
+        for name in ("git", "python3", "bash", "env", "dirname", "basename", "cat",
+                     "sed", "grep", "awk", "uname", "date", "tr", "head", "tail",
+                     "cut", "readlink", "mktemp", "rm", "tee", "md5sum", "md5", "wc",
+                     "sleep", "mkdir", "touch", "sort", "uniq", "ln", "cp", "mv",
+                     "chmod", "ls", "find", "xargs", "stat", "id", "kill", "diff", "perl"):
+            found = shutil.which(name)
+            if found:
+                (self.tools / name).symlink_to(found)
+        self.env["PATH"] = os.pathsep.join(map(str, (self.bindir, self.tools)))
+        self.install_stub("curl")
+        self.install_stub("codex")
+        for engine in ("claude", "codex"):
+            path = self.bindir / engine
+            path.rename(path.with_suffix(".fake"))
+            self.executable(path, """
+import json, os, pathlib, sys, time
+gate = pathlib.Path(os.environ["DETACH_GATE"])
+if sys.argv[1:2] != ["app-server"]:
+    print("fixture engine stderr", file=sys.stderr, flush=True)
+    marker = gate / "engine.tmp"
+    marker.write_text(json.dumps([os.getpid(), os.getpgrp(), os.getsid(0)]))
+    marker.replace(gate / "engine")
+    deadline = time.monotonic() + 75
+    while not (gate / "release").exists():
+        if time.monotonic() >= deadline:
+            sys.exit("fake engine gate timed out")
+        time.sleep(0.05)
+os.execv(__file__ + ".fake", [__file__ + ".fake", *sys.argv[1:]])
+""")
+        self.executable(self.tools / "nohup", rf"""
+import os, pathlib, sys
+with (pathlib.Path(os.environ["DETACH_GATE"]) / "launch").open("a") as trace:
+    trace.write("nohup\n")
+os.execv({shutil.which("nohup")!r}, ["nohup", *sys.argv[1:]])
+""")
+        self.write_config({"test_command": "true"})
+        self._git("push", "-q", "origin", "main")
+
+    @staticmethod
+    def executable(path, script):
+        path.write_text("#!/usr/bin/env python3\n" + script)
+        path.chmod(0o755)
+
+    def state(self):
+        return json.loads(self.run_script("issues_state.py", "show").stdout)
+
+    def driver_command(self, *args):
+        return ["bash", str(self.toolkit / "scripts" / "issues_run.sh"), *args]
+
+    def wait_for_file(self, path):
+        deadline = time.monotonic() + 50
+        while not path.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(path.exists(), f"timed out waiting for {path}")
+        return path.read_text()
+
+    def stop_caller(self, caller):
+        if caller.poll() is None:
+            # The still-live group leader is our own child, started below.
+            self.assertEqual(os.getpgid(caller.pid), caller.pid)
+            os.killpg(caller.pid, signal.SIGKILL)
+            caller.wait(timeout=10)
+        caller.stdin.close()
+
+    def release_driver(self, gate, pid_file):
+        (gate / "release").touch()
+        if pid_file.exists():
+            pid = int(pid_file.read_text())
+            deadline = time.monotonic() + 40
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    return
+                # A killed orphan can remain a zombie under a container's PID 1.
+                if sys.platform == "linux":
+                    try:
+                        stat = pathlib.Path(f"/proc/{pid}/stat").read_text()
+                    except FileNotFoundError:
+                        return
+                    except OSError:
+                        pass
+                    else:
+                        if stat.rsplit(") ", 1)[-1].startswith("Z "):
+                            return
+                time.sleep(0.1)
+            self.fail(f"fixture driver {pid} did not exit after release")
+
+    def launch(self, branch, *args, markers=None, shell="bash"):
+        gate = pathlib.Path(tempfile.mkdtemp(prefix=f"{branch}-gate-", dir=self.tmp.name))
+        logdir = self.home / "logs" / branch
+        pid_file = logdir / "driver.pid"
+        self.addCleanup(self.release_driver, gate, pid_file)
+        invoke = ["-c", "exec $argv"] if shell == "fish" else [
+            "-c", 'exec "$@"', "pilot-detach"]
+        cmd = [shutil.which(shell), *invoke, *self.driver_command("--detach", *args)]
+        # Keep an anchor alive in the launcher's private group after Bash returns,
+        # so its group can be killed without ever targeting the test runner.
+        caller = subprocess.Popen([sys.executable, "-c", """
+import json, pathlib, subprocess, sys
+receipt = pathlib.Path(sys.argv[1])
+out = subprocess.run(sys.argv[2:], capture_output=True, text=True, timeout=55)
+tmp = receipt.with_suffix(".tmp")
+tmp.write_text(json.dumps([out.returncode, out.stdout, out.stderr]))
+tmp.replace(receipt)
+sys.stdin.read()
+""", str(gate / "receipt"), *cmd], cwd=self.repo, start_new_session=True,
+            stdin=subprocess.PIPE, env={**self.env, **(markers or {}), "DETACH_GATE": str(gate)})
+        self.addCleanup(self.stop_caller, caller)
+        code, stdout, stderr = json.loads(self.wait_for_file(gate / "receipt"))
+        return caller, gate, logdir, subprocess.CompletedProcess(cmd, code, stdout, stderr)
+
+    def check_started(self, gate, logdir, out):
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("run started in the background", out.stdout)
+        pid = int((logdir / "driver.pid").read_text())
+        pointer = json.loads(self.run_script("issues_state.py", "driver-pointer").stdout)
+        self.assertEqual((pointer["pid"], pointer["branch"], pointer["log"]),
+                         (pid, logdir.name, str(logdir / "driver.log")))
+        self.assertIn(f"(pid {pid})", out.stdout)
+        engine_pid, engine_group, engine_session = json.loads(self.wait_for_file(gate / "engine"))
+        self.assertNotEqual(engine_pid, pid)
+        self.assertEqual(os.getpgid(pid), engine_group)
+        self.assertEqual(os.getsid(pid), engine_session)
+        status = self.run_script("issues_state.py", "status").stdout
+        self.assertIn(f"running (pid {pid})", status)
+        return pid
+
+    def release_and_wait(self, gate):
+        (gate / "release").touch()
+        out = subprocess.run(
+            [sys.executable, str(SCRIPTS / "issues_state.py"), "wait", "--interval", "0.2"],
+            cwd=self.repo, capture_output=True, text=True, env=self.env, timeout=45)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("report     : full", out.stdout)
+
+    def test_codex_without_setsid_survives_caller_cleanup(self):
+        self.write_issues({1: issue(1), 2: issue(2)})
+        notes = 'literal $HOME; `touch surprise` "$(touch surprise)"'
+        caller, gate, logdir, out = self.launch(
+            "issues-1-2", "--engine", "claude", "--notes", notes, "1", "2",
+            markers={"CODEX_THREAD_ID": "fixture"})
+        pid = self.check_started(gate, logdir, out)
+        self.assertEqual(os.getsid(pid), pid)
+        self.assertFalse((gate / "launch").exists())
+        self.assertEqual(self.state()["notes"], notes)
+        self.assertEqual(self.state()["status"], {"1": "pending", "2": "pending"})
+        self.stop_caller(caller)
+        self.release_and_wait(gate)
+        self.assertEqual(self.state()["status"], {"1": "done", "2": "done"},
+                         (logdir / "driver.log").read_text())
+        self.assertEqual(self.state()["attempts"], {"1": 1, "2": 1})
+        self.assertIn("fixture engine stderr", (logdir / "driver.log").read_text())
+        self.assertFalse((self.repo / "surprise").exists())
+
+    def install_setsid(self):
+        installed = shutil.which("setsid")
+        command = (f"os.execv({installed!r}, ['setsid', *sys.argv[1:]])"
+                   if installed else "os.setsid()\nos.execvp(sys.argv[1], sys.argv[1:])")
+        self.executable(self.tools / "setsid", r"""
+import os, pathlib, sys
+with (pathlib.Path(os.environ["DETACH_GATE"]) / "launch").open("a") as trace:
+    trace.write("setsid\n")
+""" + command + "\n")
+
+    def test_non_codex_hosts_keep_the_legacy_launcher_even_with_the_codex_engine(self):
+        hosts = {
+            "claude": {"CLAUDECODE": "1"},
+            "opencode": {"OPENCODE": "1"},
+            "copilot": {"COPILOT_CLI": "1"},
+            "none": {},
+            "ambiguous": {"CODEX_THREAD_ID": "fixture", "COPILOT_CLI": "1"},
+            "detection error": {"CODEX_THREAD_ID": "fixture"},
+        }
+        self.write_issues({n: issue(n) for n in range(1, 2 * len(hosts) + 1)})
+        for has_setsid in (False, True):
+            if has_setsid:
+                self.install_setsid()
+            for offset, (name, markers) in enumerate(hosts.items(), 1):
+                number = str(offset + has_setsid * len(hosts))
+                with self.subTest(host=name, setsid=has_setsid):
+                    detector = self.toolkit / "scripts" / "pilot_host.py"
+                    if name == "detection error":
+                        original = detector.read_text()
+                        detector.write_text("print('codex')\nraise SystemExit(1)\n")
+                    try:
+                        caller, gate, logdir, out = self.launch(
+                            f"issues-{number}", "--engine", "codex", "--no-interview",
+                            number, markers=markers)
+                        pid = self.check_started(gate, logdir, out)
+                        expected = ["setsid", "nohup"] if has_setsid else ["nohup"]
+                        self.assertEqual((gate / "launch").read_text().splitlines(), expected)
+                        self.assertEqual(os.getsid(pid), pid if has_setsid else caller.pid)
+                        self.assertEqual(self.state()["engine"], "codex")
+                        self.release_and_wait(gate)
+                        self.assertEqual(self.state()["status"], {number: "done"})
+                        self.assertEqual(self.state()["attempts"], {number: 1})
+                        self.stop_caller(caller)
+                    finally:
+                        if name == "detection error":
+                            detector.write_text(original)
+
+    def test_codex_keeps_using_setsid_when_it_is_installed(self):
+        self.install_setsid()
+        self.write_issues({1: issue(1)})
+        caller, gate, logdir, out = self.launch(
+            "issues-1", "--engine", "claude", "--no-interview", "1",
+            markers={"CODEX_THREAD_ID": "fixture"})
+        pid = self.check_started(gate, logdir, out)
+        self.assertEqual((gate / "launch").read_text().splitlines(), ["setsid", "nohup"])
+        self.assertEqual(os.getsid(pid), pid)
+        self.stop_caller(caller)
+        self.release_and_wait(gate)
+        self.assertEqual(self.state()["attempts"], {"1": 1})
+        self.assertEqual(self.state()["status"], {"1": "done"})
+
+    def test_codex_resume_and_fix_survive_caller_cleanup(self):
+        self.write_issues({1: issue(1)})
+        gate = pathlib.Path(self.tmp.name) / "foreground-gate"
+        gate.mkdir()
+        (gate / "release").touch()
+        out = subprocess.run(
+            self.driver_command("--engine", "claude", "--no-interview", "1"),
+            cwd=self.repo, capture_output=True, text=True, timeout=45,
+            env={**self.env, "DETACH_GATE": str(gate), "FAKE_CLAUDE_PLAN": '["block"]',
+                 "CODEX_THREAD_ID": "fixture"})
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertEqual(self.state()["blocked"]["issue"], 1)
+        self.assertEqual(self.run_script("issues_state.py", "driver-pointer",
+                                         check=False).returncode, 1)
+        for mode, item in (("--resume", "1"), ("--fix", "fix-1")):
+            if mode == "--fix":
+                desc = gate / "review.txt"
+                desc.write_text("fixture review finding")
+                self.run_script("issues_state.py", "fix-add", "--description-file",
+                                str(desc), "--issues", "1")
+            caller, stage, logdir, out = self.launch(
+                "issues-1", mode, markers={"CODEX_THREAD_ID": "fixture"})
+            pid = self.check_started(stage, logdir, out)
+            self.assertEqual(self.state()["engine"], "claude")
+            self.assertEqual(os.getsid(pid), pid)
+            self.stop_caller(caller)
+            self.release_and_wait(stage)
+            self.assertEqual(self.state()["status"][item], "done")
+            # The blocked foreground attempt remains in the issue's history.
+            self.assertEqual(self.state()["attempts"][item], 2 if item == "1" else 1)
+        self.assertEqual(len(self.claude_calls()), 3)
+
+    def test_codex_can_launch_from_other_shells(self):
+        shells = ("sh", "zsh", "fish")
+        self.write_issues({n: issue(n) for n in range(1, len(shells) + 1)})
+        for n, shell in enumerate(shells, 1):
+            with self.subTest(shell=shell):
+                if not shutil.which(shell):
+                    self.skipTest(f"{shell} is unavailable")
+                caller, gate, logdir, out = self.launch(
+                    f"issues-{n}", "--no-interview", str(n), shell=shell,
+                    markers={"CODEX_THREAD_ID": "fixture"})
+                pid = self.check_started(gate, logdir, out)
+                self.assertEqual(self.state()["engine"], "codex")
+                self.assertEqual(os.getsid(pid), pid)
+                self.stop_caller(caller)
+                self.release_and_wait(gate)
+                self.assertEqual(self.state()["attempts"], {str(n): 1})
+                self.assertEqual(self.state()["status"], {str(n): "done"})
+
+    def simulate_python(self, code):
+        root = pathlib.Path(self.tmp.name)
+        (root / "sitecustomize.py").write_text(
+            "import sys\nif sys.argv[0].endswith('/detach_driver.py'):\n"
+            + "".join(f"    {line}\n" for line in code.splitlines()))
+        self.env["PYTHONPATH"] = str(root)
+
+    def test_codex_with_no_session_api_uses_legacy_nohup(self):
+        self.simulate_python("import os\nos.setsid = None")
+        self.write_issues({1: issue(1)})
+        caller, gate, logdir, out = self.launch(
+            "issues-1", "--engine", "claude", "--no-interview", "1",
+            markers={"CODEX_THREAD_ID": "fixture"})
+        pid = self.check_started(gate, logdir, out)
+        self.assertEqual((gate / "launch").read_text().splitlines(), ["nohup"])
+        self.assertEqual(os.getsid(pid), caller.pid)
+        self.release_and_wait(gate)
+        self.assertEqual(self.state()["status"], {"1": "done"})
+
+    def test_codex_spawn_errors_do_not_launch_a_second_driver(self):
+        self.simulate_python(
+            'import subprocess\ndef fail(*args, **kwargs):\n'
+            '    raise OSError("fixture spawn error")\nsubprocess.Popen = fail')
+        self.write_issues({1: issue(1)})
+        _, gate, logdir, out = self.launch(
+            "issues-1", "--engine", "claude", "--no-interview", "1",
+            markers={"CODEX_THREAD_ID": "fixture"})
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("could not launch the detached driver", out.stderr)
+        self.assertIn("fixture spawn error", out.stderr)
+        self.assertIn(str(logdir / "driver.log"), out.stderr)
+        self.assertFalse((gate / "launch").exists())
+        self.assertFalse((logdir / "driver.pid").exists())
+
+    def test_codex_driver_that_exits_before_startup_reports_log_tail(self):
+        self.write_issues({1: issue(1)})
+        self._git("remote", "set-url", "origin", "/nonexistent")
+        _, _, logdir, out = self.launch(
+            "issues-1", "--engine", "claude", "--no-interview", "1",
+            markers={"CODEX_THREAD_ID": "fixture"})
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("exited before initialising the run", out.stderr)
+        self.assertIn(str(logdir / "driver.log"), out.stderr)
+        self.assertIn("origin", out.stderr.split("last 20 lines")[-1])
+        pointer = json.loads(self.run_script("issues_state.py", "driver-pointer").stdout)
+        self.assertEqual(pointer["pid"], int((logdir / "driver.pid").read_text()))
+
+
+class DetachRuntime(unittest.TestCase):
+    def test_session_support_and_pid_interoperability(self):
+        for platform, name, has_api, same_pid, expected in (
+            ("darwin", "posix", True, True, True),
+            ("linux", "posix", True, True, True),
+            ("linux", "posix", False, True, False),
+            ("darwin", "posix", True, False, False),
+            ("win32", "nt", False, False, False),
+            ("msys", "posix", True, True, False),
+            ("cygwin", "posix", True, True, False),
+        ):
+            with self.subTest(platform=platform, has_api=has_api, same_pid=same_pid):
+                runtime = SimpleNamespace(name=name, getppid=mock.Mock(return_value=51),
+                                          setsid=mock.Mock() if has_api else None)
+                with mock.patch.object(detach_driver, "os", runtime), \
+                        mock.patch.object(detach_driver, "sys", SimpleNamespace(platform=platform)), \
+                        mock.patch.object(detach_driver, "signal", SimpleNamespace(SIGHUP=1)):
+                    self.assertEqual(detach_driver.supports_session(51 if same_pid else 53),
+                                     expected)
+                    if platform in ("win32", "msys", "cygwin"):
+                        runtime.getppid.assert_not_called()
+                    if has_api:
+                        runtime.setsid.assert_not_called()
 
 
 class ClaudeRunIgnoresOpencode(PilotTestCase):
