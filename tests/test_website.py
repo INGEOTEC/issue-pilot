@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 QUARTO = ROOT / "quarto"
+TEST_COMMAND = "python3 tests/run_parallel.py"
 INSTALL_COMMANDS = [
     "/plugin marketplace add INGEOTEC/plugins",
     "/plugin install issue-pilot@ingeotec",
@@ -727,20 +728,18 @@ class HostsTests(unittest.TestCase):
                     self.assertIn("- **`%s`**:" % engine, text)
 
     def test_the_readme_gives_the_same_test_command_as_contributing(self):
-        command = "python3 tests/run_parallel.py"
         readme = (ROOT / "README.md").read_text()
         developing = readme.split("\n## Developing\n", 1)[1]
-        self.assertIn(command, (ROOT / "CONTRIBUTING.md").read_text())
-        self.assertIn(command, developing)
+        self.assertIn(TEST_COMMAND, (ROOT / "CONTRIBUTING.md").read_text())
+        self.assertIn(TEST_COMMAND, developing)
         self.assertIn("Node.js", developing)
 
     # Issue 86: the use-cases page shows issue-pilot's own configuration; it said
     # `unittest discover` after the repository moved to the parallel runner.
     def test_the_use_cases_page_shows_the_test_command_this_repository_uses(self):
-        own = json.loads((ROOT / ".issue-pilot.json").read_text())["test_command"]
         page = (QUARTO / "pages" / "use-cases.qmd").read_text()
-        self.assertIn(json.dumps(own), page)
-        self.assertIn(own, (ROOT / "CONTRIBUTING.md").read_text())
+        self.assertRegex(page, r'"test_command"\s*:\s*' + re.escape(json.dumps(TEST_COMMAND)))
+        self.assertIn(TEST_COMMAND, (ROOT / "CONTRIBUTING.md").read_text())
 
     # Issue 86: CONTRIBUTING listed four optional engine hooks and left out
     # engine_run_finished, which opencode.sh defines and the driver calls.

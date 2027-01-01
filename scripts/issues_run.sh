@@ -411,15 +411,30 @@ except OSError:
   }
   before="$(state_stamp)"
 
-  # setsid is what survives the caller's process group being cleaned up; where
-  # there is none (macOS), nohup and a disowned job are the best available.
+  launch_legacy_driver() {
+    "$@" nohup bash "$SELF" "${child[@]}" >"$driver_log" 2>&1 </dev/null &
+    pid=$!
+    disown 2>/dev/null || true
+  }
+
+  # Keep the existing launcher when setsid is installed. Without it, Codex can
+  # clean up its tool call's group even when nohup and disown protect from HUP.
+  # Look at the calling host here, even when the engine is selected explicitly.
   if command -v setsid >/dev/null 2>&1; then
-    setsid nohup bash "$SELF" "${child[@]}" >"$driver_log" 2>&1 </dev/null &
+    launch_legacy_driver setsid
+  elif host="$(python3 "$SCRIPTS/pilot_host.py" shell 2>/dev/null)" && [[ "$host" == codex ]]; then
+    # exec makes Python the direct child of this Bash, so it can check that
+    # both see the same PIDs. Unsupported runtimes retain the legacy fallback.
+    if pid="$(exec python3 "$SCRIPTS/detach_driver.py" "$$" "$driver_log" "$SELF" "${child[@]}")"; then
+      :
+    elif [[ $? -eq 3 ]]; then
+      launch_legacy_driver
+    else
+      exit 1
+    fi
   else
-    nohup bash "$SELF" "${child[@]}" >"$driver_log" 2>&1 </dev/null &
+    launch_legacy_driver
   fi
-  pid=$!
-  disown 2>/dev/null || true
   # Written whole and moved into place: `wait` reads driver.pid while this runs.
   echo "$pid" >"$LOGDIR/.driver.pid.$$" && mv -f "$LOGDIR/.driver.pid.$$" "$LOGDIR/driver.pid"
   # Which driver this is, for `wait`, `quick` and `report`: they must not guess

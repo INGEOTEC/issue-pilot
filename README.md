@@ -704,6 +704,32 @@ launched is recorded in `state/issues-driver-<slug>.json`, which is what `wait`,
 `quick` and `report` look at. Started from a terminal instead, the
 driver can conduct the interview itself; that is the only path that needs a TTY.
 
+**Detached launches from Codex.** The launcher and detached child run in
+Bash. With `setsid` on `PATH`, the launcher uses it. When the host detector
+identifies Codex and `setsid` is absent, the launcher can create a new
+session through Python 3.10+ with POSIX session support. Bash and Python
+must share a process ID namespace. The child keeps its own log and PID so
+`issues_state.py status` and `wait` can follow it. This applies to runs,
+resumes and review fixes with any selected engine.
+
+- **Verified on macOS.** A Codex CLI 0.180.0 smoke test on macOS 26.7.3 with
+  Python 3.13, Bash 5.3 and no `setsid` completed a disposable run across two
+  tool calls. Process-group cleanup was exercised with Bash, zsh and sh
+  callers in fixtures, including with the macOS system Bash 3.2 as the
+  driver. The executable-present path was exercised with a `setsid` shim.
+  The Codex desktop app, IDE and Cloud, and a fish caller, remain unverified.
+- **Linux and WSL.** Run the toolkit with Bash and Python from the same
+  Linux distribution. The launcher uses the distribution's `setsid` when
+  installed, typically from util-linux. Linux and WSL runtime selection was
+  simulated for this change.
+- **Native Windows.** A native Windows Python has no POSIX session API.
+  Git Bash/MSYS and Cygwin without `setsid` keep the legacy `nohup` path,
+  including installations with a POSIX compatibility Python. Detached
+  survival there, including when Bash is invoked from PowerShell or cmd,
+  remains unverified. If Codex cleanup stops a run there, use the verified
+  macOS Codex CLI setup or try a Linux environment with Bash, Python and
+  `setsid` from the same distribution.
+
 **The conversation is told when the run stops.** Right after detaching,
 `/issue-pilot:run` and `/issue-pilot:fix` start `issues_state.py wait` as a
 background command. It checks once a minute whether the driver is still alive

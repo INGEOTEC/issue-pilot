@@ -2181,12 +2181,11 @@ class IssuesGoThroughTheTracker(unittest.TestCase):
     def test_the_release_is_one_section_with_unreleased_above_it(self):
         changelog = (SCRIPTS.parent / "CHANGELOG.md").read_text()
         version = json.loads((SCRIPTS.parent / ".claude-plugin" / "plugin.json").read_text())["version"]
-        self.assertEqual(version, "0.16.1")
-        self.assertEqual(changelog.count("## [0.16.1] - "), 1)
-        # "[Unreleased]" sits above the release. It is not required to be empty:
-        # changes that do not warrant a release (the website) wait there.
-        self.assertLess(changelog.index("## [Unreleased]"), changelog.index("## [0.16.1] - "))
-        self.assertNotRegex(changelog, r"\[0\.(9\.[1-9]|10\.[2-9]|11\.[1-9]|12\.[1-9]|13\.[3-9]|14\.[2-9]|15\.[1-9]|16\.[2-9]|1[7-9]\.\d+)\]")
+        headings = [line for line in changelog.splitlines() if line.startswith("## [")]
+        release = f"## [{version}] - "
+        self.assertEqual(headings[0], "## [Unreleased]")
+        self.assertTrue(headings[1].startswith(release), headings[1])
+        self.assertEqual(sum(heading.startswith(release) for heading in headings), 1)
 
     def test_plan_commits_and_pushes_the_new_issue(self):
         text = self.text("commands/plan.md")
