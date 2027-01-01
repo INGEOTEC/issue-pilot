@@ -111,7 +111,7 @@ Every setting can be overridden for a single run by an environment variable
 | `issues_dir` | `issues` | Directory, relative to the repository root, that holds the issues when `tracker` is `local`. |
 | `landing` | `pull_request` | How a finished run reaches the base branch: `pull_request` (GitHub), `merge`, `push` or `branch`. |
 | `notes_marker` | none | Literal text (not a regular expression) that marks a note left in a tracked file for `/issue-pilot:fix` to attend, e.g. `\COMMENT{`, in a document or in a comment of a program; written `"\\COMMENT{"` in the JSON. With it set and notes in the files, `/issue-pilot:fix` needs no text. See [Notes in the files](without-github.qmd#notes-in-the-files). |
-| `watch` | `true` | After `/issue-pilot:run` and `/issue-pilot:fix` detach the driver, wait in the background and tell the conversation when it stops. `false` turns it off. |
+| `watch` | `true` | After `/issue-pilot:run` and `/issue-pilot:fix` detach the driver, watch for completion. Codex CLI uses desktop notices for detached run, resume and fix. `false` turns it off. |
 
 `ISSUE_PILOT_HOME` (default `~/.claude/issue-pilot`) is where state and logs live.
 

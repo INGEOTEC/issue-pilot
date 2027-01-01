@@ -714,7 +714,39 @@ sys.stdin.read()
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("report     : full", out.stdout)
 
+    def capture_completion(self):
+        observer = self.toolkit / "scripts" / "codex_watch.py"
+        observer.write_text(observer.read_text().replace("INTERVAL = 60", "INTERVAL = 0.1"))
+        script = """
+import json, os, pathlib, sys
+if "DETACH_GATE" in os.environ:
+    gate = pathlib.Path(os.environ["DETACH_GATE"])
+    args = sys.argv[-2:]
+    if pathlib.Path(sys.argv[0]).name == "osascript":
+        args.reverse()
+    with (gate / "notices").open("a") as log:
+        log.write(json.dumps(args) + "\\n")
+"""
+        for command in ("osascript", "notify-send"):
+            self.executable(self.bindir / command, script)
+
+    def completion(self, gate):
+        self.wait_for_file(gate / "notices")
+        state_dir = self.home / "state"
+
+        def registrations():
+            return [p for p in state_dir.glob("*.watch-*") if p.suffix != ".json"]
+
+        deadline = time.monotonic() + 5
+        while registrations() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(registrations(), [])
+        notices = (gate / "notices").read_text()
+        self.assertEqual(len(notices.splitlines()), 1, notices)
+        return json.loads(notices)[1]
+
     def test_codex_without_setsid_survives_caller_cleanup(self):
+        self.capture_completion()
         self.write_issues({1: issue(1), 2: issue(2)})
         notes = 'literal $HOME; `touch surprise` "$(touch surprise)"'
         caller, gate, logdir, out = self.launch(
@@ -725,8 +757,13 @@ sys.stdin.read()
         self.assertFalse((gate / "launch").exists())
         self.assertEqual(self.state()["notes"], notes)
         self.assertEqual(self.state()["status"], {"1": "pending", "2": "pending"})
+        self.assertIn("Completion mode: desktop alert", out.stdout)
+        self.assertFalse((gate / "notices").exists())
+        intervening = self.run_script("issues_state.py", "quick")
+        self.assertIn(f"running (pid {pid})", intervening.stdout)
         self.stop_caller(caller)
         self.release_and_wait(gate)
+        self.assertIn("Finished: every issue is done", self.completion(gate))
         self.assertEqual(self.state()["status"], {"1": "done", "2": "done"},
                          (logdir / "driver.log").read_text())
         self.assertEqual(self.state()["attempts"], {"1": 1, "2": 1})
@@ -795,6 +832,7 @@ with (pathlib.Path(os.environ["DETACH_GATE"]) / "launch").open("a") as trace:
         self.assertEqual(self.state()["status"], {"1": "done"})
 
     def test_codex_resume_and_fix_survive_caller_cleanup(self):
+        self.capture_completion()
         self.write_issues({1: issue(1)})
         gate = pathlib.Path(self.tmp.name) / "foreground-gate"
         gate.mkdir()
@@ -821,6 +859,7 @@ with (pathlib.Path(os.environ["DETACH_GATE"]) / "launch").open("a") as trace:
             self.assertEqual(os.getsid(pid), pid)
             self.stop_caller(caller)
             self.release_and_wait(stage)
+            self.assertIn("$issue-pilot-pr or $issue-pilot-fix", self.completion(stage))
             self.assertEqual(self.state()["status"][item], "done")
             # The blocked foreground attempt remains in the issue's history.
             self.assertEqual(self.state()["attempts"][item], 2 if item == "1" else 1)
@@ -879,6 +918,7 @@ with (pathlib.Path(os.environ["DETACH_GATE"]) / "launch").open("a") as trace:
         self.assertFalse((logdir / "driver.pid").exists())
 
     def test_codex_driver_that_exits_before_startup_reports_log_tail(self):
+        self.capture_completion()
         self.write_issues({1: issue(1)})
         self._git("remote", "set-url", "origin", "/nonexistent")
         _, _, logdir, out = self.launch(
@@ -888,8 +928,27 @@ with (pathlib.Path(os.environ["DETACH_GATE"]) / "launch").open("a") as trace:
         self.assertIn("exited before initialising the run", out.stderr)
         self.assertIn(str(logdir / "driver.log"), out.stderr)
         self.assertIn("origin", out.stderr.split("last 20 lines")[-1])
+        self.assertNotIn("Completion", out.stdout)
+        self.assertEqual(list((self.home / "state").glob("*.watch-*")), [])
         pointer = json.loads(self.run_script("issues_state.py", "driver-pointer").stdout)
         self.assertEqual(pointer["pid"], int((logdir / "driver.pid").read_text()))
+
+    def test_codex_timeout_watches_a_driver_that_fails_before_state_exists(self):
+        self.capture_completion()
+        self.write_issues({1: issue(1)})
+        (self.toolkit / "scripts" / "base_sync.sh").write_text(
+            'sleep 1\nprintf "fixture confidential log\\n" >&2\nexit 29\n')
+        _, gate, _, out = self.launch(
+            "issues-1", "--engine", "claude", "--no-interview", "1",
+            markers={"CODEX_THREAD_ID": "fixture", "ISSUE_PILOT_DETACH_TIMEOUT": "0"})
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("still starting", out.stdout)
+        self.assertIn("Completion mode: desktop alert", out.stdout)
+        self.assertIn("before its run state was available (exit 1)", self.completion(gate))
+        report = self.run_script("issues_state.py", "report").stdout
+        self.assertIn("report     : full", report)
+        self.assertIn("visibility unverified", report)
+        self.assertNotIn("confidential log", report)
 
 
 class DetachRuntime(unittest.TestCase):

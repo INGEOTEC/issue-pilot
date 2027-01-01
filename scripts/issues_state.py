@@ -211,6 +211,10 @@ def driver_pointer_path(root=None):
     return pilot_config.state_dir() / f"issues-driver-{repo_slug(root)}.json"
 
 
+def watch_report_path(pointer_path, generation):
+    return pointer_path.with_suffix(f".watch-{generation}.json")
+
+
 def branch_log_dir(branch):
     return pilot_config.home() / "logs" / (branch or "run")
 
@@ -221,9 +225,11 @@ def log_dir(state):
     return d
 
 
-def write_driver_pointer(branch, pid, log):
+def write_driver_pointer(branch, pid, log, generation=None):
     pointer = {"branch": branch, "pid": pid, "log": str(log),
                "started_at": now()}
+    if generation:
+        pointer["generation"] = generation
     write_atomic(driver_pointer_path(), json.dumps(pointer, indent=2))
     return pointer
 
@@ -264,13 +270,17 @@ def driver(state):
         pid = int(pid_file.read_text().strip())
     except ValueError:
         return None
+    return pid, pid_alive(pid), branch
+
+
+def pid_alive(pid):
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
-        return pid, False, branch
+        return False
     except PermissionError:
-        return pid, True, branch
-    return pid, True, branch
+        pass
+    return True
 
 
 GUARD_TAIL_BYTES = 64 * 1024
@@ -765,6 +775,10 @@ def cmd_engine(args):
         state["engine_pinned"] = True
     else:
         state.pop("engine_pinned", None)
+    if args.driver_generation:
+        state["driver_generation"] = args.driver_generation
+    else:
+        state.pop("driver_generation", None)
     save(state)
     print(f"engine recorded: model={args.model} effort={args.effort}")
 
@@ -1089,6 +1103,30 @@ def print_full_report(state, args):
 def cmd_report(args):
     """What `/issue-pilot:status` shows: the quick answer while the driver is
     running, otherwise the full report.  The choice is made here, in code."""
+    pointer = read_driver_pointer()
+    generation = (pointer or {}).get("generation")
+    if generation and re.fullmatch(r"[a-f0-9]{32}", generation):
+        try:
+            observation = json.loads(
+                watch_report_path(driver_pointer_path(), generation).read_text())
+        except (OSError, ValueError):
+            observation = None
+        # A timeout can leave the observer watching a driver that never
+        # initialized state. Show its own outcome even if there is no run
+        # state or the existing state belongs to an earlier launch.
+        if observation and not observation["initialised"] and read_driver_pointer() == pointer:
+            state = load_or_none()
+            if not state or state["updated_at"] <= pointer["started_at"]:
+                print("report     : full")
+                print()
+                print(f"issue-pilot: {observation['version'] or 'unknown'}")
+                print(f"branch     : {pointer['branch']}")
+                print(f"driver     : not running (pid {pointer['pid']}), log {pointer['log']}")
+                print(observation["outcome"])
+                print(f"completion : {observation['delivery']}")
+                return
+    else:
+        observation = None
     state = load()
     running = driver(state)
     if running and running[1]:
@@ -1096,6 +1134,9 @@ def cmd_report(args):
         cmd_quick(args)
         return
     print_full_report(state, args)
+    if (observation and state.get("driver_generation") == generation
+            and read_driver_pointer() == pointer):
+        print(f"\ncompletion : {observation['delivery']}")
 
 
 NOTIFY_TIMEOUT = 10
@@ -1180,7 +1221,8 @@ def cmd_driver_pointer(args):
         return
     if args.branch is None or args.pid is None or args.log is None:
         sys.exit("driver-pointer: --branch, --pid and --log go together")
-    print(json.dumps(write_driver_pointer(args.branch, args.pid, args.log), indent=2))
+    pointer = write_driver_pointer(args.branch, args.pid, args.log, args.generation)
+    print(json.dumps(pointer, indent=2))
 
 
 def main():
@@ -1215,6 +1257,7 @@ def main():
     p.add_argument("--model", required=True)
     p.add_argument("--effort", required=True)
     p.add_argument("--engine")
+    p.add_argument("--driver-generation", help=argparse.SUPPRESS)
     p.add_argument("--pinned", action="store_true",
                    help="the engine was chosen with issues_run.sh --engine: the run stays on it")
     p.set_defaults(func=cmd_engine)
@@ -1261,6 +1304,7 @@ def main():
     p.add_argument("--branch")
     p.add_argument("--pid", type=int)
     p.add_argument("--log")
+    p.add_argument("--generation", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_driver_pointer)
     sub.add_parser("path").set_defaults(func=lambda a: print(state_path()))
 

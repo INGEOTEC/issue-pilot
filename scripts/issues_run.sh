@@ -101,6 +101,14 @@ cfg() { python3 "$CONFIG" get "$1" 2>/dev/null || true; }
 
 SELF="$SCRIPTS/$(basename "${BASH_SOURCE[0]}")"
 ORIG_ARGS=("$@")
+caller_run="${ISSUE_PILOT_RUN:-}"
+driver_generation="${ISSUE_PILOT_DRIVER_GENERATION:-}"
+unset ISSUE_PILOT_DRIVER_GENERATION
+if [[ -n "$driver_generation" ]]; then
+  # This structured footer distinguishes a clean exit from a crash even when
+  # all the work was marked done before publishing or cleanup ran.
+  trap 'printf "\nissue-pilot driver %s exited %s\n" "$driver_generation" "$?"' EXIT
+fi
 
 ENGINE_OPT=""; ENGINE_PINNED=0
 NOTES=""; NOTES_FILE=""; REPO=""; RESUME=0; INTERVIEW=1; FROM_HEAD=0; OPEN_PR=0; DETACH=0; PLAN_ONLY=0; FIX=0
@@ -412,7 +420,8 @@ except OSError:
   before="$(state_stamp)"
 
   launch_legacy_driver() {
-    "$@" nohup bash "$SELF" "${child[@]}" >"$driver_log" 2>&1 </dev/null &
+    ISSUE_PILOT_DRIVER_GENERATION="$generation" \
+      "$@" nohup bash "$SELF" "${child[@]}" >"$driver_log" 2>&1 </dev/null &
     pid=$!
     disown 2>/dev/null || true
   }
@@ -420,12 +429,18 @@ except OSError:
   # Keep the existing launcher when setsid is installed. Without it, Codex can
   # clean up its tool call's group even when nohup and disown protect from HUP.
   # Look at the calling host here, even when the engine is selected explicitly.
+  host="$(python3 "$SCRIPTS/pilot_host.py" shell 2>/dev/null)" || host=""
+  generation=""
+  if [[ "$host" == codex ]]; then
+    generation="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')" || generation=""
+  fi
   if command -v setsid >/dev/null 2>&1; then
     launch_legacy_driver setsid
-  elif host="$(python3 "$SCRIPTS/pilot_host.py" shell 2>/dev/null)" && [[ "$host" == codex ]]; then
+  elif [[ "$host" == codex ]]; then
     # exec makes Python the direct child of this Bash, so it can check that
     # both see the same PIDs. Unsupported runtimes retain the legacy fallback.
-    if pid="$(exec python3 "$SCRIPTS/detach_driver.py" "$$" "$driver_log" "$SELF" "${child[@]}")"; then
+    if pid="$(ISSUE_PILOT_DRIVER_GENERATION="$generation" exec python3 "$SCRIPTS/detach_driver.py" \
+        "$$" "$driver_log" "$SELF" "${child[@]}")"; then
       :
     elif [[ $? -eq 3 ]]; then
       launch_legacy_driver
@@ -439,7 +454,14 @@ except OSError:
   echo "$pid" >"$LOGDIR/.driver.pid.$$" && mv -f "$LOGDIR/.driver.pid.$$" "$LOGDIR/driver.pid"
   # Which driver this is, for `wait`, `quick` and `report`: they must not guess
   # it from a state file that may still describe another run.
-  python3 "$STATE" driver-pointer --branch "$BRANCH" --pid "$pid" --log "$driver_log" >/dev/null
+  python3 "$STATE" driver-pointer --branch "$BRANCH" --pid "$pid" --log "$driver_log" \
+    --generation "$generation" >/dev/null
+
+  register_observer() {
+    [[ "$host" == codex ]] || return 0
+    ISSUE_PILOT_RUN="$caller_run" python3 "$SCRIPTS/codex_watch.py" register "$pid" "$generation" ||
+      echo 'Completion notices unavailable. Follow the run with $issue-pilot-status.'
+  }
 
   # Return once the state describes this run, so whoever reads it next -- a
   # `wait` started right after this, `/issue-pilot:status` -- reads this run's.
@@ -469,6 +491,7 @@ the driver is still starting after $detach_timeout s (syncing the base branch); 
   branch : $BRANCH
   pid    : $pid
 MSG
+        register_observer
         exit 0
       fi
       sleep 0.5
@@ -479,6 +502,7 @@ the driver is still starting (ISSUE_PILOT_DETACH_TIMEOUT=0); follow $driver_log
   branch : $BRANCH
   pid    : $pid
 MSG
+    register_observer
     exit 0
   fi
 
@@ -488,6 +512,7 @@ run started in the background (pid $pid)
   log    : $driver_log
 Follow it with /issue-pilot:status, or: tail -f "$driver_log"
 MSG
+  register_observer
   exit 0
 fi
 
@@ -629,6 +654,7 @@ fi
 
 engine_record=(engine --model "$MODEL" --effort "$EFFORT" --engine "$ENGINE")
 [[ $ENGINE_PINNED -eq 1 ]] && engine_record+=(--pinned)
+[[ -n "$driver_generation" ]] && engine_record+=(--driver-generation "$driver_generation")
 python3 "$STATE" "${engine_record[@]}" >/dev/null
 
 python3 "$STATE" show | python3 -c '

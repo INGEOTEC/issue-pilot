@@ -422,9 +422,14 @@ class InstallIntoCodex(unittest.TestCase):
                 for gone in ("<ISSUE_PILOT_ROOT>", "${CLAUDE_PLUGIN_ROOT}", "$ARGUMENTS",
                              "/issue-pilot:"):
                     self.assertNotIn(gone, text)
-                source = (ROOT / "commands" / f"{name}.md").read_text()
-                self.assertGreaterEqual(text.count(str(self.lib)),
-                                        source.count("${CLAUDE_PLUGIN_ROOT}"))
+                if name in ("run", "fix"):
+                    self.assertIn(f'"{self.lib}/scripts/issues_run.sh"', text)
+                    self.assertIn("completion mode printed by the\ncommand", text)
+                    self.assertNotIn("run_in_background", text)
+                else:
+                    source = (ROOT / "commands" / f"{name}.md").read_text()
+                    self.assertGreaterEqual(text.count(str(self.lib)),
+                                            source.count("${CLAUDE_PLUGIN_ROOT}"))
 
     def test_the_output_is_what_the_generator_renders_for_that_root(self):
         self.run_install("--codex")

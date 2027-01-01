@@ -143,13 +143,6 @@ a run takes hours, far longer than any tool call, and a run tied to this
 conversation would die with it. The command prints the branch and the driver's
 log path.
 
-It can also fail: if the driver dies before initialising the run (an
-unreachable origin, say) it exits non-zero with the error and the tail of the
-log. Report that error to the user and stop: do **not** start the background
-`wait` below, and do not retry blindly. (`ISSUE_PILOT_DETACH_TIMEOUT` seconds
-past without an answer, 120 by default, it exits 0 saying the driver is still
-starting; the wait below is right then.)
-
 The driver syncs the base branch with origin once more, exactly as step 1 did,
 and cuts the run branch from it right before the first
 per-issue session — never from whatever happens to be checked out. The
@@ -157,50 +150,13 @@ base branch comes from `.issue-pilot.json` or from the repository's default
 branch on GitHub; do not guess it yourself, and do not pass `--from-head`
 unless the user explicitly asks to start from the local checkout.
 
-### Wait for it, unless `watch` is off
-
-```bash
-python3 "<ISSUE_PILOT_ROOT>/scripts/pilot_config.py" get watch
-```
-
-If that prints `True` (the default), start this with the Bash tool and
-`run_in_background: true`, right after `--detach` has returned:
-
-```bash
-python3 "<ISSUE_PILOT_ROOT>/scripts/issues_state.py" wait
-```
-
-It looks at the driver once a minute and exits when the driver has stopped,
-after sending a desktop notification where the machine can show one, printing
-the full report. The harness wakes this conversation up when it exits. If it
-exits 1 saying the driver stopped before initialising the run, report that
-error and the log tail it printed: the run never started.
-
-If it prints `False`, do not start it: the user turned the wait off, and the way
-to follow the run is `$issue-pilot-status`.
-
 ## 6. Report
 
-Tell the user, briefly: the branch, the driver's log path, the engine and the
-model the sessions run on (`issues_state.py status` prints both once the run is
-initialised; with `--engine copilot`, `--engine opencode` or `--engine codex` say so, and that it holds on `--resume`),
-the questions you decided yourself and with what defaults, and that the run is now in the
-background. Point them at `$issue-pilot-status` to follow it. When the wait was
-started, say that this conversation will be told when the run stops, and that
-`"watch": false` in `.issue-pilot.json` (or `ISSUE_PILOT_WATCH=0`) turns that
-off.
-
-Do not tail the log waiting for the run to finish, and do not start implementing
-anything yourself. The background `wait` is not tailing: it costs no turns
-until it exits, which is exactly why it is allowed and polling is not. Do not
-read its output in the meantime, and do not poll for it.
-
-When it exits, the output is the full report of `$issue-pilot-status`: summarise
-it by the `report     : full` rules of `commands/status.md` — what is done or
-blocked and why (from the log tails: the actual error), and the next step
-(`issues_run.sh --resume --detach` for a blocked item, `$issue-pilot-fix` or
-`$issue-pilot-pr` once every issue is done). Do not act on that next step
-yourself. If it says there is no detached driver, say so and stop.
+Relay the launch status, branch, driver log and completion mode printed by the
+command. If it exits nonzero, relay its error and stop. Include any defaults
+you decided and, for a fix, the id recorded by the previous step. Point the
+user at `$issue-pilot-status` for the full report. End the turn after reporting
+the launch so the user can keep chatting while the driver works.
 
 ## What the driver does, so you can read its log
 
