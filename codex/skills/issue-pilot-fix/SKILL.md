@@ -262,53 +262,10 @@ itself, and leaves the repository on the base branch. `--detach` puts it
 in a session of its own, exactly as `$issue-pilot-run` does, and returns with the
 log path once the driver has rewritten the state for this run.
 
-If it exits non-zero, the driver died before getting that far: report the error
-it printed to the user and stop, and do **not** start the background `wait`
-below.
-
-### Wait for it, unless `watch` is off
-
-```bash
-python3 "<ISSUE_PILOT_ROOT>/scripts/pilot_config.py" get watch
-```
-
-If that prints `True` (the default), start this with the Bash tool and
-`run_in_background: true`, right after `--fix --detach` has returned:
-
-```bash
-python3 "<ISSUE_PILOT_ROOT>/scripts/issues_state.py" wait
-```
-
-It looks at the driver once a minute and exits when the driver has stopped,
-after sending a desktop notification where the machine can show one, printing
-the full report. The harness wakes this conversation up when it exits. If it
-exits 1 saying the driver stopped before initialising the run, report that
-error and the log tail it printed.
-
-If it prints `False`, do not start it: the way to follow the fix is
-`$issue-pilot-status`.
-
 ## 6. Report
 
-Tell the user: **notes:** how many notes the fix attends (and, when text was
-given and the notes were left alone, how many remain); **standalone:** the branch that was created, that further
-`$issue-pilot-fix` calls accumulate on it, and that `$issue-pilot-pr` lands it
-the way the project is configured (the run does not land by itself); the fix's id, which issues it names (or that it names none and
-will start from a clean conversation), the defaults you decided in step 3, and
-the driver's log path. Point them at `$issue-pilot-status` to follow it. **Review
-fix:** say that `$issue-pilot-pr` is the step after every fix is applied.
-**Pull request:** say instead that the driver will push the branch and comment
-on the pull request when the fix is done, that it will leave the repository on
-the base branch, that it does not wait for the new checks (if they fail again,
-that is another `$issue-pilot-fix`), and that there is no `$issue-pilot-pr` to
-run afterwards. When the wait was
-started, say that this conversation will be told when the driver stops, and that
-`"watch": false` in `.issue-pilot.json` (or `ISSUE_PILOT_WATCH=0`) turns that
-off.
-
-Do not implement the fix yourself, do not check the run branch out (the driver does), and do not
-touch anything else in the repository. The background `wait` costs no turns
-until it exits, so it is not polling; do not read its output in the meantime.
-When it exits, its output is the full report of `$issue-pilot-status`:
-summarise it by the `report     : full` rules of `commands/status.md` — whether
-the fix is done or blocked and why, and the next step — without acting on it.
+Relay the launch status, branch, driver log and completion mode printed by the
+command. If it exits nonzero, relay its error and stop. Include any defaults
+you decided and, for a fix, the id recorded by the previous step. Point the
+user at `$issue-pilot-status` for the full report. End the turn after reporting
+the launch so the user can keep chatting while the driver works.

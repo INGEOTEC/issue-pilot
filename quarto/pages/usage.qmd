@@ -142,8 +142,8 @@ handed to every autonomous session.
 **The doing.** The run starts in the background and gives you the prompt back. It
 works one issue at a time on one branch, cut from the base branch as it is on
 origin: implement, test, commit, comment on the issue, mark it done. It takes
-hours, and it is designed to proceed unattended. The conversation is told when
-the run stops.
+hours and is designed to proceed unattended. Codex CLI uses a desktop alert
+when available. Other hosts report completion to the conversation.
 
 How a run behaves (retries, blockers, resuming, logs) is in
 [How a run behaves](run.qmd).
@@ -308,10 +308,10 @@ underneath them, for the times you want it directly, is described in
 |---|---|
 | `/issue-pilot:init` | Configures issue-pilot for this repository, asking where issues live and how runs land, and lands the configuration (a pull request on GitHub, a direct commit otherwise, or nothing when it is kept out of git). Run it once, before anything else. |
 | `/issue-pilot:plan <idea>` | Interviews you and opens a well-formed implementation issue (on GitHub, or a markdown file). `--update <n>` rewrites an existing one. `--aside` plans while a run is open, in a separate tree of the base branch, without touching the run. |
-| `/issue-pilot:run <n>...` | Asks you everything the run needs, then starts it in the background and tells the conversation when it stops (`"watch": false` turns that off). |
+| `/issue-pilot:run <n>...` | Asks you everything the run needs, then starts it in the background and watches for completion (`"watch": false` turns that off). |
 | `/issue-pilot:status` | Answers at once while a run is going (is it moving, or paused or halted by the usage guard?), and gives the full report, with the usage windows, once it has stopped. |
 | `/issue-pilot:usage` | A live reading of the usage windows and what the usage guard would do with it. Read-only. |
-| `/issue-pilot:fix <finding>` | Records a review finding on a finished run and has the driver correct it on the same branch, and tells the conversation when it stops (`"watch": false` turns that off). Also accepted after the pull request is open when its checks fail (the driver then pushes and comments on it). With no text it attends the notes in the files, when the project sets `notes_marker`; with no open run (none, one that landed, or one whose pull request is merged or closed) that starts a run of its own with no issues, which `/issue-pilot:pr` lands. A fix with text needs a run before it, and is refused otherwise. Refuses with a reason when the pull request has no failing check. |
+| `/issue-pilot:fix <finding>` | Records a review finding on a finished run and has the driver correct it on the same branch, with a completion notice (`"watch": false` turns that off). Also accepted after the pull request is open when its checks fail (the driver then pushes and comments on it). With no text it attends the notes in the files, when the project sets `notes_marker`; with no open run (none, one that landed, or one whose pull request is merged or closed) that starts a run of its own with no issues, which `/issue-pilot:pr` lands. A fix with text needs a run before it, and is refused otherwise. Refuses with a reason when the pull request has no failing check. |
 | `/issue-pilot:pr` | Opens the single pull request, if every issue is done, or lands the run the way `landing` says. |
 | `/issue-pilot:close` | Closes the issues by hand once the work is merged, when nothing closed them already. |
 | `/issue-pilot:bug [what went wrong]` | Reports an issue-pilot bug to INGEOTEC/issue-pilot as a GitHub issue. It redacts personal and project data, shows you the exact report and sends it only if you agree. Works unconfigured and after any failure. |

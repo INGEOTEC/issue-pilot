@@ -15,6 +15,8 @@ text on its way out, in the manner of `opencode_commands.py` (whose `split` and
   `hooks/require_request.py gate` before anything else.  It goes into both modes,
   because Codex hooks run only once the user trusts them, so nothing may depend
   on one;
+* for `run` and `fix`, the Codex handoff replaces the host's callback and report
+  instructions. The detached launcher itself returns the delivery mode;
 * in the body, `${CLAUDE_PLUGIN_ROOT}` becomes the root, `$ARGUMENTS` becomes
   `<the request>` and `/issue-pilot:<name>` becomes `$issue-pilot-<name>`.
 
@@ -102,12 +104,28 @@ def body_text(body, root):
     return re.sub(r"/issue-pilot:([a-z]+)", r"$issue-pilot-\1", body)
 
 
+def detached_handoff(body, command):
+    handoff = (PROMPTS / "codex-detached.md").read_text().strip()
+    if command == "run":
+        before, rest = body.split("It can also fail:", 1)
+        _, sync = rest.split("The driver syncs", 1)
+        sync, rest = sync.split("### Wait for it, unless `watch` is off", 1)
+        _, reference = rest.split("## What the driver does", 1)
+        return (before + "The driver syncs" + sync + handoff
+                + "\n\n## What the driver does" + reference)
+    if command == "fix":
+        before, _ = body.split("If it exits non-zero, the driver died", 1)
+        return before + handoff + "\n"
+    return body
+
+
 def render(path, root=None):
     """The SKILL.md of a command; `root` is None in plugin mode."""
     plugin = root is None
     root = PLUGIN_ROOT if plugin else root
     name = skill_name(path)
     line, body = split(pathlib.Path(path))
+    body = detached_handoff(body, pathlib.Path(path).stem)
     description = description_text(line).rstrip()
     if not description.endswith("."):
         description += "."

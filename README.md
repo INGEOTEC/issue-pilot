@@ -730,7 +730,7 @@ resumes and review fixes with any selected engine.
   macOS Codex CLI setup or try a Linux environment with Bash, Python and
   `setsid` from the same distribution.
 
-**The conversation is told when the run stops.** Right after detaching,
+**Completion notices in other hosts.** Right after detaching,
 `/issue-pilot:run` and `/issue-pilot:fix` start `issues_state.py wait` as a
 background command. It checks once a minute whether the driver is still alive
 and costs no model turns while it is; when the driver stops, it sends a desktop
@@ -739,6 +739,16 @@ the conversation is woken up once, with the full report, to say what finished or
 what blocked. If the conversation is closed first, the wait dies with it, which
 is harmless: `/issue-pilot:status` still answers. Set `"watch": false` in
 `.issue-pilot.json`, or `ISSUE_PILOT_WATCH=0`, to turn it off.
+
+**Codex CLI completion notices.** A detached run, resume, or review fix
+launched from Codex CLI starts a separate local Python observer on POSIX
+systems. It checks the driver once a minute and uses zero model calls,
+network requests, or scheduled tasks, including when the run stops. You
+can keep using the launching chat. Completion notices go to the desktop
+via `osascript` on macOS or `notify-send` where available. Visibility
+depends on the desktop session and its notification permissions. Use
+`$issue-pilot-status` for the full report, including when desktop alerts
+are unavailable. The same `watch` setting turns off the observer.
 
 **Conversations are addressed by id.** Dependent issues and retries go back to
 the run's own conversation, recorded in the state — never to "the most recent
@@ -1259,7 +1269,7 @@ Every setting can be overridden for a single run by an environment variable
 | `issues_dir` | `issues` | Directory, relative to the repository root, that holds the issues when `tracker` is `local`. |
 | `landing` | `pull_request` | How a finished run reaches the base branch: `pull_request` (GitHub), `merge`, `push` or `branch`. |
 | `notes_marker` | none | Literal text (not a regular expression) that marks a note left in a tracked file for `/issue-pilot:fix` to attend, e.g. `\COMMENT{`, in a document or in a comment of a program; written `"\\COMMENT{"` in the JSON. With it set and notes in the files, `/issue-pilot:fix` needs no text. See [Notes in the files](#notes-in-the-files). |
-| `watch` | `true` | After `/issue-pilot:run` and `/issue-pilot:fix` detach the driver, wait in the background and tell the conversation when it stops. `false` turns it off. |
+| `watch` | `true` | After `/issue-pilot:run` and `/issue-pilot:fix` detach the driver, watch for completion. Codex CLI uses desktop notices for detached run, resume and fix. `false` turns it off. |
 
 `ISSUE_PILOT_HOME` (default `~/.claude/issue-pilot`) is where state and logs live.
 
@@ -1494,10 +1504,10 @@ Limitations, as built:
 |---|---|
 | `/issue-pilot:init` | Configures issue-pilot for this repository, asking where issues live and how runs land, and lands the configuration (a pull request on GitHub, a direct commit otherwise, or nothing when it is kept out of git). Run it once, before anything else. |
 | `/issue-pilot:plan <idea>` | Interviews you and opens a well-formed implementation issue (on GitHub, or a markdown file). `--update <n>` rewrites an existing one. `--aside` plans while a run is open, in a separate tree of the base branch, without touching the run. |
-| `/issue-pilot:run <n>...` | Asks you everything the run needs, then starts it in the background and tells the conversation when it stops (`"watch": false` turns that off). |
+| `/issue-pilot:run <n>...` | Asks you everything the run needs, then starts it in the background and watches for completion (`"watch": false` turns that off). |
 | `/issue-pilot:status` | Answers at once while a run is going (is it moving, or paused or halted by the usage guard?), and gives the full report, with the usage windows, once it has stopped. |
 | `/issue-pilot:usage` | A live reading of the usage windows and what the usage guard would do with it. Read-only. |
-| `/issue-pilot:fix <finding>` | Records a review finding on a finished run and has the driver correct it on the same branch, and tells the conversation when it stops (`"watch": false` turns that off). Also accepted after the pull request is open when its checks fail (the driver then pushes and comments on it). With no text it attends the notes in the files, when the project sets `notes_marker`; with no open run (none, one that landed, or one whose pull request is merged or closed) that starts a run of its own with no issues, which `/issue-pilot:pr` lands. A fix with text needs a run before it, and is refused otherwise. Refuses with a reason when the pull request has no failing check. |
+| `/issue-pilot:fix <finding>` | Records a review finding on a finished run and has the driver correct it on the same branch, with a completion notice (`"watch": false` turns that off). Also accepted after the pull request is open when its checks fail (the driver then pushes and comments on it). With no text it attends the notes in the files, when the project sets `notes_marker`; with no open run (none, one that landed, or one whose pull request is merged or closed) that starts a run of its own with no issues, which `/issue-pilot:pr` lands. A fix with text needs a run before it, and is refused otherwise. Refuses with a reason when the pull request has no failing check. |
 | `/issue-pilot:pr` | Opens the single pull request, if every issue is done, or lands the run the way `landing` says. |
 | `/issue-pilot:close` | Closes the issues by hand once the work is merged, when nothing closed them already. |
 | `/issue-pilot:bug [what went wrong]` | Reports an issue-pilot bug to INGEOTEC/issue-pilot as a GitHub issue. It redacts personal and project data, shows you the exact report and sends it only if you agree. Works unconfigured and after any failure. |

@@ -105,6 +105,7 @@ class Render(unittest.TestCase):
         return (PROMPTS / name).read_text().count("<the request>")
 
     def test_the_root_is_a_placeholder_in_plugin_mode_and_the_path_given_otherwise(self):
+        preamble = (PROMPTS / "codex-plugin-preamble.md").read_text()
         for name in NAMES:
             source = command(name).read_text()
             with self.subTest(command=name):
@@ -112,7 +113,11 @@ class Render(unittest.TestCase):
                 self.assertNotIn(LIB, plugin)
                 self.assertNotIn("<ISSUE_PILOT_ROOT>", files)
                 uses = source.count("${CLAUDE_PLUGIN_ROOT}")
-                self.assertGreaterEqual(files.count(LIB), uses)
+                if name in ("run", "fix"):
+                    self.assertEqual(files.count(LIB), plugin.count("<ISSUE_PILOT_ROOT>")
+                                     - preamble.count("<ISSUE_PILOT_ROOT>"))
+                else:
+                    self.assertGreaterEqual(files.count(LIB), uses)
                 if uses:
                     self.assertIn("<ISSUE_PILOT_ROOT>/scripts/", plugin)
 
@@ -207,12 +212,25 @@ class Render(unittest.TestCase):
                     self.assertTrue((ROOT / relative).is_file(), relative)
 
     def test_the_body_comes_last_and_is_the_command_without_its_frontmatter(self):
-        text = self.plugin("run")
-        body = command("run").read_text().split("\n---\n", 1)[1].lstrip("\n")
+        text = self.plugin("status")
+        body = command("status").read_text().split("\n---\n", 1)[1].lstrip("\n")
         body = body.replace("${CLAUDE_PLUGIN_ROOT}", "<ISSUE_PILOT_ROOT>")
         body = body.replace("$ARGUMENTS", "<the request>")
         body = re.sub(r"/issue-pilot:([a-z]+)", r"$issue-pilot-\1", body)
         self.assertTrue(text.endswith(body))
+
+    def test_detached_skills_relay_the_launchers_completion_mode(self):
+        for name in ("run", "fix"):
+            for render in (self.plugin, self.files):
+                with self.subTest(name=name, render=render.__name__):
+                    text = render(name)
+                    self.assertIn("issues_run.sh", text)
+                    self.assertIn("--detach", text)
+                    self.assertIn("completion mode printed by the\ncommand", text)
+                    self.assertIn("$issue-pilot-status", text)
+                    for obsolete in ("run_in_background", "issues_state.py\" wait",
+                                     "get watch", "When the wait was", "harness wakes"):
+                        self.assertNotIn(obsolete, text)
 
     def test_a_file_with_no_frontmatter_or_no_description_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:

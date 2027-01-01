@@ -27,7 +27,7 @@ launched is recorded in `state/issues-driver-<slug>.json`, which is what `wait`,
 `quick` and `report` look at. Started from a terminal instead, the
 driver can conduct the interview itself; that is the only path that needs a TTY.
 
-**The conversation is told when the run stops.** Right after detaching,
+**Completion notices in other hosts.** Right after detaching,
 `/issue-pilot:run` and `/issue-pilot:fix` start `issues_state.py wait` as a
 background command. It checks once a minute whether the driver is still alive
 and costs no model turns while it is; when the driver stops, it sends a desktop
@@ -36,6 +36,16 @@ the conversation is woken up once, with the full report, to say what finished or
 what blocked. If the conversation is closed first, the wait dies with it, which
 is harmless: `/issue-pilot:status` still answers. Set `"watch": false` in
 `.issue-pilot.json`, or `ISSUE_PILOT_WATCH=0`, to turn it off.
+
+**Codex CLI completion notices.** A detached run, resume, or review fix
+launched from Codex CLI starts a separate local Python observer on POSIX
+systems. It checks the driver once a minute and uses zero model calls,
+network requests, or scheduled tasks, including when the run stops. You
+can keep using the launching chat. Completion notices go to the desktop
+via `osascript` on macOS or `notify-send` where available. Visibility
+depends on the desktop session and its notification permissions. Use
+`$issue-pilot-status` for the full report, including when desktop alerts
+are unavailable. The same `watch` setting turns off the observer.
 
 **Conversations are addressed by id.** Dependent issues and retries go back to
 the run's own conversation, recorded in the state — never to "the most recent

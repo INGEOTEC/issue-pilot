@@ -6,6 +6,15 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.16.3] - 2027-01-01
+
+### Added
+
+- Codex CLI launches a local observer for detached runs, resumes and fixes.
+  It checks the driver once a minute without model calls or network requests,
+  and requests one desktop alert when the driver stops. Use
+  `$issue-pilot-status` for the full report.
+
 ## [0.16.2] - 2026-12-31
 
 ### Fixed
@@ -1175,7 +1184,8 @@ First public release.
 - Tests covering the dependency rule, the run state, configuration precedence
   and the guard's decisions, using only the standard library.
 
-[Unreleased]: https://github.com/INGEOTEC/issue-pilot/compare/v0.16.2...HEAD
+[Unreleased]: https://github.com/INGEOTEC/issue-pilot/compare/v0.16.3...HEAD
+[0.16.3]: https://github.com/INGEOTEC/issue-pilot/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/INGEOTEC/issue-pilot/compare/v0.16.1...v0.16.2
 [0.4.1]: https://github.com/INGEOTEC/issue-pilot/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/INGEOTEC/issue-pilot/compare/v0.3.1...v0.4.0
